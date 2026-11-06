@@ -1,6 +1,5 @@
 import { Language } from '@/components/common/language'
 import Snowfall from '@/components/common/snowfall'
-import { useTheme } from '@/app/providers/theme-provider'
 import { ThemeToggle } from '@/components/common/theme-toggle'
 import { GithubStar } from '@/components/layout/github-star'
 import { GoalProgress } from '@/components/layout/goal-progress'
@@ -133,7 +132,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   ]
   const { currentVersion: systemVersion } = useSystemVersion({ enabled: canReadSystem })
   const { setOpenMobile, openMobile, state, isMobile, toggleSidebar } = useSidebar()
-  const { resolvedTheme } = useTheme()
   const [showCollapseButton, setShowCollapseButton] = useState(false)
   const normalizedVersion = canReadSystem && systemVersion ? systemVersion.replace(/[^0-9.]/g, '') : null
   const displayVersion = canReadSystem && systemVersion ? `(v${systemVersion})` : ''
@@ -220,6 +218,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             },
           ]
         : []),
+      ...(nodeNavItems.length > 0
+        ? [
+            {
+              title: 'nodes.title',
+              url: nodeNavItems[0].url,
+              icon: Share2Icon,
+              items: nodeNavItems,
+            },
+          ]
+        : []),
       ...(canReadHosts
         ? [
             {
@@ -235,41 +243,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               title: 'groups',
               url: '/groups',
               icon: Group,
-            },
-          ]
-        : []),
-      ...(canReadAdmins
-        ? [
-            {
-              title: 'admins.title',
-              url: '/admins',
-              icon: UserCog,
-            },
-          ]
-        : []),
-      ...(isOwner(admin)
-        ? [
-            {
-              title: 'adminRoles.title',
-              url: '/admin-roles',
-              icon: UserKey,
-            },
-          ]
-        : []),
-      ...(canReadApiKeys
-        ? [{
-            title: 'apiKeys.title',
-            url: '/api-keys',
-            icon: Key,
-          }]
-        : []),
-      ...(nodeNavItems.length > 0
-        ? [
-            {
-              title: 'nodes.title',
-              url: nodeNavItems[0].url,
-              icon: Share2Icon,
-              items: nodeNavItems,
             },
           ]
         : []),
@@ -326,6 +299,31 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               ],
             },
           ]
+        : []),
+      ...(canReadAdmins
+        ? [
+            {
+              title: 'admins.title',
+              url: '/admins',
+              icon: UserCog,
+            },
+          ]
+        : []),
+      ...(isOwner(admin)
+        ? [
+            {
+              title: 'adminRoles.title',
+              url: '/admin-roles',
+              icon: UserKey,
+            },
+          ]
+        : []),
+      ...(canReadApiKeys
+        ? [{
+            title: 'apiKeys.title',
+            url: '/api-keys',
+            icon: Key,
+          }]
         : []),
       {
         title: 'settings.title',
@@ -419,13 +417,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <div className="bg-sidebar h-[env(safe-area-inset-top)]" />
         <div className="border-sidebar-border bg-sidebar/80 supports-[backdrop-filter]:bg-sidebar/65 flex items-center justify-between border-b px-4 py-3 backdrop-blur-md">
           <Link to="/" className="flex items-center gap-2">
-            <img
-              src={resolvedTheme === 'dark' ? window.location.pathname + 'statics/favicon/logo.png' : window.location.pathname + 'statics/favicon/logo-dark.png'}
-              alt="PasarGuard Logo"
-              className="h-8 w-8 object-contain"
-            />
-            <span dir={isRTL ? 'rtl' : 'ltr'} className="text-sm font-bold">
-              {t('pasarguard')}
+            <img src="/statics/favicon/ravicom-link.svg" alt="RAVICOM Link" className="h-8 w-8 object-contain" />
+            <span dir="ltr" className="text-sm font-bold tracking-tight">
+              RAVICOM <span className="font-normal opacity-70">Link</span>
             </span>
           </Link>
           <SidebarTriggerWithBadge showUpdateBadge={canReadSystem && hasUpdate} />
@@ -453,12 +447,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     asChild
                     className={cn('relative w-full justify-center !gap-0 transition-opacity duration-200 ease-in-out', showCollapseButton ? 'pointer-events-none opacity-0' : 'opacity-100')}
                   >
-                    <a href={REPO_URL} target="_blank">
-                      <img
-                        src={resolvedTheme === 'dark' ? window.location.pathname + 'statics/favicon/logo.png' : window.location.pathname + 'statics/favicon/logo-dark.png'}
-                        alt="PasarGuard Logo"
-                        className="h-6 w-6 flex-shrink-0 object-contain"
-                      />
+                    <a href="/" aria-label="RAVICOM Link" className="flex justify-center">
+                      <img src="/statics/favicon/ravicom-link.svg" alt="RAVICOM Link" className="h-6 w-6 flex-shrink-0 object-contain" />
                       {canReadSystem && hasUpdate && (
                         <TooltipProvider>
                           <VersionBadge currentVersion={normalizedVersion} />
@@ -492,17 +482,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               ) : state !== 'collapsed' && !isMobile ? (
                 <div className={cn('relative', isRTL ? 'pl-10' : 'pr-10')}>
                   <SidebarMenuButton size="lg" className={cn('w-full !gap-2')}>
-                    <a href={REPO_URL} target="_blank" className="flex min-w-0 flex-1 items-center gap-2">
-                      <img
-                        src={resolvedTheme === 'dark' ? window.location.pathname + 'statics/favicon/logo.png' : window.location.pathname + 'statics/favicon/logo-dark.png'}
-                        alt="PasarGuard Logo"
-                        className="h-8 w-8 flex-shrink-0 object-contain"
-                      />
+                    <a href="/" className="flex min-w-0 flex-1 items-center gap-2">
+                      <img src="/statics/favicon/ravicom-link.svg" alt="RAVICOM Link" className="h-8 w-8 flex-shrink-0 object-contain" />
                       <div className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
-                        <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('pasarguard')}</span>
+                        <span dir="ltr" className="truncate text-sm leading-tight font-semibold tracking-tight">RAVICOM Link</span>
                         {canReadSystem && (
                           <div className="flex min-w-0 flex-wrap items-center gap-0.75 leading-none">
-                            <span className="max-w-full truncate text-xs leading-none opacity-45">{displayVersion}</span>
+                            <span className="max-w-full truncate text-xs leading-none opacity-45">PasarGuard {displayVersion}</span>
                             <div className="max-w-full">
                               <TooltipProvider>
                                 <VersionBadge currentVersion={normalizedVersion} className="leading-none" />
@@ -541,17 +527,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 </div>
               ) : (
                 <SidebarMenuButton size="lg" asChild className="!gap-2">
-                  <a href={REPO_URL} target="_blank">
-                    <img
-                      src={resolvedTheme === 'dark' ? window.location.pathname + 'statics/favicon/logo.png' : window.location.pathname + 'statics/favicon/logo-dark.png'}
-                      alt="PasarGuard Logo"
-                      className="h-8 w-8 flex-shrink-0 object-contain"
-                    />
+                  <a href="/" className="flex items-center gap-2">
+                    <img src="/statics/favicon/ravicom-link.svg" alt="RAVICOM Link" className="h-8 w-8 flex-shrink-0 object-contain" />
                     <div className="flex min-w-0 flex-col overflow-hidden">
-                      <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('pasarguard')}</span>
+                      <span dir="ltr" className="truncate text-sm leading-tight font-semibold tracking-tight">RAVICOM Link</span>
                       {canReadSystem && (
                         <div className="flex min-w-0 flex-wrap items-center gap-0.75 leading-none">
-                          <span className="max-w-full truncate text-xs leading-none opacity-45">{displayVersion}</span>
+                          <span className="max-w-full truncate text-xs leading-none opacity-45">PasarGuard {displayVersion}</span>
                           <div className="max-w-full">
                             <TooltipProvider>
                               <VersionBadge currentVersion={normalizedVersion} className="leading-none" />
