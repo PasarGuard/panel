@@ -117,6 +117,39 @@ class BonusSubscriptionAdminUpdate(BaseModel):
     sharing_enabled: bool
 
 
+class ClientAccessAdminUpdate(BaseModel):
+    web_enabled: bool
+    email_enabled: bool
+    yandex_enabled: bool
+    telegram_enabled: bool
+    registration_enabled: bool
+
+
+class ClientSMTPAdminUpdate(BaseModel):
+    host: str = Field(max_length=253)
+    port: int = Field(ge=1, le=65535)
+    username: str = Field(default="", max_length=254)
+    password: str = Field(default="", max_length=512)
+    sender: str = Field(max_length=254)
+    starttls: bool
+
+    @field_validator("host")
+    @classmethod
+    def validate_host(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", value):
+            raise ValueError("Укажите имя SMTP-сервера без схемы и порта.")
+        return value
+
+    @field_validator("sender")
+    @classmethod
+    def validate_sender(cls, value: str) -> str:
+        value = value.strip()
+        if not _EMAIL.fullmatch(value):
+            raise ValueError("Укажите корректный адрес отправителя.")
+        return value
+
+
 class ClientBillingSwitchUpdate(BaseModel):
     enabled: bool
 
@@ -209,17 +242,75 @@ async def _enforce_rate_limit(db: AsyncSession, bucket: str, limit: int, window_
     return True
 
 
-def _smtp_ready() -> bool:
-    return settings.email_ready and (settings.smtp_starttls or settings.smtp_port == 465)
+def _smtp_config_key() -> bytes:
+    return hashlib.sha256((settings.hmac_secret + ":planb-smtp-settings-v1").encode()).digest()
 
 
-def _email_enabled() -> bool:
-    # Keep email login explicitly off until the owner enables it. A configured
-    # sender alone must never expose email as an authentication method.
-    return settings.email_login_enabled and _smtp_ready()
+def _encrypt_smtp_config(value: dict[str, object]) -> str:
+    nonce = secrets.token_bytes(12)
+    plaintext = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    encrypted = AESGCM(_smtp_config_key()).encrypt(nonce, plaintext, b"planb-smtp-v1")
+    return base64.urlsafe_b64encode(nonce + encrypted).decode("ascii")
 
 
-def _yandex_enabled() -> bool:
+def _decrypt_smtp_config(value: str) -> dict[str, object]:
+    packed = base64.urlsafe_b64decode(value.encode("ascii"))
+    if len(packed) < 29:
+        raise ValueError("Invalid encrypted Plan B SMTP settings")
+    plaintext = AESGCM(_smtp_config_key()).decrypt(packed[:12], packed[12:], b"planb-smtp-v1")
+    data = json.loads(plaintext)
+    if not isinstance(data, dict):
+        raise TypeError("Invalid encrypted Plan B SMTP settings")
+    return data
+
+
+async def _smtp_config(db: AsyncSession) -> dict[str, object]:
+    config: dict[str, object] = {
+        "host": settings.smtp_host,
+        "port": settings.smtp_port,
+        "username": settings.smtp_username,
+        "password": settings.smtp_password,
+        "sender": settings.smtp_from,
+        "starttls": settings.smtp_starttls,
+    }
+    row = await db.get(ClientAppSetting, "client_smtp")
+    if row is not None:
+        try:
+            saved = _decrypt_smtp_config(row.encrypted_value)
+            if all(key in saved for key in ("host", "port", "username", "password", "sender", "starttls")):
+                config = saved
+        except Exception:
+            logger.error("Plan B SMTP settings could not be decrypted")
+            return {"host": "", "port": 587, "username": "", "password": "", "sender": "", "starttls": True}
+    return config
+
+
+def _smtp_config_ready(config: dict[str, object]) -> bool:
+    host = config.get("host")
+    sender = config.get("sender")
+    username = config.get("username")
+    password = config.get("password")
+    port = config.get("port")
+    starttls = config.get("starttls") is True
+    return bool(
+        settings.enabled
+        and len(settings.hmac_secret) >= 32
+        and isinstance(host, str)
+        and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host)
+        and isinstance(sender, str)
+        and _EMAIL.fullmatch(sender)
+        and isinstance(port, int)
+        and 1 <= port <= 65535
+        and (starttls or port == 465)
+        and (not username or (isinstance(username, str) and isinstance(password, str) and bool(password)))
+    )
+
+
+async def _smtp_ready(db: AsyncSession) -> bool:
+    return _smtp_config_ready(await _smtp_config(db))
+
+
+def _yandex_ready() -> bool:
     try:
         provider_redirect = urlparse(settings.yandex_redirect_uri)
         app_redirect = urlparse(settings.app_callback_uri)
@@ -239,23 +330,86 @@ def _yandex_enabled() -> bool:
         return False
 
 
-def _telegram_enabled() -> bool:
-    return settings.telegram_ready
+def _access_key() -> bytes:
+    return hashlib.sha256((settings.hmac_secret + ":planb-client-access-v1").encode()).digest()
 
 
-def _web_enabled() -> bool:
+def _encrypt_access_config(value: dict[str, bool]) -> str:
+    nonce = secrets.token_bytes(12)
+    plaintext = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    encrypted = AESGCM(_access_key()).encrypt(nonce, plaintext, b"planb-access-v1")
+    return base64.urlsafe_b64encode(nonce + encrypted).decode("ascii")
+
+
+def _decrypt_access_config(value: str) -> dict[str, bool]:
+    packed = base64.urlsafe_b64decode(value.encode("ascii"))
+    plaintext = AESGCM(_access_key()).decrypt(packed[:12], packed[12:], b"planb-access-v1")
+    data = json.loads(plaintext)
+    if not isinstance(data, dict):
+        raise TypeError("Invalid encrypted Plan B access settings")
+    return data
+
+
+async def _access_config(db: AsyncSession) -> dict[str, bool]:
+    defaults = {
+        "web_enabled": settings.web_client_enabled,
+        "email_enabled": settings.email_login_enabled,
+        "yandex_enabled": _yandex_ready(),
+        "telegram_enabled": settings.telegram_ready,
+        "registration_enabled": settings.provisioning_ready,
+    }
+    row = await db.get(ClientAppSetting, "client_access")
+    if row is not None:
+        try:
+            saved = _decrypt_access_config(row.encrypted_value)
+            defaults.update({key: saved[key] for key in defaults if isinstance(saved.get(key), bool)})
+        except Exception:
+            logger.error("Plan B access settings could not be decrypted")
+            defaults = {key: False for key in defaults}
+    defaults["email_enabled"] = defaults["email_enabled"] and await _smtp_ready(db)
+    defaults["yandex_enabled"] = defaults["yandex_enabled"] and _yandex_ready()
+    defaults["telegram_enabled"] = defaults["telegram_enabled"] and settings.telegram_ready
+    defaults["web_enabled"] = defaults["web_enabled"] and _web_ready()
+    defaults["registration_enabled"] = (
+        defaults["registration_enabled"]
+        and settings.provisioning_ready
+        and any(defaults[key] for key in ("email_enabled", "yandex_enabled", "telegram_enabled"))
+    )
+    return defaults
+
+
+async def _email_enabled(db: AsyncSession) -> bool:
+    return (await _access_config(db))["email_enabled"]
+
+
+async def _yandex_enabled(db: AsyncSession) -> bool:
+    return (await _access_config(db))["yandex_enabled"]
+
+
+async def _telegram_enabled(db: AsyncSession) -> bool:
+    return (await _access_config(db))["telegram_enabled"]
+
+
+def _web_ready() -> bool:
     cors_is_restricted = "*" not in cors_settings.allowed_origins
     return (
         settings.web_ready
         and cors_is_restricted
         and "https://planb.ravicom.ru" in cors_settings.allowed_origins
-        and (_email_enabled() or _yandex_enabled() or _telegram_enabled())
     )
 
 
-def _require_web_origin(origin: str | None) -> None:
-    if not _web_enabled():
+async def _web_enabled(db: AsyncSession) -> bool:
+    return _web_ready() and (await _access_config(db))["web_enabled"]
+
+
+async def _require_web_origin(origin: str | None, db: AsyncSession) -> None:
+    if not await _web_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Веб-вход пока не включён.")
+    _verify_web_origin(origin)
+
+
+def _verify_web_origin(origin: str | None) -> None:
     if origin != "https://planb.ravicom.ru":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Веб-вход доступен только на официальном сайте Плана Б.")
 
@@ -263,57 +417,58 @@ def _require_web_origin(origin: str | None) -> None:
 def _client_callback_uri(client_type: str, provider: str, **params: str) -> str:
     query = urlencode({"provider": provider, **params})
     if client_type == "web":
-        if not _web_enabled():
+        if not _web_ready():
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Веб-вход пока не включён.")
         return settings.web_callback_uri + "#" + query
     separator = "&" if "?" in settings.app_callback_uri else "?"
     return settings.app_callback_uri + separator + query
 
 
-def _send_email_sync(address: str, code: str) -> None:
+def _send_email_sync(address: str, code: str, smtp: dict[str, object]) -> None:
     message = EmailMessage()
     message["Subject"] = "Код входа в План Б"
-    message["From"] = settings.smtp_from
+    message["From"] = str(smtp["sender"])
     message["To"] = address
     message.set_content(
         f"Код подтверждения: {code}\n\nОн действует {settings.email_code_ttl_seconds // 60} минут. "
         "Если вы не запрашивали код, просто проигнорируйте это письмо."
     )
     context = ssl.create_default_context()
-    if settings.smtp_port == 465:
-        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=12, context=context) as client:
-            if settings.smtp_username:
-                client.login(settings.smtp_username, settings.smtp_password)
+    if smtp["port"] == 465:
+        with smtplib.SMTP_SSL(str(smtp["host"]), int(smtp["port"]), timeout=12, context=context) as client:
+            if smtp["username"]:
+                client.login(str(smtp["username"]), str(smtp["password"]))
             client.send_message(message)
         return
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=12) as client:
+    with smtplib.SMTP(str(smtp["host"]), int(smtp["port"]), timeout=12) as client:
         client.ehlo()
-        if settings.smtp_starttls:
+        if smtp["starttls"] is True:
             client.starttls(context=context)
             client.ehlo()
-        if settings.smtp_username:
-            client.login(settings.smtp_username, settings.smtp_password)
+        if smtp["username"]:
+            client.login(str(smtp["username"]), str(smtp["password"]))
         client.send_message(message)
 
 
 @router.get("/auth/options")
 async def auth_options(db: AsyncSession = Depends(get_db)):
-    email_enabled = _email_enabled()
-    yandex_enabled = _yandex_enabled()
-    telegram_enabled = _telegram_enabled()
-    registration_enabled = settings.provisioning_ready
-    if settings.provisioning_ready:
+    access = await _access_config(db)
+    email_enabled = access["email_enabled"]
+    yandex_enabled = access["yandex_enabled"]
+    telegram_enabled = access["telegram_enabled"]
+    registration_enabled = access["registration_enabled"]
+    if registration_enabled:
         try:
             await _resolve_group_ids(db)
         except (HTTPException, ValueError):
             registration_enabled = False
-    registration_enabled = registration_enabled and (email_enabled or yandex_enabled or telegram_enabled)
+    methods_enabled = email_enabled or yandex_enabled or telegram_enabled
     return {
         "email_enabled": email_enabled,
         "yandex_enabled": yandex_enabled,
         "telegram_enabled": telegram_enabled,
         "registration_enabled": registration_enabled,
-        "web_enabled": _web_enabled(),
+        "web_enabled": access["web_enabled"] and methods_enabled,
         "subscription_policy": ({
             "group": "planb_users",
             "data_limit_bytes": settings.data_limit_bytes,
@@ -332,10 +487,11 @@ async def request_email_code(
     planb_session: str | None = Cookie(default=None),
 ):
     _require_secret()
-    if not _email_enabled():
+    smtp_config = await _smtp_config(db)
+    if not (await _access_config(db))["email_enabled"]:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход по почте временно недоступен.")
     if payload.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     current_account = None
     effective_authorization = authorization or (f"Bearer {planb_session}" if planb_session else None)
     if effective_authorization:
@@ -394,7 +550,7 @@ async def request_email_code(
         return {"message": "Если адрес указан верно, письмо с кодом скоро придёт."}
 
     try:
-        await asyncio.to_thread(_send_email_sync, payload.email, code)
+        await asyncio.to_thread(_send_email_sync, payload.email, code, smtp_config)
     except Exception as error:
         logger.warning("Client email delivery failed (%s)", type(error).__name__)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Не удалось отправить письмо. Попробуйте позже.") from None
@@ -549,6 +705,8 @@ async def _resolve_account(db: AsyncSession, email: str | None, name: str | None
         await _reject_unlinked_legacy_email(db, email)
 
     if account is None:
+        if not (await _access_config(db))["registration_enabled"]:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Регистрация новых профилей временно выключена.")
         if not name:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Провайдер не передал имя аккаунта.")
         account = ClientAccount(email=email, display_name=name)
@@ -670,10 +828,10 @@ async def verify_email_code(
     planb_session: str | None = Cookie(default=None),
 ):
     _require_secret()
-    if not _email_enabled():
+    if not await _email_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход по почте отключён.")
     if payload.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     client_ip = request.client.host if request.client is not None else "unknown"
     if not await _enforce_rate_limit(db, "email-verify:" + client_ip, 30, 3600):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Слишком много попыток. Попробуйте позже.")
@@ -739,8 +897,8 @@ async def yandex_start(
 ):
     _require_secret()
     if payload.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
-    if not _yandex_enabled():
+        await _require_web_origin(request.headers.get("origin"), db)
+    if not await _yandex_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход через Яндекс пока не настроен.")
     client_ip = request.client.host if request.client is not None else "unknown"
     if not await _enforce_rate_limit(db, "yandex-start:" + client_ip, 20, 3600):
@@ -848,14 +1006,14 @@ async def yandex_callback(
     db: AsyncSession = Depends(get_db),
 ):
     _require_secret()
-    if not _yandex_enabled():
+    if not await _yandex_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход через Яндекс пока не настроен.")
     await begin_immediate_if_sqlite(db)
     state_hash = _sha256_hex(state)
     tx = await db.get(ClientYandexTransaction, state_hash, with_for_update=True)
     if tx is None or _aware(tx.expires_at) <= _now() or tx.ticket_hash is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Сессия входа истекла. Начните вход заново.")
-    if tx.client_type == "web" and not _web_enabled():
+    if tx.client_type == "web" and not await _web_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Веб-вход отключён.")
     if tx.purpose == "link":
         tx.expires_at = _now()
@@ -934,7 +1092,7 @@ async def yandex_exchange(
     ):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Ссылка входа недействительна или уже использована.")
     if tx.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     account = await db.get(ClientAccount, tx.account_id)
     if account is None or account.state != "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Аккаунт пока не готов.")
@@ -1115,8 +1273,8 @@ async def telegram_start(
 ):
     _require_secret()
     if payload.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
-    if not _telegram_enabled():
+        await _require_web_origin(request.headers.get("origin"), db)
+    if not await _telegram_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход через Telegram пока не настроен.")
     client_ip = request.client.host if request.client is not None else "unknown"
     if not await _enforce_rate_limit(db, "telegram-start:" + client_ip, 20, 3600):
@@ -1161,14 +1319,14 @@ async def telegram_callback(
     db: AsyncSession = Depends(get_db),
 ):
     _require_secret()
-    if not _telegram_enabled():
+    if not await _telegram_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Вход через Telegram пока не настроен.")
     await begin_immediate_if_sqlite(db)
     state_hash = _sha256_hex(state)
     tx = await db.get(ClientTelegramTransaction, state_hash, with_for_update=True)
     if tx is None or _aware(tx.expires_at) <= _now() or tx.ticket_hash is not None or tx.consumed_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Сессия Telegram-входа истекла. Начните вход заново.")
-    if tx.client_type == "web" and not _web_enabled():
+    if tx.client_type == "web" and not await _web_enabled(db):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Веб-вход отключён.")
     if tx.purpose == "link":
         tx.expires_at = _now()
@@ -1246,7 +1404,7 @@ async def telegram_exchange(
     ):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Ссылка Telegram-входа недействительна или уже использована.")
     if tx.client_type == "web":
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     account = await db.get(ClientAccount, tx.account_id)
     if account is None or account.state != "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Аккаунт пока не готов.")
@@ -1327,7 +1485,7 @@ async def client_me(
     planb_session: str | None = Cookie(default=None),
 ):
     if planb_session:
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     account, _ = await _authenticated_account(db, authorization or (f"Bearer {planb_session}" if planb_session else None))
     await _provision_free_access_when_billing_disabled(db, account)
     providers_stmt = select(ClientIdentity.provider).where(ClientIdentity.account_id == account.id)
@@ -1493,6 +1651,134 @@ async def _bonus_config(db: AsyncSession) -> tuple[str, bool]:
         return "", False
 
 
+@router.get("/admin/access-options")
+async def admin_get_access_options(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("settings", "update")),
+):
+    _require_secret()
+    access = await _access_config(db)
+    registration_ready = False
+    if settings.provisioning_ready:
+        try:
+            await _resolve_group_ids(db)
+            registration_ready = True
+        except (HTTPException, ValueError):
+            pass
+    return {
+        **access,
+        "email_ready": await _smtp_ready(db),
+        "yandex_ready": _yandex_ready(),
+        "telegram_ready": settings.telegram_ready,
+        "registration_ready": registration_ready,
+        "web_ready": _web_ready(),
+    }
+
+
+@router.put("/admin/access-options")
+async def admin_set_access_options(
+    payload: ClientAccessAdminUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("settings", "update")),
+):
+    _require_secret()
+    ready = {
+        "web_enabled": _web_ready(),
+        "email_enabled": await _smtp_ready(db),
+        "yandex_enabled": _yandex_ready(),
+        "telegram_enabled": settings.telegram_ready,
+    }
+    requested = {
+        "web_enabled": payload.web_enabled,
+        "email_enabled": payload.email_enabled,
+        "yandex_enabled": payload.yandex_enabled,
+        "telegram_enabled": payload.telegram_enabled,
+    }
+    unavailable = [key for key, enabled in requested.items() if enabled and not ready[key]]
+    if unavailable:
+        labels = {
+            "web_enabled": "настройки веб-кабинета",
+            "email_enabled": "SMTP отправитель",
+            "yandex_enabled": "настройки Яндекс ID",
+            "telegram_enabled": "настройки Telegram",
+        }
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Нельзя включить: не настроено — " + ", ".join(labels[key] for key in unavailable) + ".",
+        )
+    registration_ready = False
+    if settings.provisioning_ready:
+        try:
+            await _resolve_group_ids(db)
+            registration_ready = True
+        except (HTTPException, ValueError):
+            pass
+    if payload.registration_enabled and (not registration_ready or not any(requested.values())):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Для регистрации настройте выдачу VPN-профилей и включите хотя бы один способ входа.",
+        )
+    value = {**requested, "registration_enabled": payload.registration_enabled}
+    encrypted = _encrypt_access_config(value)
+    setting = await db.get(ClientAppSetting, "client_access")
+    if setting is None:
+        db.add(ClientAppSetting(key="client_access", encrypted_value=encrypted))
+    else:
+        setting.encrypted_value = encrypted
+        setting.updated_at = _now()
+    await db.commit()
+    return await admin_get_access_options(db)
+
+
+@router.get("/admin/smtp-settings")
+async def admin_get_smtp_settings(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("settings", "update")),
+):
+    _require_secret()
+    config = await _smtp_config(db)
+    return {
+        "configured": bool(config.get("host") and config.get("sender")),
+        "ready": _smtp_config_ready(config),
+        "host": config.get("host", ""),
+        "port": config.get("port", 587),
+        "username": config.get("username", ""),
+        "sender": config.get("sender", ""),
+        "starttls": config.get("starttls") is True,
+        "has_password": bool(config.get("password")),
+    }
+
+
+@router.put("/admin/smtp-settings")
+async def admin_set_smtp_settings(
+    payload: ClientSMTPAdminUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("settings", "update")),
+):
+    _require_secret()
+    old = await _smtp_config(db)
+    password = payload.password
+    if not password and payload.username and payload.username == old.get("username"):
+        password = str(old.get("password", ""))
+    config: dict[str, object] = {
+        "host": payload.host,
+        "port": payload.port,
+        "username": payload.username.strip(),
+        "password": password,
+        "sender": payload.sender,
+        "starttls": payload.starttls,
+    }
+    encrypted = _encrypt_smtp_config(config)
+    setting = await db.get(ClientAppSetting, "client_smtp")
+    if setting is None:
+        db.add(ClientAppSetting(key="client_smtp", encrypted_value=encrypted))
+    else:
+        setting.encrypted_value = encrypted
+        setting.updated_at = _now()
+    await db.commit()
+    return await admin_get_smtp_settings(db)
+
+
 @router.get("/admin/client-billing")
 async def admin_get_client_billing(
     db: AsyncSession = Depends(get_db),
@@ -1576,7 +1862,7 @@ async def update_bonus_subscription(
     planb_session: str | None = Cookie(default=None),
 ):
     if planb_session:
-        _require_web_origin(request.headers.get("origin"))
+        await _require_web_origin(request.headers.get("origin"), db)
     account, _ = await _authenticated_account(
         db, authorization or (f"Bearer {planb_session}" if planb_session else None)
     )
@@ -1602,7 +1888,7 @@ async def client_logout(
     planb_session: str | None = Cookie(default=None),
 ):
     if planb_session:
-        _require_web_origin(request.headers.get("origin"))
+        _verify_web_origin(request.headers.get("origin"))
     scheme, _, token = (authorization or (f"Bearer {planb_session}" if planb_session else "")).partition(" ")
     if scheme.casefold() == "bearer" and token:
         session = await db.get(ClientSession, _sha256_hex(token))

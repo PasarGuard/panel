@@ -637,6 +637,9 @@
     "planbBonus": {
       "title": "Plan B bonus"
     },
+    "planbAccess": {
+      "title": "Plan B access"
+    },
     "clientBilling": {
       "title": "Paid subscriptions"
     },

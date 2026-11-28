@@ -753,6 +753,9 @@
     "planbBonus": {
       "title": "Бонус План Б"
     },
+    "planbAccess": {
+      "title": "Доступ План Б"
+    },
     "clientBilling": {
       "title": "Платные подписки"
     },

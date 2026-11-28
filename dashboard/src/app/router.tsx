@@ -37,6 +37,9 @@ const HwidSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.set
 const NotificationSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.notifications'))
 const SubscriptionSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.subscriptions'))
 const TelegramSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.telegram'))
+const PlanBAccessSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.planb-access'))
+const PlanBBonusSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.planb-bonus'))
+const PlanBClientBillingSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.client-billing'))
 const WebhookSettings = lazyWithChunkRecovery(() => import('../pages/_dashboard.settings.webhook'))
 const Statistics = lazyWithChunkRecovery(() => import('../pages/_dashboard.statistics'))
 const TemplatesLayout = lazyWithChunkRecovery(() => import('../pages/_dashboard.templates'))
@@ -312,6 +315,30 @@ export const router = createHashRouter([
             element: (
               <Suspense fallback={<LoadingSpinner />}>
                 <TelegramSettings />
+              </Suspense>
+            ),
+          },
+          {
+            path: '/settings/planb-access',
+            element: (
+              <Suspense fallback={<LoadingSpinner />}>
+                <PlanBAccessSettings />
+              </Suspense>
+            ),
+          },
+          {
+            path: '/settings/planb-bonus',
+            element: (
+              <Suspense fallback={<LoadingSpinner />}>
+                <PlanBBonusSettings />
+              </Suspense>
+            ),
+          },
+          {
+            path: '/settings/client-billing',
+            element: (
+              <Suspense fallback={<LoadingSpinner />}>
+                <PlanBClientBillingSettings />
               </Suspense>
             ),
           },
