@@ -117,7 +117,7 @@ export function MobileNavigation({
         <div className={cn('pointer-events-auto mx-auto', featured.length <= 1 ? 'max-w-64' : featured.length === 2 ? 'max-w-80' : 'max-w-lg')}>
           <LiquidNavigation
             frame
-            dockClassName="bg-card ring-border/70 relative flex w-full items-center gap-0.5 rounded-full p-1.5 shadow-[0_8px_24px_#0002] ring-1 group-data-[optics]/liquid:bg-transparent dark:ring-primary/30 dark:shadow-[0_14px_36px_#0006] dark:group-data-[optics]/liquid:ring-0"
+            dockClassName="ring-border/70 relative flex w-full items-center gap-0.5 rounded-full p-1.5 shadow-[0_8px_24px_#0002] ring-1 dark:bg-card dark:ring-primary/30 dark:shadow-[0_14px_36px_#0006] dark:group-data-[optics]/liquid:bg-transparent dark:group-data-[optics]/liquid:ring-0"
           >
             {controls}
           </LiquidNavigation>

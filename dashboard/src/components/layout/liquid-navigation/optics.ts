@@ -90,7 +90,7 @@ const fragmentSource = `
       float innerRim = exp(-abs(shell + 3.0) * 0.57);
       color += u_highlight * edge * (0.19 + 0.43 * upperRim + 0.19 * lowerRim);
       color += mix(u_tint.rgb, u_highlight, 0.56) * innerRim * (0.08 + 0.24 * lowerRim);
-      alpha *= mix(0.52, 0.44, isLight) + 0.27 * bevel;
+      alpha *= mix(0.52, 0.18, isLight) + mix(0.27, 0.50, isLight) * bevel;
     }
 
     if (pill < 0.9) {
@@ -194,10 +194,11 @@ function paintTintedGlass(context: CanvasRenderingContext2D, motion: ReturnType<
   const tint = toCanvasColor(palette.tint)
 
   function paintCapsule(x: number, y: number, halfWidth: number, radius: number, framed = false) {
+    const lightShell = framed && palette.appearance === 'light'
     const gradient = context.createLinearGradient(x, y - radius, x, y + radius)
-    gradient.addColorStop(0, framed ? toCanvasColor(palette.highlight, 0.48) : highlight)
-    gradient.addColorStop(framed ? 0.12 : 0.22, framed ? toCanvasColor(palette.backdrop, 0.5) : tint)
-    gradient.addColorStop(0.69, framed ? toCanvasColor(palette.shell, 0.52) : backdrop)
+    gradient.addColorStop(0, framed ? toCanvasColor(palette.highlight, lightShell ? 0.75 : 0.48) : highlight)
+    gradient.addColorStop(framed ? 0.12 : 0.22, framed ? toCanvasColor(palette.backdrop, lightShell ? 0.18 : 0.5) : tint)
+    gradient.addColorStop(0.69, framed ? toCanvasColor(palette.shell, lightShell ? 0.18 : 0.52) : backdrop)
     gradient.addColorStop(1, framed ? toCanvasColor(palette.highlight, 0.22) : tint)
     context.beginPath()
     if (typeof context.roundRect === 'function') {
