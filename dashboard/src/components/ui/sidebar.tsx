@@ -158,10 +158,18 @@ const Sidebar = React.forwardRef<
     side?: 'left' | 'right'
     variant?: 'sidebar' | 'floating' | 'inset'
     collapsible?: 'offcanvas' | 'icon' | 'none'
+    mobileId?: string
+    mobileTriggerRef?: React.RefObject<HTMLButtonElement | null>
+    mobileClassName?: string
+    panelClassName?: string
   }
->(({ side = 'left', variant = 'sidebar', collapsible = 'offcanvas', className, children, ...props }, ref) => {
+>(({ side = 'left', variant = 'sidebar', collapsible = 'offcanvas', className, mobileId, mobileTriggerRef, mobileClassName, panelClassName, children, ...props }, ref) => {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
-  const mobileContentRef = React.useRef<HTMLDivElement>(null)
+  const { t } = useTranslation()
+
+  React.useEffect(() => {
+    if (!isMobile) setOpenMobile(false)
+  }, [isMobile, setOpenMobile])
 
   if (collapsible === 'none') {
     return (
@@ -173,15 +181,21 @@ const Sidebar = React.forwardRef<
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
+      <Sheet open={openMobile} onOpenChange={setOpenMobile}>
         <SheetContent
-          ref={mobileContentRef}
+          id={mobileId}
           data-sidebar="sidebar"
           data-mobile="true"
           tabIndex={-1}
-          className="bg-sidebar text-sidebar-foreground before:bg-sidebar top-0 h-[100dvh] max-h-[100dvh] w-(--sidebar-width) max-w-[90vw] p-0 outline-none before:absolute before:inset-x-0 before:top-0 before:h-[env(safe-area-inset-top)] before:content-[''] focus:outline-none [&>button]:hidden"
-          onOpenAutoFocus={event => {
-            event.preventDefault()
+          className={cn(
+            'bg-sidebar text-sidebar-foreground top-0 h-dvh max-h-dvh w-(--sidebar-width) max-w-[90vw] p-0 outline-none focus:outline-none motion-reduce:animate-none motion-reduce:transition-none [&>button]:hidden',
+            mobileClassName,
+          )}
+          onCloseAutoFocus={event => {
+            if (mobileTriggerRef?.current) {
+              event.preventDefault()
+              mobileTriggerRef.current.focus({ preventScroll: true })
+            }
           }}
           style={
             {
@@ -190,9 +204,9 @@ const Sidebar = React.forwardRef<
           }
           side={side}
         >
-          <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
-          <SheetDescription className="sr-only">Main navigation menu for the application</SheetDescription>
-          <div className="flex h-full w-full flex-col pt-[env(safe-area-inset-top)]">{children}</div>
+          <SheetTitle className="sr-only">{t('theme.navigation.menu')}</SheetTitle>
+          <SheetDescription className="sr-only">{t('theme.navigation.menuDescription')}</SheetDescription>
+          <div className="flex h-full w-full flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">{children}</div>
         </SheetContent>
       </Sheet>
     )
@@ -210,7 +224,7 @@ const Sidebar = React.forwardRef<
       {/* This is what handles the sidebar gap on desktop */}
       <div
         className={cn(
-          'relative h-svh w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear',
+          'relative h-svh w-(--sidebar-width) bg-transparent motion-safe:transition-[width] motion-safe:duration-200',
           'group-data-[collapsible=offcanvas]:w-0',
           'group-data-[side=right]:rotate-180',
           variant === 'floating' || variant === 'inset' ? 'group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)_+_1rem)]' : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon)',
@@ -218,7 +232,7 @@ const Sidebar = React.forwardRef<
       />
       <div
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex',
+          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) motion-safe:transition-[left,right,width] motion-safe:duration-200 md:flex',
           side === 'left' ? 'left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]' : 'right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]',
           // Adjust the padding for floating and inset variants.
           variant === 'floating' || variant === 'inset'
@@ -230,7 +244,7 @@ const Sidebar = React.forwardRef<
       >
         <div
           data-sidebar="sidebar"
-          className="bg-sidebar group-data-[variant=floating]:border-sidebar-border flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:shadow"
+          className={cn('bg-sidebar flex h-full w-full flex-col motion-reduce:transition-none', variant === 'floating' && 'border-sidebar-border rounded-lg border shadow', panelClassName)}
         >
           {children}
         </div>
