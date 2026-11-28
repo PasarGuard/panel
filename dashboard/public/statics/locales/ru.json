@@ -750,6 +750,12 @@
     "theme": {
       "title": "Тема"
     },
+    "planbBonus": {
+      "title": "Бонус План Б"
+    },
+    "clientBilling": {
+      "title": "Платные подписки"
+    },
     "general": {
       "title": "Общие",
       "description": "Настройте основные параметры системы",

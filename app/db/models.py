@@ -2,6 +2,7 @@ import os
 from datetime import UTC, datetime as dt
 from enum import Enum
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     and_,
     case,
     event,
+    false,
     func,
     or_,
 )
@@ -1102,3 +1104,222 @@ class TempKey(Base):
     expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     used_by_ip: Mapped[str | None] = mapped_column(String(45), default=None)
+
+
+class ClientAccount(Base):
+    """End-user identity owned by the mobile client, linked to one PasarGuard user."""
+
+    __tablename__ = "client_accounts"
+    __table_args__ = (UniqueConstraint("pasarguard_user_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str | None] = mapped_column(String(40), default=None)
+    avatar_url: Mapped[str | None] = mapped_column(String(500), default=None)
+    bonus_subscription_enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    billing_legacy_access: Mapped[bool] = mapped_column(default=False, server_default=false())
+    pasarguard_user_id: Mapped[int | None] = fk_id_column("users.id", ondelete="SET NULL", default=None)
+    state: Mapped[str] = mapped_column(String(16), default="provisioning", server_default="provisioning")
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientPlan(Base):
+    """Operator-maintained catalog entry. No plans are seeded by this migration."""
+
+    __tablename__ = "client_plans"
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    duration_days: Mapped[int] = mapped_column()
+    published: Mapped[bool] = mapped_column(default=False, server_default=false())
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    updated_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientOrder(Base):
+    __tablename__ = "client_orders"
+    __table_args__ = (Index("ix_client_orders_account_created", "account_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="RESTRICT"), index=True)
+    plan_code: Mapped[str] = mapped_column(String(64), ForeignKey("client_plans.code", ondelete="RESTRICT"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    duration_days: Mapped[int] = mapped_column()
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    checkout_url: Mapped[str | None] = mapped_column(Text, default=None)
+    checkout_expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    updated_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientPayment(Base):
+    __tablename__ = "client_payments"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_payment_id"),
+        UniqueConstraint("order_id"),
+        Index("ix_client_payments_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    order_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_orders.id", ondelete="RESTRICT"))
+    provider: Mapped[str] = mapped_column(String(32))
+    provider_payment_id: Mapped[str | None] = mapped_column(String(160), default=None)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    verified_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    updated_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientEntitlement(Base):
+    __tablename__ = "client_entitlements"
+    __table_args__ = (Index("ix_client_entitlements_account_state", "account_id", "state"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="RESTRICT"), index=True)
+    order_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_orders.id", ondelete="RESTRICT"), unique=True)
+    plan_code: Mapped[str] = mapped_column(String(64), ForeignKey("client_plans.code", ondelete="RESTRICT"))
+    state: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    starts_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    ends_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    pasarguard_user_id: Mapped[int | None] = fk_id_column("users.id", ondelete="SET NULL", default=None)
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientBillingWebhookEvent(Base):
+    __tablename__ = "client_billing_webhook_events"
+    __table_args__ = (UniqueConstraint("provider", "provider_event_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    provider: Mapped[str] = mapped_column(String(32))
+    provider_event_id: Mapped[str] = mapped_column(String(160))
+    provider_payment_id: Mapped[str] = mapped_column(String(160))
+    outcome: Mapped[str] = mapped_column(String(24))
+    received_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    processed_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class ClientBillingOutbox(Base):
+    __tablename__ = "client_billing_outbox"
+    __table_args__ = (Index("ix_client_billing_outbox_state_created", "state", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, init=False, default_factory=lambda: str(uuid4()))
+    order_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_orders.id", ondelete="RESTRICT"), unique=True)
+    event_type: Mapped[str] = mapped_column(String(32), default="entitlement.activate", server_default="entitlement.activate")
+    state: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    claim_token: Mapped[str | None] = mapped_column(String(36), default=None)
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    processed_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class ClientTrustTunnelAccess(Base):
+    """Encrypted per-account TrustTunnel credentials and exported import link."""
+
+    __tablename__ = "client_trusttunnel_access"
+    __table_args__ = (Index("ix_client_trusttunnel_access_state_expiry", "state", "active_until"),)
+
+    account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("client_accounts.id", ondelete="RESTRICT"), primary_key=True
+    )
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    encrypted_password: Mapped[str] = mapped_column(Text)
+    encrypted_deeplink: Mapped[str | None] = mapped_column(Text, default=None)
+    state: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    active_until: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    updated_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientIdentity(Base):
+    __tablename__ = "client_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject"),)
+
+    id: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, primary_key=True, init=False, autoincrement=True)
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientEmailChallenge(Base):
+    __tablename__ = "client_email_challenges"
+
+    email: Mapped[str] = mapped_column(String(254), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    requested_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    daily_window_started_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    display_name: Mapped[str | None] = mapped_column(String(160), default=None)
+    link_account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="CASCADE"), default=None)
+    daily_request_count: Mapped[int] = mapped_column(default=1, server_default="1")
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class ClientAuthRateLimit(Base):
+    __tablename__ = "client_auth_rate_limits"
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    request_count: Mapped[int] = mapped_column(default=1, server_default="1")
+
+
+class ClientAppSetting(Base):
+    """Encrypted Plan B owner settings that must be editable without exposing secrets."""
+
+    __tablename__ = "client_app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    encrypted_value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+
+
+class ClientSession(Base):
+    __tablename__ = "client_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    revoked_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class ClientYandexTransaction(Base):
+    __tablename__ = "client_yandex_transactions"
+    __table_args__ = (Index("ix_client_yandex_transactions_expires_at", "expires_at"),)
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    yandex_verifier_ciphertext: Mapped[str] = mapped_column(String(256))
+    app_code_challenge: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    ticket_hash: Mapped[str | None] = mapped_column(String(64), unique=True, default=None)
+    ticket_expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="CASCADE"), default=None)
+    purpose: Mapped[str] = mapped_column(String(8), default="login", server_default="login")
+    client_type: Mapped[str] = mapped_column(String(8), default="android", server_default="android")
+    consumed_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class ClientTelegramTransaction(Base):
+    __tablename__ = "client_telegram_transactions"
+    __table_args__ = (Index("ix_client_telegram_transactions_expires_at", "expires_at"),)
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    verifier_ciphertext: Mapped[str] = mapped_column(String(256))
+    nonce_hash: Mapped[str] = mapped_column(String(64))
+    app_code_challenge: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), default_factory=lambda: dt.now(UTC))
+    ticket_hash: Mapped[str | None] = mapped_column(String(64), unique=True, default=None)
+    ticket_expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    account_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("client_accounts.id", ondelete="CASCADE"), default=None)
+    purpose: Mapped[str] = mapped_column(String(8), default="login", server_default="login")
+    client_type: Mapped[str] = mapped_column(String(8), default="android", server_default="android")
+    consumed_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)

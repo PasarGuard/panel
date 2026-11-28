@@ -1,10 +1,27 @@
 import logging
+import ipaddress
 from time import perf_counter
 
 from h11 import LocalProtocolError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.utils.performance import request_phases, start_request_phases
+
+
+def _safe_path_for_log(scope: Scope) -> str:
+    # Query strings can carry OAuth codes/state, one-time tickets, or credentials.
+    return str(scope.get("path", ""))
+
+
+def _client_family_for_log(scope: Scope) -> str:
+    """Keep only address family in access logs; raw client IPs are not needed there."""
+    client = scope.get("client")
+    if not client:
+        return "unknown"
+    try:
+        return "IPv4" if ipaddress.ip_address(client[0]).version == 4 else "IPv6"
+    except ValueError:
+        return "unknown"
 
 
 class RequestProcessTimeLoggingMiddleware:
@@ -46,13 +63,9 @@ class RequestProcessTimeLoggingMiddleware:
                 raise
         finally:
             process_time_ms = (perf_counter() - start_time) * 1000
-            path = scope.get("path", "")
-            query_bytes = scope.get("query_string", b"")
-            if query_bytes:
-                path = f"{path}?{query_bytes.decode(errors='replace')}"
+            path = _safe_path_for_log(scope)
             http_version = scope.get("http_version", "1.1")
-            client = scope.get("client")
-            client_addr = client[0] if client else "-"
+            client_addr = _client_family_for_log(scope)
             method = scope.get("method", "-")
 
             self.access_logger.info(

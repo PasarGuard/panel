@@ -634,6 +634,12 @@
         }
       }
     },
+    "planbBonus": {
+      "title": "Plan B bonus"
+    },
+    "clientBilling": {
+      "title": "Paid subscriptions"
+    },
     "cleanup": {
       "title": "Cleanup",
       "description": "Manage expired accounts and reset data usage for system maintenance",

@@ -1,0 +1,1 @@
+"""Optional hosted checkout providers."""

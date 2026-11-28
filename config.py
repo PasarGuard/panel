@@ -1,14 +1,32 @@
 from functools import cached_property
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from role import Role
 
 
 class EnvSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
+    )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        return init_settings, file_secret_settings, env_settings, dotenv_settings
 
 
 class RuntimeSettings(EnvSettings):
@@ -186,6 +204,208 @@ class AuthSettings(EnvSettings):
         return self
 
 
+class ClientAuthSettings(EnvSettings):
+    """Configuration for the optional end-user mobile account API."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
+    )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls,
+        init_settings,
+        env_settings,
+        dotenv_settings,
+        file_secret_settings,
+    ):
+        # Mounted credentials take precedence over legacy environment/.env secrets.
+        return init_settings, file_secret_settings, env_settings, dotenv_settings
+
+    enabled: bool = Field(default=False, validation_alias="CLIENT_AUTH_ENABLED")
+    email_login_enabled: bool = Field(default=False, validation_alias="CLIENT_AUTH_EMAIL_LOGIN_ENABLED")
+    hmac_secret: str = Field(default="", validation_alias="CLIENT_AUTH_HMAC_SECRET")
+    smtp_host: str = Field(default="", validation_alias="CLIENT_AUTH_SMTP_HOST")
+    smtp_port: int = Field(default=587, ge=1, le=65535, validation_alias="CLIENT_AUTH_SMTP_PORT")
+    smtp_username: str = Field(default="", validation_alias="CLIENT_AUTH_SMTP_USERNAME")
+    smtp_password: str = Field(default="", validation_alias="CLIENT_AUTH_SMTP_PASSWORD")
+    smtp_from: str = Field(default="planb@ravicom.ru", validation_alias="CLIENT_AUTH_SMTP_FROM")
+    smtp_starttls: bool = Field(default=True, validation_alias="CLIENT_AUTH_SMTP_STARTTLS")
+    yandex_client_id: str = Field(default="", validation_alias="CLIENT_AUTH_YANDEX_CLIENT_ID")
+    yandex_client_secret: str = Field(default="", validation_alias="CLIENT_AUTH_YANDEX_CLIENT_SECRET")
+    yandex_redirect_uri: str = Field(default="", validation_alias="CLIENT_AUTH_YANDEX_REDIRECT_URI")
+    telegram_client_id: str = Field(default="", validation_alias="CLIENT_AUTH_TELEGRAM_CLIENT_ID")
+    telegram_client_secret: str = Field(default="", validation_alias="CLIENT_AUTH_TELEGRAM_CLIENT_SECRET")
+    telegram_redirect_uri: str = Field(default="", validation_alias="CLIENT_AUTH_TELEGRAM_REDIRECT_URI")
+    app_callback_uri: str = Field(
+        default="ru.ravicom.vpn://auth/callback", validation_alias="CLIENT_AUTH_APP_CALLBACK_URI"
+    )
+    web_client_enabled: bool = Field(default=False, validation_alias="CLIENT_AUTH_WEB_ENABLED")
+    web_callback_uri: str = Field(
+        default="https://planb.ravicom.ru/auth/callback/", validation_alias="CLIENT_AUTH_WEB_CALLBACK_URI"
+    )
+    bonus_subscription_url: SecretStr = Field(
+        default=SecretStr(""), validation_alias="CLIENT_AUTH_BONUS_SUBSCRIPTION_URL"
+    )
+    bonus_sharing_enabled: bool = Field(default=False, validation_alias="CLIENT_AUTH_BONUS_SHARING_ENABLED")
+    admin_username: str = Field(default="", validation_alias="CLIENT_AUTH_ADMIN_USERNAME")
+    group_ids_raw: str = Field(default="", validation_alias="CLIENT_AUTH_GROUP_IDS")
+    group_names_raw: str = Field(default="", validation_alias="CLIENT_AUTH_GROUP_NAMES")
+    data_limit_bytes: int | None = Field(default=None, ge=1, validation_alias="CLIENT_AUTH_DATA_LIMIT_BYTES")
+    expire_days: int | None = Field(default=None, ge=1, validation_alias="CLIENT_AUTH_EXPIRE_DAYS")
+    data_limit_reset_strategy: str = Field(
+        default="month", validation_alias="CLIENT_AUTH_DATA_LIMIT_RESET_STRATEGY"
+    )
+    email_code_ttl_seconds: int = Field(default=600, ge=60, le=1800, validation_alias="CLIENT_AUTH_EMAIL_CODE_TTL")
+    email_code_min_interval_seconds: int = Field(
+        default=60, ge=1, validation_alias="CLIENT_AUTH_EMAIL_CODE_MIN_INTERVAL"
+    )
+    email_code_daily_limit: int = Field(default=5, ge=1, validation_alias="CLIENT_AUTH_EMAIL_CODE_DAILY_LIMIT")
+    session_ttl_days: int = Field(default=30, ge=1, le=365, validation_alias="CLIENT_AUTH_SESSION_TTL_DAYS")
+    yandex_transaction_ttl_seconds: int = Field(
+        default=600, ge=60, le=900, validation_alias="CLIENT_AUTH_YANDEX_TX_TTL"
+    )
+    yandex_ticket_ttl_seconds: int = Field(default=90, ge=30, le=300, validation_alias="CLIENT_AUTH_YANDEX_TICKET_TTL")
+
+    @cached_property
+    def group_ids(self) -> list[int]:
+        values = [part.strip() for part in self.group_ids_raw.split(",") if part.strip()]
+        return [int(value) for value in values]
+
+    @cached_property
+    def group_names(self) -> list[str]:
+        return [part.strip() for part in self.group_names_raw.split(",") if part.strip()]
+
+    @cached_property
+    def email_ready(self) -> bool:
+        return self.enabled and bool(
+            self.hmac_secret and self.smtp_host and self.smtp_username and self.smtp_password and self.smtp_from
+        )
+
+    @cached_property
+    def yandex_ready(self) -> bool:
+        return self.enabled and bool(
+            self.hmac_secret
+            and self.yandex_client_id
+            and self.yandex_client_secret
+            and self.yandex_redirect_uri
+            and self.app_callback_uri
+        )
+
+    @cached_property
+    def telegram_ready(self) -> bool:
+        try:
+            redirect = urlparse(self.telegram_redirect_uri)
+            return bool(
+                self.enabled
+                and self.hmac_secret
+                and self.telegram_client_id
+                and self.telegram_client_secret
+                and redirect.scheme == "https"
+                and redirect.hostname
+                and redirect.path == "/api/client/auth/telegram/callback"
+                and not redirect.username
+                and not redirect.password
+                and not redirect.query
+                and not redirect.fragment
+            )
+        except ValueError:
+            return False
+
+    @cached_property
+    def web_ready(self) -> bool:
+        try:
+            callback = urlparse(self.web_callback_uri)
+            return bool(
+                self.web_client_enabled
+                and callback.scheme == "https"
+                and callback.hostname == "planb.ravicom.ru"
+                and callback.path == "/auth/callback/"
+                and not callback.username
+                and not callback.password
+                and not callback.query
+                and not callback.fragment
+            )
+        except ValueError:
+            return False
+
+    @cached_property
+    def provisioning_ready(self) -> bool:
+        # App-created accounts belong only to the approved Plan B group and quota.
+        # Manual group1 users must never be provisioned by app registration.
+        approved_policy = (
+            not self.group_ids
+            and self.group_names == ["planb_users"]
+            and self.data_limit_bytes == 50 * 1024**3
+            and self.expire_days == 30
+            and self.data_limit_reset_strategy == "month"
+        )
+        return bool(
+            self.admin_username
+            and approved_policy
+        )
+
+
+class ClientBillingSettings(EnvSettings):
+    """Paid checkout stays unavailable until a real provider adapter is configured."""
+
+    enabled: bool = Field(default=False, validation_alias="CLIENT_BILLING_ENABLED")
+    hysteria2_fallback_ready: bool = Field(
+        default=False, validation_alias="CLIENT_BILLING_HYSTERIA2_READY"
+    )
+    provider: str = Field(default="", validation_alias="CLIENT_BILLING_PROVIDER")
+    merchant_id: str = Field(default="", validation_alias="CLIENT_BILLING_MERCHANT_ID")
+    api_secret: SecretStr = Field(default=SecretStr(""), validation_alias="CLIENT_BILLING_API_SECRET")
+    webhook_secret: SecretStr = Field(default=SecretStr(""), validation_alias="CLIENT_BILLING_WEBHOOK_SECRET")
+    public_base_url: str = Field(default="", validation_alias="CLIENT_BILLING_PUBLIC_BASE_URL")
+    trusttunnel_agent_url: str = Field(default="", validation_alias="TRUSTTUNNEL_AGENT_URL")
+    trusttunnel_agent_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="TRUSTTUNNEL_AGENT_TOKEN"
+    )
+
+    @cached_property
+    def provider_configured(self) -> bool:
+        try:
+            parsed = urlparse(self.public_base_url)
+            return bool(
+                self.provider.strip()
+                and self.merchant_id.strip()
+                and len(self.api_secret.get_secret_value()) >= 16
+                and parsed.scheme == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and not parsed.query
+                and not parsed.fragment
+            )
+        except ValueError:
+            return False
+
+    @cached_property
+    def checkout_ready(self) -> bool:
+        return self.enabled and self.provider_configured
+
+    @cached_property
+    def trusttunnel_ready(self) -> bool:
+        try:
+            parsed = urlparse(self.trusttunnel_agent_url)
+            return bool(
+                parsed.scheme == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and not parsed.query
+                and not parsed.fragment
+                and len(self.trusttunnel_agent_token.get_secret_value()) >= 32
+            )
+        except ValueError:
+            return False
+
+
 class UsageSettings(EnvSettings):
     user_usage_history_flush_interval: int = Field(
         default=60,
@@ -223,6 +443,8 @@ template_settings = TemplateSettings()
 telegram_env_settings = TelegramEnvSettings()
 logging_settings = LoggingSettings()
 auth_settings = AuthSettings()
+client_auth_settings = ClientAuthSettings()
+client_billing_settings = ClientBillingSettings()
 usage_settings = UsageSettings()
 job_settings = JobSettings()
 
