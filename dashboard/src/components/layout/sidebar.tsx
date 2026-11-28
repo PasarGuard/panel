@@ -421,11 +421,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         data-navigation={navigation}
         mobileId={mobileMenuId}
         mobileTriggerRef={mobileTrigger}
-        mobileClassName={liquid ? 'bg-white dark:bg-neutral-900' : undefined}
+        mobileClassName={liquid ? 'bg-card dark:bg-neutral-900' : undefined}
         className={cn('border-sidebar-border', liquid ? 'p-3 group-data-[collapsible=icon]:px-2' : 'p-0')}
         panelClassName={cn(
           liquid
-            ? 'rounded-3xl border-black/6 bg-white shadow-[0_4px_14px_#0000000a] motion-safe:transition-[border-color,box-shadow] motion-safe:duration-300 dark:border-white/8 dark:bg-neutral-900 dark:shadow-none'
+            ? 'rounded-3xl border-border/60 bg-card shadow-[0_4px_14px_#0000000a] motion-safe:transition-[border-color,box-shadow] motion-safe:duration-300 dark:border-white/8 dark:bg-neutral-900 dark:shadow-none'
             : navigation === 'underline' && 'bg-background',
         )}
         side={isRTL ? 'right' : 'left'}

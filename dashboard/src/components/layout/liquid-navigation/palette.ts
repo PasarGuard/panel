@@ -1,5 +1,5 @@
 type Rgb = readonly [number, number, number]
-type GlassAppearance = 'dock' | 'light' | 'dark'
+type GlassAppearance = 'light' | 'dark'
 
 const shadow: Rgb = [0.045, 0.05, 0.065]
 const light: Rgb = [1, 1, 1]
@@ -22,22 +22,21 @@ export function toCanvasColor(color: Rgb, alpha = 1) {
   return `rgba(${color.map(channel => Math.round(channel * 255)).join(', ')}, ${alpha})`
 }
 
-export function createGlassPalette(surface: string, primary: string, appearance: GlassAppearance) {
-  const dock = appearance === 'dock'
+export function createGlassPalette(surface: string, primary: string, appearance: GlassAppearance, dock: boolean) {
+  const isLight = appearance === 'light'
   const primaryColor = rgb(primary)
   const base = rgb(surface)
   const accent = dock ? primaryColor : neutralTone(primaryColor)
-  const surfaceColor = dock ? base : neutralTone(base)
-  const lightSidebar = appearance === 'light'
+  const surfaceColor = dock || isLight ? base : neutralTone(base)
   const shade = dock ? shadow : neutralTone(shadow)
-  const shell = lightSidebar ? mix(light, surfaceColor, 0.3) : mix(mix(shade, surfaceColor, 0.15), accent, 0.16)
+  const shell = isLight ? surfaceColor : mix(mix(shade, surfaceColor, 0.15), accent, 0.16)
   return {
-    key: appearance + surface + primary,
+    key: `${appearance}:${dock}:${surface}:${primary}`,
     appearance,
     shell,
-    backdrop: mix(shell, accent, lightSidebar ? 0.15 : 0.24),
-    tint: mix(shell, accent, dock ? 0.66 : lightSidebar ? 0.24 : 0.44),
-    highlight: mix(accent, light, dock ? 0.73 : lightSidebar ? 0.83 : 0.56),
+    backdrop: mix(shell, accent, isLight ? 0.15 : 0.24),
+    tint: mix(shell, accent, isLight ? 0.24 : dock ? 0.66 : 0.44),
+    highlight: mix(accent, light, isLight ? 0.83 : dock ? 0.73 : 0.56),
   }
 }
 

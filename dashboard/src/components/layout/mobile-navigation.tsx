@@ -38,7 +38,7 @@ export function MobileNavigation({
   const controlClassName = cn(
     'group relative z-10 flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-[10px] leading-none font-medium text-muted-foreground outline-none max-[359px]:text-[9px] data-[selected=true]:font-semibold data-[selected=true]:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-safe:transition-colors sm:h-13 sm:gap-2 sm:text-[11px]',
     liquid
-      ? 'rounded-full hover:bg-primary/8 group-data-[optics]/liquid:text-white/85 group-data-[optics]/liquid:[text-shadow:0_1px_5px_#000b] group-data-[optics]/liquid:hover:bg-white/8 group-data-[optics]/liquid:focus-visible:ring-white/80 group-data-[optics]/liquid:data-[selected=true]:text-white sm:flex-row'
+      ? 'rounded-full hover:bg-primary/8 dark:group-data-[optics]/liquid:text-white/85 dark:group-data-[optics]/liquid:[text-shadow:0_1px_5px_#000b] dark:group-data-[optics]/liquid:hover:bg-white/8 dark:group-data-[optics]/liquid:focus-visible:ring-white/80 dark:group-data-[optics]/liquid:data-[selected=true]:text-white sm:flex-row'
       : 'rounded-lg hover:bg-muted motion-safe:transition-[color,background-color,scale] motion-safe:active:scale-95 sm:flex-row',
   )
 
@@ -117,7 +117,7 @@ export function MobileNavigation({
         <div className={cn('pointer-events-auto mx-auto', featured.length <= 1 ? 'max-w-64' : featured.length === 2 ? 'max-w-80' : 'max-w-lg')}>
           <LiquidNavigation
             frame
-            dockClassName="bg-card ring-primary/30 relative flex w-full items-center gap-0.5 rounded-full p-1.5 shadow-[0_14px_36px_#0006] ring-1 group-data-[optics]/liquid:bg-transparent group-data-[optics]/liquid:ring-0"
+            dockClassName="bg-card ring-border/70 relative flex w-full items-center gap-0.5 rounded-full p-1.5 shadow-[0_8px_24px_#0002] ring-1 group-data-[optics]/liquid:bg-transparent dark:ring-primary/30 dark:shadow-[0_14px_36px_#0006] dark:group-data-[optics]/liquid:ring-0"
           >
             {controls}
           </LiquidNavigation>

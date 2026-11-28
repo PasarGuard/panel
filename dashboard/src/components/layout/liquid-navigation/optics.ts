@@ -82,7 +82,7 @@ const fragmentSource = `
       vec2 normal = curve / max(length(curve), 0.1);
       float bevel = exp(min(shell, 0.0) / 7.0);
       // Live page refraction is composited behind the canvas by the browser.
-      color = mix(u_backdrop * 0.88, u_shellColor, 0.28);
+      color = mix(mix(u_backdrop * 0.88, u_shellColor, 0.28), u_shellColor, isLight);
       color += u_tint.rgb * 0.32 * bevel * (0.2 + 0.38 * max(-normal.y, 0.0));
       float upperRim = max(dot(normal, normalize(vec2(-0.37, -1.0))), 0.0);
       float lowerRim = max(dot(normal, normalize(vec2(0.49, 1.0))), 0.0);
@@ -172,7 +172,6 @@ function createResources(gl: WebGLRenderingContext, framed: boolean) {
   gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
   gl.uniform2f(uniform('material'), defaultSettings.frost, defaultSettings.reflection)
   gl.uniform2f(uniform('surface'), 0.1 + defaultSettings.gooeyness * 20, Number(framed))
-  if (framed) gl.uniform3f(uniform('backdrop'), 0, 0, 0)
   return {
     program,
     quad,
@@ -352,7 +351,8 @@ export function mountOptics({ stage, surface, canvas, fallback, dock, framed }: 
           gl.uniform4f(resources.tint, ...palette.tint, defaultSettings.tint)
           gl.uniform3f(resources.shellColor, ...palette.shell)
           gl.uniform3f(resources.highlight, ...palette.highlight)
-          if (!framed) gl.uniform3f(resources.backdrop, ...palette.backdrop)
+          const backdrop = framed && palette.appearance === 'dark' ? [0, 0, 0] : palette.backdrop
+          gl.uniform3f(resources.backdrop, backdrop[0], backdrop[1], backdrop[2])
           uploadedPalette = palette
         }
         gl.uniform4fv(resources.pills, droplets.pillData)

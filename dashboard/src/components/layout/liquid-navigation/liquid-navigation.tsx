@@ -13,7 +13,8 @@ export function LiquidNavigation({ frame = false, dockClassName, children }: { f
   const { colorTheme, customization, resolvedTheme } = useTheme()
   const palette = useMemo(() => {
     const vars = applyThemeCustomization(composeTheme(customization.baseColor, colorTheme, resolvedTheme), customization)
-    return createGlassPalette(resolveTokenHex(vars, '--sidebar-background'), resolveTokenHex(vars, '--primary'), frame ? 'dock' : resolvedTheme)
+    const surfaceToken = resolvedTheme === 'light' ? '--card' : '--sidebar-background'
+    return createGlassPalette(resolveTokenHex(vars, surfaceToken), resolveTokenHex(vars, '--primary'), resolvedTheme, frame)
   }, [colorTheme, customization, frame, resolvedTheme])
   const stage = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)

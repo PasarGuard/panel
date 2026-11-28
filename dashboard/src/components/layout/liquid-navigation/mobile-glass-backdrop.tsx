@@ -89,7 +89,7 @@ export function MobileGlassBackdrop() {
         aria-hidden="true"
         data-glass-backdrop={map ? 'refracted' : 'frosted'}
         className={cn(
-          'pointer-events-none absolute inset-0 rounded-full bg-black/34 [background-image:linear-gradient(174deg,#ffffff0e,transparent_34%,transparent_75%,#ffffff09)]',
+          'pointer-events-none absolute inset-0 rounded-full bg-card/90 [background-image:linear-gradient(174deg,#ffffff0e,transparent_34%,transparent_75%,#ffffff09)] dark:bg-black/34',
           map ? '[backdrop-filter:url(#pasarguard-mobile-glass)]' : 'backdrop-blur-[2.5px] backdrop-saturate-125',
         )}
       />
