@@ -3,7 +3,7 @@
  * Do not edit manually.
  * PasarGuardAPI
  * Unified GUI Censorship Resistant Solution
- * OpenAPI spec version: 5.5.1
+ * OpenAPI spec version: 5.6.0
  */
 import {
   useMutation,
@@ -320,7 +320,10 @@ export interface CustomVariable {
   value?: string;
 }
 
-export interface UserNotificationEnable {
+/**
+ * An admin's own preferences. Reminders about their users are opt-in.
+ */
+export interface OwnerNotificationEnable {
   create?: boolean;
   modify?: boolean;
   delete?: boolean;
@@ -328,6 +331,8 @@ export interface UserNotificationEnable {
   reset_data_usage?: boolean;
   data_reset_by_next?: boolean;
   subscription_revoked?: boolean;
+  percentage_reached?: boolean;
+  days_left?: boolean;
 }
 
 /**
@@ -342,7 +347,7 @@ export interface AdminContactInfo {
   profile_title?: string | null;
   support_url?: string | null;
   custom_variables?: CustomVariable[];
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
 }
 
 export type AdminCreateStatus = typeof AdminCreateStatus[keyof typeof AdminCreateStatus] | null;
@@ -380,7 +385,7 @@ export interface AdminCreate {
   support_url?: string | null;
   custom_variables?: CustomVariable[] | null;
   note?: string | null;
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   role_id: number;
   permission_overrides?: RoleLimits | null;
   username: string;
@@ -454,7 +459,7 @@ export interface AdminDetails {
   profile_title?: string | null;
   support_url?: string | null;
   custom_variables?: CustomVariable[];
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   total_users?: number;
   used_traffic?: number;
   data_limit?: number | null;
@@ -488,7 +493,7 @@ export interface AdminModify {
   support_url?: string | null;
   custom_variables?: CustomVariable[] | null;
   note?: string | null;
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   role_id?: number | null;
   permission_overrides?: RoleLimits | null;
 }
@@ -772,6 +777,21 @@ export interface MasqueHostSettings {
   xmux?: XMuxSettings | null;
 }
 
+export type MtprotoHostSettingsLinkType = typeof MtprotoHostSettingsLinkType[keyof typeof MtprotoHostSettingsLinkType];
+
+
+export const MtprotoHostSettingsLinkType = {
+  auto: 'auto',
+  tls: 'tls',
+  secure: 'secure',
+  classic: 'classic',
+  web: 'web',
+} as const;
+
+export interface MtprotoHostSettings {
+  link_type?: MtprotoHostSettingsLinkType;
+}
+
 export interface XDriveHostSettings {
   xmux?: XMuxSettings | null;
 }
@@ -783,6 +803,7 @@ export interface TransportSettings {
   tcp_settings?: TcpSettings | null;
   websocket_settings?: WebSocketSettings | null;
   masque_settings?: MasqueHostSettings | null;
+  mtproto_settings?: MtprotoHostSettings | null;
   xdrive_settings?: XDriveHostSettings | null;
 }
 
@@ -1176,6 +1197,32 @@ export interface BulkUsersSelection {
 export interface BulkUsersSetOwner {
   ids?: number[];
   admin_username: string;
+}
+
+export interface CertificateFingerprintRequest {
+  /** PEM certificate or chain; the first certificate is used. */
+  pem?: string | null;
+  /** Certificate file path on the panel server, containing PEM or DER. */
+  file_path?: string | null;
+  /** TLS server hostname or IP address, without a scheme or port. */
+  server?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 65535
+     */
+  port?: number;
+  /** Optional TLS SNI override for server probes. */
+  server_name?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 20
+     */
+  timeout?: number;
+}
+
+export interface CertificateFingerprintResponse {
+  /** SHA-256 of the complete leaf certificate DER, as 64 lowercase hexadecimal characters. */
+  sha256: string;
 }
 
 /**
@@ -1799,6 +1846,21 @@ export interface ModifyUserByTemplate {
   note?: string | null;
 }
 
+export interface MtprotoSettings {
+  secret?: string | null;
+  user_ad_tag?: string;
+  /**
+     * @minimum 0
+     * @maximum 4294967295
+     */
+  max_tcp_conns?: number;
+  /**
+     * @minimum 0
+     * @maximum 4294967295
+     */
+  max_unique_ips?: number;
+}
+
 export interface NextPlanModel {
   user_template_id?: number | null;
   data_limit?: number | null;
@@ -1827,7 +1889,10 @@ export interface NodeCreate {
   /** @minimum 0 */
   usage_coefficient?: number;
   connection_type: NodeConnectionType;
-  server_ca: string;
+  /** PEM trust certificate. Inactive when certificate_sha256 is set. */
+  server_ca?: string;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive: number;
   core_config_id: number;
   api_key: string;
@@ -1867,6 +1932,8 @@ export interface NodeModify {
   usage_coefficient?: number | null;
   connection_type?: NodeConnectionType | null;
   server_ca?: string | null;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive?: number | null;
   core_config_id?: number | null;
   api_key?: string | null;
@@ -1900,13 +1967,14 @@ export interface NodeOutboundLatency {
   source: string;
 }
 
-export interface NodeUsageStat {
+export interface NodeOutboundUsageStat {
   period_start: string;
   uplink: number;
   downlink: number;
+  node_id?: number | null;
 }
 
-export type NodeOutboundUsageStatsListStats = {[key: string]: NodeUsageStat[]};
+export type NodeOutboundUsageStatsListStats = {[key: string]: NodeOutboundUsageStat[]};
 
 export type Period = typeof Period[keyof typeof Period];
 
@@ -1919,7 +1987,7 @@ export const Period = {
 } as const;
 
 /**
- * Usage per outbound tag; the key is the tag.
+ * Usage per outbound tag; the key is the tag. With group_by_node each stat also carries its node_id.
  */
 export interface NodeOutboundUsageStatsList {
   period?: Period | null;
@@ -1951,6 +2019,8 @@ export interface NodeResponse {
   usage_coefficient?: number;
   connection_type: NodeConnectionType;
   server_ca: string;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive: number;
   core_config_id: number | null;
   api_key: string | null;
@@ -2007,6 +2077,12 @@ export interface NodeStatsList {
   stats: NodeStats[];
 }
 
+export interface NodeUsageStat {
+  period_start: string;
+  uplink: number;
+  downlink: number;
+}
+
 export type NodeUsageStatsListStats = {[key: string]: NodeUsageStat[]};
 
 export interface NodeUsageStatsList {
@@ -2057,6 +2133,16 @@ export interface NotificationChannels {
   api_key?: NotificationChannel;
 }
 
+export interface UserNotificationEnable {
+  create?: boolean;
+  modify?: boolean;
+  delete?: boolean;
+  status_change?: boolean;
+  reset_data_usage?: boolean;
+  data_reset_by_next?: boolean;
+  subscription_revoked?: boolean;
+}
+
 export interface NotificationEnable {
   admin?: AdminNotificationEnable;
   admin_role?: BaseNotificationEnable;
@@ -2068,7 +2154,9 @@ export interface NotificationEnable {
   user_template?: BaseNotificationEnable;
   api_key?: BaseNotificationEnable;
   days_left?: boolean;
+  days_left_thresholds?: number[];
   percentage_reached?: boolean;
+  percentage_reached_thresholds?: number[];
 }
 
 export interface NotificationSettings {
@@ -2156,6 +2244,7 @@ export interface ProxyTable {
   wireguard?: WireGuardSettings;
   hysteria?: HysteriaSettings;
   masque?: MasqueSettings;
+  mtproto?: MtprotoSettings;
 }
 
 export interface RealityScanRequest {
@@ -2345,6 +2434,7 @@ export interface Subscription {
   allow_browser_config?: boolean;
   disable_sub_template?: boolean;
   randomize_order?: boolean;
+  external_links?: string[];
   custom_variables?: CustomVariable[];
   clients_limit?: number;
 }
@@ -2907,6 +2997,7 @@ end?: string | null;
 export type GetOutboundUsageParams = {
 period?: Period;
 node_id?: number | null;
+group_by_node?: boolean;
 start?: string | null;
 end?: string | null;
 };
@@ -9534,6 +9625,81 @@ export const useScanRealityTarget = <TError = ErrorType<Unauthorized | Forbidden
       return useMutation(getScanRealityTargetMutationOptions(options), queryClient);
     }
 
+export const getGetCoreCertificateFingerprintUrl = () => {
+
+
+
+
+  return `/api/core/certificate-fingerprint`
+}
+
+/**
+ * Hash a PEM string, a panel-local certificate file, or a live TLS server's leaf certificate.
+ *
+ * Provide exactly one source. Live probes support private node addresses and self-signed
+ * certificates. A retrieved fingerprint must be verified independently before trusting it.
+ * @summary Get Core Certificate Fingerprint
+ */
+export const getCoreCertificateFingerprint = async (certificateFingerprintRequest: CertificateFingerprintRequest, options?: RequestInit): Promise<CertificateFingerprintResponse> => {
+
+  return orvalFetcher<CertificateFingerprintResponse>(getGetCoreCertificateFingerprintUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(certificateFingerprintRequest)
+  }
+);}
+
+
+
+
+
+export const getGetCoreCertificateFingerprintMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext> => {
+
+const mutationKey = ['getCoreCertificateFingerprint'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, {data: BodyType<CertificateFingerprintRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  getCoreCertificateFingerprint(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GetCoreCertificateFingerprintMutationResult = NonNullable<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>>
+    export type GetCoreCertificateFingerprintMutationBody = BodyType<CertificateFingerprintRequest>
+    export type GetCoreCertificateFingerprintMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Get Core Certificate Fingerprint
+ */
+export const useGetCoreCertificateFingerprint = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof getCoreCertificateFingerprint>>,
+        TError,
+        {data: BodyType<CertificateFingerprintRequest>},
+        TContext
+      > => {
+      return useMutation(getGetCoreCertificateFingerprintMutationOptions(options), queryClient);
+    }
+
 export const getReorderCoreConfigsUrl = () => {
 
 
@@ -13024,6 +13190,78 @@ export const useResetNodeUsage = <TError = ErrorType<Unauthorized | Forbidden | 
         TContext
       > => {
       return useMutation(getResetNodeUsageMutationOptions(options), queryClient);
+    }
+
+export const getHardResetNodeUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/hard_reset`
+}
+
+/**
+ * Restart the remote node container and reconnect once it is available.
+ * @summary Hard Reset Node
+ */
+export const hardResetNode = async (nodeId: number, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getHardResetNodeUrl(nodeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getHardResetNodeMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext> => {
+
+const mutationKey = ['hardResetNode'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof hardResetNode>>, {nodeId: number}> = (props) => {
+          const {nodeId} = props ?? {};
+
+          return  hardResetNode(nodeId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type HardResetNodeMutationResult = NonNullable<Awaited<ReturnType<typeof hardResetNode>>>
+
+    export type HardResetNodeMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Hard Reset Node
+ */
+export const useHardResetNode = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof hardResetNode>>,
+        TError,
+        {nodeId: number},
+        TContext
+      > => {
+      return useMutation(getHardResetNodeMutationOptions(options), queryClient);
     }
 
 export const getReconnectNodeUrl = (nodeId: number,) => {
@@ -21026,7 +21264,7 @@ export const getListPasskeysQueryKey = () => {
     }
 
 
-export const getListPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getListPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -21045,10 +21283,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListPasskeysQueryResult = NonNullable<Awaited<ReturnType<typeof listPasskeys>>>
-export type ListPasskeysQueryError = ErrorType<unknown>
+export type ListPasskeysQueryError = ErrorType<Unauthorized | Forbidden>
 
 
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPasskeys>>,
@@ -21058,7 +21296,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPasskeys>>,
@@ -21068,7 +21306,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -21076,7 +21314,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
  * @summary List Passkeys
  */
 
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -21127,7 +21365,7 @@ export const getListAdminPasskeysQueryKey = (adminId: number,) => {
     }
 
 
-export const getListAdminPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getListAdminPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -21146,10 +21384,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListAdminPasskeysQueryResult = NonNullable<Awaited<ReturnType<typeof listAdminPasskeys>>>
-export type ListAdminPasskeysQueryError = ErrorType<HTTPValidationError>
+export type ListAdminPasskeysQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
 
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAdminPasskeys>>,
@@ -21159,7 +21397,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAdminPasskeys>>,
@@ -21169,7 +21407,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -21177,7 +21415,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
  * @summary List Admin Passkeys
  */
 
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -21223,7 +21461,7 @@ export const deleteAdminPasskey = async (adminId: number,
 
 
 
-export const getDeleteAdminPasskeyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getDeleteAdminPasskeyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext> => {
 
@@ -21252,12 +21490,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeleteAdminPasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAdminPasskey>>>
 
-    export type DeleteAdminPasskeyMutationError = ErrorType<HTTPValidationError>
+    export type DeleteAdminPasskeyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Delete Admin Passkey
  */
-export const useDeleteAdminPasskey = <TError = ErrorType<HTTPValidationError>,
+export const useDeleteAdminPasskey = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteAdminPasskey>>,
@@ -21294,7 +21532,7 @@ export const deletePasskey = async (passkeyId: number, options?: RequestInit): P
 
 
 
-export const getDeletePasskeyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getDeletePasskeyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext> => {
 
@@ -21323,12 +21561,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeletePasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof deletePasskey>>>
 
-    export type DeletePasskeyMutationError = ErrorType<HTTPValidationError>
+    export type DeletePasskeyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Delete Passkey
  */
-export const useDeletePasskey = <TError = ErrorType<HTTPValidationError>,
+export const useDeletePasskey = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deletePasskey>>,
@@ -21365,7 +21603,7 @@ export const passkeyLoginOptions = async (passkeyOptionsRequest: PasskeyOptionsR
 
 
 
-export const getPasskeyLoginOptionsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyLoginOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext> => {
 
@@ -21394,12 +21632,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyLoginOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyLoginOptions>>>
     export type PasskeyLoginOptionsMutationBody = BodyType<PasskeyOptionsRequest>
-    export type PasskeyLoginOptionsMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyLoginOptionsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Login Options
  */
-export const usePasskeyLoginOptions = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyLoginOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyLoginOptions>>,
@@ -21436,7 +21674,7 @@ export const passkeyLoginVerify = async (passkeyAuthenticationRequest: PasskeyAu
 
 
 
-export const getPasskeyLoginVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyLoginVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext> => {
 
@@ -21465,12 +21703,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyLoginVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyLoginVerify>>>
     export type PasskeyLoginVerifyMutationBody = BodyType<PasskeyAuthenticationRequest>
-    export type PasskeyLoginVerifyMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyLoginVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Login Verify
  */
-export const usePasskeyLoginVerify = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyLoginVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyLoginVerify>>,
@@ -21507,7 +21745,7 @@ export const passkeyRegisterOptions = async ( options?: RequestInit): Promise<un
 
 
 
-export const getPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<unknown>,
+export const getPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext> => {
 
@@ -21536,12 +21774,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyRegisterOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyRegisterOptions>>>
 
-    export type PasskeyRegisterOptionsMutationError = ErrorType<unknown>
+    export type PasskeyRegisterOptionsMutationError = ErrorType<Unauthorized | Forbidden>
 
     /**
  * @summary Passkey Register Options
  */
-export const usePasskeyRegisterOptions = <TError = ErrorType<unknown>,
+export const usePasskeyRegisterOptions = <TError = ErrorType<Unauthorized | Forbidden>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyRegisterOptions>>,
@@ -21578,7 +21816,7 @@ export const passkeyRegisterVerify = async (passkeyRegistrationRequest: PasskeyR
 
 
 
-export const getPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext> => {
 
@@ -21607,12 +21845,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyRegisterVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyRegisterVerify>>>
     export type PasskeyRegisterVerifyMutationBody = BodyType<PasskeyRegistrationRequest>
-    export type PasskeyRegisterVerifyMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyRegisterVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Register Verify
  */
-export const usePasskeyRegisterVerify = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyRegisterVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyRegisterVerify>>,
@@ -21649,7 +21887,7 @@ export const adminPasskeyRegisterOptions = async (adminId: number, options?: Req
 
 
 
-export const getAdminPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getAdminPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext> => {
 
@@ -21678,12 +21916,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type AdminPasskeyRegisterOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>>
 
-    export type AdminPasskeyRegisterOptionsMutationError = ErrorType<HTTPValidationError>
+    export type AdminPasskeyRegisterOptionsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Admin Passkey Register Options
  */
-export const useAdminPasskeyRegisterOptions = <TError = ErrorType<HTTPValidationError>,
+export const useAdminPasskeyRegisterOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>,
@@ -21721,7 +21959,7 @@ export const adminPasskeyRegisterVerify = async (adminId: number,
 
 
 
-export const getAdminPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getAdminPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext> => {
 
@@ -21750,12 +21988,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type AdminPasskeyRegisterVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>>
     export type AdminPasskeyRegisterVerifyMutationBody = BodyType<PasskeyRegistrationRequest>
-    export type AdminPasskeyRegisterVerifyMutationError = ErrorType<HTTPValidationError>
+    export type AdminPasskeyRegisterVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Admin Passkey Register Verify
  */
-export const useAdminPasskeyRegisterVerify = <TError = ErrorType<HTTPValidationError>,
+export const useAdminPasskeyRegisterVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>,
