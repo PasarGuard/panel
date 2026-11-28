@@ -693,6 +693,7 @@ class Node(Base, CreatedAtUTCMixin):
     xray_version: Mapped[str | None] = mapped_column(String(32), nullable=True, init=False)
     message: Mapped[str | None] = mapped_column(String(1024), nullable=True, init=False)
     server_ca: Mapped[str] = mapped_column(String(2048), nullable=False)
+    certificate_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, kw_only=True)
     api_key: Mapped[str | None] = mapped_column(String(36))
     node_version: Mapped[str | None] = mapped_column(String(32), nullable=True, init=False)
     core_config_id: Mapped[int | None] = fk_id_column("core_configs.id", ondelete="SET NULL", nullable=True)
@@ -857,6 +858,8 @@ class NotificationReminder(Base, CreatedAtUTCMixin):
     type: Mapped[ReminderType] = mapped_column(SQLEnum(ReminderType))
     threshold: Mapped[int | None] = mapped_column(default=None)
     expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Telegram/Discord reminders and webhooks have separate thresholds, so each keeps its own rows.
+    for_chat: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class AdminNotificationReminder(Base, CreatedAtUTCMixin):

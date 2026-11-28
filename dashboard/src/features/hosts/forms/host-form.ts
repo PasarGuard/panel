@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { CreateHost, FinalMask, XMuxSettings, XrayNoiseSettings } from '@/service/api'
+import type { CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings, XrayNoiseSettings } from '@/service/api'
 
 interface Brutal {
   enable?: boolean
@@ -180,6 +180,9 @@ export interface HostFormValues {
     }
     websocket_settings?: {
       heartbeatPeriod?: number
+    }
+    mtproto_settings?: {
+      link_type?: MtprotoHostSettingsLinkType
     }
   }
   final_mask_settings?: FinalMask
@@ -464,6 +467,12 @@ const transportSettingsSchema = z
       })
       .nullish()
       .optional(),
+    mtproto_settings: z
+      .object({
+        link_type: z.enum(['auto', 'tls', 'secure', 'classic', 'web']).optional(),
+      })
+      .nullish()
+      .optional(),
     xdrive_settings: z
       .object({
         xmux: z
@@ -618,7 +627,7 @@ export const HostFormSchema = z.object({
       allowed_ips: z.array(z.string()).optional(),
       mtu: z.number().min(576).max(9000).nullish(),
       reserved: z.string().max(64).optional(),
-      keepalive_seconds: z.number().min(0).max(86400).optional(),
+      keepalive_seconds: z.number().min(0).max(65535).optional(),
       dns: z.array(z.string()).optional(),
     })
     .optional(),
