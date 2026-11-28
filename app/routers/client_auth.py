@@ -272,6 +272,7 @@ async def _smtp_config(db: AsyncSession) -> dict[str, object]:
         "password": settings.smtp_password,
         "sender": settings.smtp_from,
         "starttls": settings.smtp_starttls,
+        "verified": False,
     }
     row = await db.get(ClientAppSetting, "client_smtp")
     if row is not None:
@@ -307,7 +308,8 @@ def _smtp_config_ready(config: dict[str, object]) -> bool:
 
 
 async def _smtp_ready(db: AsyncSession) -> bool:
-    return _smtp_config_ready(await _smtp_config(db))
+    config = await _smtp_config(db)
+    return _smtp_config_ready(config) and config.get("verified") is True
 
 
 def _yandex_ready() -> bool:
@@ -424,15 +426,18 @@ def _client_callback_uri(client_type: str, provider: str, **params: str) -> str:
     return settings.app_callback_uri + separator + query
 
 
-def _send_email_sync(address: str, code: str, smtp: dict[str, object]) -> None:
+def _send_email_sync(address: str, code: str, smtp: dict[str, object], *, test_message: bool = False) -> None:
     message = EmailMessage()
-    message["Subject"] = "Код входа в План Б"
+    message["Subject"] = "Проверка почты План Б" if test_message else "Код входа в План Б"
     message["From"] = str(smtp["sender"])
     message["To"] = address
-    message.set_content(
-        f"Код подтверждения: {code}\n\nОн действует {settings.email_code_ttl_seconds // 60} минут. "
-        "Если вы не запрашивали код, просто проигнорируйте это письмо."
-    )
+    if test_message:
+        message.set_content("Тестовое письмо отправлено из настроек План Б. Этот адрес будет использоваться для кодов подтверждения.")
+    else:
+        message.set_content(
+            f"Код подтверждения: {code}\n\nОн действует {settings.email_code_ttl_seconds // 60} минут. "
+            "Если вы не запрашивали код, просто проигнорируйте это письмо."
+        )
     context = ssl.create_default_context()
     if smtp["port"] == 465:
         with smtplib.SMTP_SSL(str(smtp["host"]), int(smtp["port"]), timeout=12, context=context) as client:
@@ -1767,6 +1772,7 @@ async def admin_set_smtp_settings(
         "password": password,
         "sender": payload.sender,
         "starttls": payload.starttls,
+        "verified": False,
     }
     encrypted = _encrypt_smtp_config(config)
     setting = await db.get(ClientAppSetting, "client_smtp")
@@ -1777,6 +1783,42 @@ async def admin_set_smtp_settings(
         setting.updated_at = _now()
     await db.commit()
     return await admin_get_smtp_settings(db)
+
+
+@router.post("/admin/smtp-settings/test")
+async def admin_test_smtp_settings(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("settings", "update")),
+):
+    _require_secret()
+    config = await _smtp_config(db)
+    if not _smtp_config_ready(config):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Сначала сохраните полные SMTP-настройки с TLS.")
+    client_ip = request.client.host if request.client is not None else "unknown"
+    if not await _enforce_rate_limit(db, "smtp-test:" + client_ip, 3, 3600):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Слишком много тестов почты. Попробуйте позже.")
+    try:
+        await asyncio.to_thread(
+            _send_email_sync,
+            str(config["sender"]),
+            "",
+            config,
+            test_message=True,
+        )
+    except Exception as error:
+        logger.warning("Client SMTP test failed (%s)", type(error).__name__)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "SMTP-сервер отклонил тестовое письмо.") from None
+    config["verified"] = True
+    encrypted = _encrypt_smtp_config(config)
+    setting = await db.get(ClientAppSetting, "client_smtp")
+    if setting is None:
+        db.add(ClientAppSetting(key="client_smtp", encrypted_value=encrypted))
+    else:
+        setting.encrypted_value = encrypted
+        setting.updated_at = _now()
+    await db.commit()
+    return {"sent": True, "recipient": config["sender"]}
 
 
 @router.get("/admin/client-billing")

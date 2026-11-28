@@ -27,6 +27,7 @@ type SMTPSettings = {
   sender: string
   starttls: boolean
   has_password: boolean
+  verified: boolean
 }
 
 type SMTPForm = Pick<SMTPSettings, 'host' | 'port' | 'username' | 'sender' | 'starttls'> & { password: string }
@@ -68,11 +69,25 @@ async function requestSMTP(method: 'GET' | 'PUT', payload?: SMTPForm): Promise<S
   return body as SMTPSettings
 }
 
+async function requestSMTPTest(): Promise<{ recipient: string }> {
+  const token = getAuthToken()
+  if (!token) throw new Error('Сессия администратора завершилась. Войдите в панель снова.')
+  const response = await fetch('/api/client/admin/smtp-settings/test', {
+    method: 'POST',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Ошибка панели (${response.status})`)
+  return body as { recipient: string }
+}
+
 export default function PlanBAccessSettings() {
   const [value, setValue] = useState<AccessOptions | null>(null)
   const [smtp, setSMTP] = useState<SMTPForm>({ host: '', port: 587, username: '', password: '', sender: '', starttls: true })
   const [smtpStatus, setSMTPStatus] = useState<SMTPSettings | null>(null)
   const [busy, setBusy] = useState(false)
+  const [testingSMTP, setTestingSMTP] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -96,8 +111,10 @@ export default function PlanBAccessSettings() {
     if (!value) return
     setBusy(true)
     try {
-      const smtpFormStarted = Boolean(smtp.host.trim() || smtp.username.trim() || smtp.password || smtp.sender.trim())
-      const mail = smtpStatus?.configured || smtpFormStarted ? await requestSMTP('PUT', smtp) : smtpStatus
+      const smtpChanged = Boolean(smtp.password) || !smtpStatus || smtp.host.trim() !== smtpStatus.host ||
+        smtp.port !== smtpStatus.port || smtp.username.trim() !== smtpStatus.username ||
+        smtp.sender.trim() !== smtpStatus.sender || smtp.starttls !== smtpStatus.starttls
+      const mail = smtpChanged ? await requestSMTP('PUT', smtp) : smtpStatus
       const result = await requestAccessOptions('PUT', value)
       setValue(result)
       if (mail) setSMTPStatus(mail)
@@ -113,6 +130,21 @@ export default function PlanBAccessSettings() {
       } catch { /* Keep the current values visible for retry. */ }
     } finally {
       setBusy(false)
+    }
+  }
+
+  const testSMTP = async () => {
+    setTestingSMTP(true)
+    try {
+      const result = await requestSMTPTest()
+      const [mail, access] = await Promise.all([requestSMTP('GET'), requestAccessOptions('GET')])
+      setSMTPStatus(mail)
+      setValue(access)
+      toast.success(`SMTP принял письмо для ${result.recipient}. Проверьте входящие и папку «Спам».`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Не удалось отправить тестовое письмо.')
+    } finally {
+      setTestingSMTP(false)
     }
   }
 
@@ -173,7 +205,10 @@ export default function PlanBAccessSettings() {
             </div>
             <Switch checked={smtp.starttls} onCheckedChange={checked => setSMTP(current => ({ ...current, starttls: checked }))} disabled={busy || smtp.port === 465} />
           </div>
-          <div className="text-xs text-muted-foreground">{smtpStatus ? smtpStatus.ready ? 'Настройки почты заполнены.' : 'Заполните сервер, отправителя и безопасное TLS-соединение. Провайдер должен разрешать отправку от указанного адреса.' : 'Проверяем настройки почты…'}</div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="outline" onClick={testSMTP} disabled={busy || testingSMTP || !smtpStatus?.ready}>{testingSMTP ? 'Отправляем…' : 'Отправить тестовое письмо'}</Button>
+            <span className="text-xs text-muted-foreground">{smtpStatus ? smtpStatus.ready ? smtpStatus.verified ? 'Тест принят SMTP-сервером. Проверьте, что письмо пришло.' : 'Настройки заполнены. Перед включением почты отправьте тест.' : 'Заполните сервер, отправителя и безопасное TLS-соединение. Провайдер должен разрешать отправку от указанного адреса.' : 'Проверяем настройки почты…'}</span>
+          </div>
         </div>
         <div className="space-y-3">
           {value && (
@@ -206,7 +241,7 @@ export default function PlanBAccessSettings() {
           </div>
         )}
         <div className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-          Переключатели применяются сразу после сохранения и к сайту, и к приложению. Оплата и бонусная подписка настраиваются в соседних разделах. Не включайте способ входа, пока его пробная авторизация не проверена.
+          Способ входа действует на сайт и приложение. Перед его выключением проверьте, что у пользователей есть другой привязанный способ: иначе они не смогут войти. Выключение регистрации не затрагивает существующие профили. Оплата и бонусная подписка настраиваются в соседних разделах.
         </div>
         <div className="flex items-center gap-3">
           <Button onClick={save} disabled={busy || !value}>{busy ? 'Сохраняем…' : 'Сохранить настройки'}</Button>
