@@ -74,8 +74,8 @@ type NumberFieldName = Extract<FieldPath<GeneralSettingsFormInput>, `node_health
 
 export default function General() {
   const { t } = useTranslation()
-  const { isLoading, error, updateSettings, isSaving } = useSettingsContext()
-  const { data: generalSettings, isLoading: isGeneralLoading, error: generalError } = useGetGeneralSettings()
+  const { updateSettings, isSaving } = useSettingsContext()
+  const { data: generalSettings, isLoading, error: loadError } = useGetGeneralSettings()
   const [isReconnectAllDialogOpen, setIsReconnectAllDialogOpen] = useState(false)
   const reconnectAllNodeMutation = useReconnectAllNode()
 
@@ -184,10 +184,8 @@ export default function General() {
     />
   )
 
-  const loadError = error || generalError
-
   // TODO: skeleton needs to be improved
-  if (isLoading || isGeneralLoading) {
+  if (isLoading) {
     return (
       <div className="w-full p-4 sm:py-6 lg:py-8">
         <div className="space-y-6 sm:space-y-8 lg:space-y-10">

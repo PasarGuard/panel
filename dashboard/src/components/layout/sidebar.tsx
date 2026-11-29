@@ -450,7 +450,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   {canReadSystem && (
                     <div className="pointer-events-none absolute inset-0 z-30">
                       <div className="relative h-full w-full">
-                        <VersionBadge currentVersion={normalizedVersion} />
+                        <TooltipProvider>
+                          <VersionBadge currentVersion={normalizedVersion} />
+                        </TooltipProvider>
                       </div>
                     </div>
                   )}
@@ -460,17 +462,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     asChild
                     className={cn('relative w-full justify-center !gap-0 transition-opacity duration-200 ease-in-out', showCollapseButton ? 'pointer-events-none opacity-0' : 'opacity-100')}
                   >
-                    <a href={REPO_URL} target="_blank">
+                    <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
                       <img
                         src={logo}
                         alt="PasarGuard Logo"
                         className="h-6 w-6 flex-shrink-0 object-contain"
                       />
-                      {canReadSystem && hasUpdate && (
-                        <TooltipProvider>
-                          <VersionBadge currentVersion={normalizedVersion} />
-                        </TooltipProvider>
-                      )}
                     </a>
                   </SidebarMenuButton>
                   {/* Expand button - fades in on hover */}
@@ -487,7 +484,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         >
                           <ChevronsRight className={cn('h-5 w-5 flex-shrink-0', isRTL && 'scale-x-[-1]')} />
                           <span className="sr-only">Expand Sidebar</span>
-                          {canReadSystem && hasUpdate && <VersionBadge currentVersion={normalizedVersion} />}
                         </SidebarMenuButton>
                       </TooltipTrigger>
                       <TooltipContent side={isRTL ? 'left' : 'right'}>
@@ -496,21 +492,28 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-              ) : state !== 'collapsed' && !isMobile ? (
-                <div className={cn('relative', isRTL ? 'pl-10' : 'pr-10')}>
-                  <SidebarMenuButton size="lg" asChild className="w-full !gap-2">
-                    <a href={REPO_URL} target="_blank">
+              ) : (
+                <div className={cn('relative', !isMobile && 'pe-10')}>
+                  <SidebarMenuButton size="lg" asChild className={cn('w-full !gap-2', isMobile && 'pe-12')}>
+                    <div>
                       <img
                         src={logo}
-                        alt="PasarGuard Logo"
-                        className="h-8 w-8 flex-shrink-0 object-contain"
+                        alt=""
+                        className="size-8 shrink-0 object-contain"
                       />
                       <div className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
-                        <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('pasarguard')}</span>
+                        <a
+                          href={REPO_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="max-w-full truncate text-start text-sm leading-tight font-semibold outline-hidden after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-sidebar-ring"
+                        >
+                          {t('pasarguard')}
+                        </a>
                         {canReadSystem && (
                           <div className="flex min-w-0 flex-wrap items-center gap-0.75 leading-none">
                             <span className="max-w-full truncate text-xs leading-none opacity-45">{displayVersion}</span>
-                            <div className="max-w-full">
+                            <div className="relative z-10 max-w-full">
                               <TooltipProvider>
                                 <VersionBadge currentVersion={normalizedVersion} className="leading-none" />
                               </TooltipProvider>
@@ -518,57 +521,29 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           </div>
                         )}
                       </div>
-                    </a>
-                  </SidebarMenuButton>
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className={cn(
-                            'hover:border-sidebar-border hover:bg-sidebar-accent/70 absolute top-1/2 z-10 h-8 w-8 shrink-0 -translate-y-1/2 cursor-pointer rounded-full border border-transparent transition-colors',
-                            isRTL ? 'left-2' : 'right-2',
-                          )}
-                          onClick={e => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            toggleSidebar()
-                          }}
-                        >
-                          <ChevronsLeft className={cn('h-4 w-4', isRTL && 'scale-x-[-1]')} />
-                          <span className="sr-only">Collapse Sidebar</span>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side={isRTL ? 'left' : 'right'}>
-                        <p>{t('sidebar.collapse')}</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                </div>
-              ) : (
-                <SidebarMenuButton size="lg" asChild className="!gap-2 pe-12">
-                  <a href={REPO_URL} target="_blank">
-                    <img
-                      src={logo}
-                      alt="PasarGuard Logo"
-                      className="h-8 w-8 flex-shrink-0 object-contain"
-                    />
-                    <div className="flex min-w-0 flex-col overflow-hidden">
-                      <span className={cn(isRTL ? 'text-right' : 'text-left', 'truncate text-sm leading-tight font-semibold')}>{t('pasarguard')}</span>
-                      {canReadSystem && (
-                        <div className="flex min-w-0 flex-wrap items-center gap-0.75 leading-none">
-                          <span className="max-w-full truncate text-xs leading-none opacity-45">{displayVersion}</span>
-                          <div className="max-w-full">
-                            <TooltipProvider>
-                              <VersionBadge currentVersion={normalizedVersion} className="leading-none" />
-                            </TooltipProvider>
-                          </div>
-                        </div>
-                      )}
                     </div>
-                  </a>
-                </SidebarMenuButton>
+                  </SidebarMenuButton>
+                  {!isMobile && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="hover:border-sidebar-border hover:bg-sidebar-accent/70 absolute end-2 top-1/2 z-10 size-8 shrink-0 -translate-y-1/2 cursor-pointer rounded-full border border-transparent transition-colors"
+                            onClick={toggleSidebar}
+                          >
+                            <ChevronsLeft className={cn('h-4 w-4', isRTL && 'scale-x-[-1]')} />
+                            <span className="sr-only">Collapse Sidebar</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side={isRTL ? 'left' : 'right'}>
+                          <p>{t('sidebar.collapse')}</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+                </div>
               )}
             </SidebarMenuItem>
           </SidebarMenu>
