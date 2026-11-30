@@ -76,7 +76,7 @@ docstring-code-line-length = "dynamic"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
     "pymysql>=1.2.4",
     "pytest>=9.2.0",
