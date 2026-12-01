@@ -1,4 +1,4 @@
-"""Bulk connect: status writes must not roll back the caller's session (#1243 review)."""
+"""Bulk connect: status writes must not roll back the caller's session (#1243)."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
