@@ -578,17 +578,21 @@ class XrayConfiguration(BaseSubscription):
 
         Read credentials from a ``masque`` mapping in ``settings`` when present,
         otherwise from ``settings`` itself; ``pass`` takes precedence over
-        ``password``. Return ``(main_outbound, extra_outbounds)``. Invalid
-        credentials or DNS values raise ``pydantic.ValidationError``; port
-        conversion errors from outbound construction also propagate.
+        ``password``. If no login is supplied, use the panel user ID, which
+        the node uses as the MASQUE account email. Return ``(main_outbound,
+        extra_outbounds)``. Validation and port conversion errors propagate.
         """
         masque_settings = settings.get("masque")
         if not isinstance(masque_settings, dict):
             masque_settings = settings
 
+        user = masque_settings.get("user", "")
+        if user == "" and (user_id := settings.get("_user_id")) is not None:
+            user = str(user_id)
+
         masque_data = MasqueProtocolData.model_validate(
             {
-                "user": masque_settings.get("user", ""),
+                "user": user,
                 "password": masque_settings.get("pass", masque_settings.get("password", "")),
                 "remote_dns": inbound.masque_remote_dns,
             }
