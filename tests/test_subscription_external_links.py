@@ -292,6 +292,20 @@ def test_xray_external_links_read_each_link_and_skip_unsupported():
 
 
 @pytest.mark.parametrize(
+    ("name", "credentials"),
+    [
+        ("vless-reality-tcp", {"id": UUID, "encryption": "none", "flow": "xtls-rprx-vision"}),
+        ("vmess-ws-tls", {"id": UUID, "security": "auto"}),
+        ("trojan-grpc-tls", {"password": "p@ss:w/rd#1"}),
+    ],
+)
+def test_xray_external_links_use_flat_outbound_settings(name, credentials):
+    (config,) = _render_xray([_share_link(*HOSTS[name])])
+
+    assert config["outbounds"][0]["settings"] == {"address": "203.0.113.10", "port": 443, **credentials}
+
+
+@pytest.mark.parametrize(
     ("link", "password"),
     [
         ("ss://" + base64.b64encode(b"aes-128-gcm:pa:ss@203.0.113.10:8388").decode() + "#Legacy", "pa:ss"),
@@ -304,9 +318,12 @@ def test_xray_external_links_read_each_link_and_skip_unsupported():
 def test_xray_external_links_read_shadowsocks_link_forms(link, password):
     (config,) = _render_xray([link])
 
-    assert config["outbounds"][0]["settings"]["servers"] == [
-        {"address": "203.0.113.10", "port": 8388, "password": password, "method": "aes-128-gcm"}
-    ]
+    assert config["outbounds"][0]["settings"] == {
+        "address": "203.0.113.10",
+        "port": 8388,
+        "password": password,
+        "method": "aes-128-gcm",
+    }
 
 
 @pytest.mark.parametrize("query", ["type=ws&path=%2Fws", "type=xhttp&path=%2Fx&extra=%7B%22noGRPCHeader%22%3Atrue%7D"])
