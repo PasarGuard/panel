@@ -61,7 +61,7 @@ const WARP_OUT = {
 const XDRIVE_OUT = {
   protocol: 'vless',
   tag: 'VX-OUT',
-  settings: { vnext: [{ address: 'www.googleapis.com', port: 443, users: [{ id: '11111111-1111-4111-8111-111111111111', encryption: VLESS_ENCRYPTION }] }] },
+  settings: { address: 'www.googleapis.com', port: 443, id: '11111111-1111-4111-8111-111111111111', encryption: VLESS_ENCRYPTION },
   streamSettings: {
     network: 'xdrive',
     security: 'tls',
