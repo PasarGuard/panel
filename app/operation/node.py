@@ -1030,7 +1030,8 @@ class NodeOperation(BaseOperation):
             return
 
         core_ids = {node.core_config_id or 1 for node in nodes}
-        # The node groups below write statuses while the other group may still read users on this session.
+        # Statuses are written on their own session (see below); the lock serializes the lazy
+        # user loads that still run on this session while the other group is connecting.
         db_lock = asyncio.Lock()
         cores_by_id, users_by_core = await self._get_core_users_map(db, core_ids, lazy=True, lock=db_lock)
         sem = asyncio.Semaphore(CONNECT_CONCURRENCY)
@@ -1092,9 +1093,10 @@ class NodeOperation(BaseOperation):
                     }
                 )
 
-            # Bulk update the group's statuses in ONE query
-            async with db_lock:
-                await bulk_update_node_status(db, valid_results)
+            # Bulk update the group's statuses in ONE query. The write uses its own session so a
+            # deadlock retry rollback cannot expire the ORM objects the other group still reads.
+            async with db_lock, GetDB() as status_db:
+                await bulk_update_node_status(status_db, valid_results)
 
             # Send notifications using pre-built objects
             for notif in notifications_to_send:
