@@ -1,6 +1,7 @@
-import { getAuthToken } from '@/utils/authStorage'
+import { getAuthToken, removeAuthToken } from '@/utils/authStorage'
 import { dateUtils } from '@/utils/dateFormatter'
 import { isUnauthorizedError } from '@/utils/error-utils'
+import { queryClient } from '@/utils/query-client'
 import { FetchError, FetchOptions, $fetch as ofetch } from 'ofetch'
 
 export const $fetch = ofetch.create({
@@ -10,19 +11,19 @@ export const $fetch = ofetch.create({
     options.headers.set('X-Client-Timezone', dateUtils.getSystemTimeZone())
     options.headers.set('X-Client-Timezone-Offset-Minutes', String(-new Date().getTimezoneOffset()))
     if (token) {
-      options.headers.set('Authorization', `Bearer ${getAuthToken()}`)
+      options.headers.set('Authorization', `Bearer ${token}`)
     }
   },
 })
 
 export const fetcher = <T>(url: string, ops: FetchOptions<'json'> = {}) => {
+  const token = getAuthToken()
   return $fetch<T>(url, ops).catch(e => {
-    if (isUnauthorizedError(e)) {
-      const url = new URL(window.location.href)
-      if (url.hash !== '#/login') {
-        url.hash = '#/login'
-        window.location.href = url.href
-      }
+    // Requests from an older session can finish after a new sign-in.
+    if (isUnauthorizedError(e) && getAuthToken() === token && window.location.hash.split('?')[0] !== '#/login') {
+      removeAuthToken()
+      queryClient.clear()
+      window.location.replace('#/login')
     }
     throw e
   })

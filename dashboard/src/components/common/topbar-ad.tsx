@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { getGradientByColorTheme } from '@/constants/ThemeGradients'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { cn } from '@/lib/utils'
+import { fetchCommunityContent } from '@/utils/community-content'
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +31,6 @@ interface TopbarAdConfig {
 interface CachedAdData {
   config: TopbarAdConfig | null
   timestamp: number
-  is404: boolean
 }
 
 export default function TopbarAd() {
@@ -57,9 +57,9 @@ export default function TopbarAd() {
       }
     }
 
-    const setCache = (config: TopbarAdConfig | null, is404: boolean): void => {
+    const setCache = (config: TopbarAdConfig | null): void => {
       try {
-        const data: CachedAdData = { config, timestamp: Date.now(), is404 }
+        const data: CachedAdData = { config, timestamp: Date.now() }
         localStorage.setItem(TOPBAR_AD_CACHE_KEY, JSON.stringify(data))
       } catch {
         // Silently fail
@@ -85,78 +85,40 @@ export default function TopbarAd() {
       return
     }
 
-    // Check cache first
     const cached = getCached()
     if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
-      // Use cached data if still valid
-      if (cached.is404) {
-        // If it's a 404 cache, don't fetch and set config to null
-        setConfig(null)
-        setIsLoading(false)
-        return
-      } else {
-        // Use cached successful response
-        setConfig(cached.config)
-        setIsLoading(false)
-        return
-      }
+      setConfig(cached.config)
+      setIsLoading(false)
+      return
     }
 
+    const controller = new AbortController()
     const loadConfig = async () => {
+      setIsLoading(true)
       try {
-        const githubApiUrl = 'https://api.github.com/repos/pasarguard/ads/contents/config.json'
-        const response = await fetch(githubApiUrl, {
-          cache: 'no-cache',
-          referrerPolicy: 'no-referrer',
-          credentials: 'omit',
-        })
-        if (response.ok) {
-          const apiData = await response.json()
-          if (apiData.content && apiData.encoding === 'base64') {
-            const base64Content = apiData.content.replace(/\n/g, '')
-            const binaryString = atob(base64Content)
-            const utf8String = decodeURIComponent(Array.from(binaryString, char => '%' + ('00' + char.charCodeAt(0).toString(16)).slice(-2)).join(''))
-            const data = JSON.parse(utf8String)
-            setCache(data, false)
-            setConfig(data)
-          } else {
-            setCache(null, false)
-            setConfig(null)
-          }
-        } else {
-          // Cache 404 errors
-          if (response.status === 404) {
-            setCache(null, true)
-          } else {
-            setCache(null, false)
-          }
-          setConfig(null)
-        }
-      } catch (error) {
-        // On error, use cached data if available, otherwise set to null
-        if (cached && !cached.is404) {
-          setConfig(cached.config)
-        } else {
-          setConfig(null)
-        }
+        const data = await fetchCommunityContent<TopbarAdConfig>('config.json', controller.signal)
+        if (controller.signal.aborted) return
+        setCache(data)
+        setConfig(data)
+      } catch {
+        if (!controller.signal.aborted) setConfig(cached?.config ?? null)
       } finally {
-        setIsLoading(false)
+        if (!controller.signal.aborted) setIsLoading(false)
       }
     }
 
     if ('requestIdleCallback' in window) {
-      requestIdleCallback(
-        () => {
-          setIsLoading(true)
-          loadConfig()
-        },
-        { timeout: 2000 },
-      )
-    } else {
-      setTimeout(() => {
-        setIsLoading(true)
-        loadConfig()
-      }, 500)
+      const idleId = requestIdleCallback(loadConfig, { timeout: 2000 })
+      return () => {
+        cancelIdleCallback(idleId)
+        controller.abort()
+      }
+    }
+
+    const timeoutId = setTimeout(loadConfig, 500)
+    return () => {
+      clearTimeout(timeoutId)
+      controller.abort()
     }
   }, [])
 

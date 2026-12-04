@@ -2521,6 +2521,27 @@
   "theme": {
     "title": "Theme",
     "description": "Customize your application theme",
+    "navigation": {
+      "title": "Navigation style",
+      "description": "Choose how you move around PasarGuard on phones, tablets, and desktops.",
+      "menu": "Navigation menu",
+      "menuDescription": "Open a dashboard section or manage your account.",
+      "home": "Home",
+      "more": "More",
+      "toggleGroup": "Toggle {{group}} links",
+      "liquid": {
+        "label": "Liquid",
+        "description": "A glass dock and floating sidebar with a flowing selection."
+      },
+      "underline": {
+        "label": "Underline",
+        "description": "A full-width tab bar and a crisp desktop sidebar with an animated line."
+      },
+      "classic": {
+        "label": "Classic",
+        "description": "The original desktop sidebar and mobile menu."
+      }
+    },
     "light": "Light",
     "dark": "Dark",
     "system": "System",

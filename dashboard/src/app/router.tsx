@@ -1,8 +1,9 @@
 import { Suspense } from 'react'
 import { useAdmin } from '@/hooks/use-admin'
 import { getCurrentAdmin } from '@/service/api'
+import { getAuthToken } from '@/utils/authStorage'
 import { hasPermission } from '@/utils/rbac'
-import { createHashRouter, Navigate, RouteObject } from 'react-router'
+import { createHashRouter, type LoaderFunctionArgs, Navigate, redirect, RouteObject } from 'react-router'
 import { LoadingSpinner } from '@/components/common/loading-spinner'
 import { RouteErrorPage } from '@/components/layout/error-page'
 import { TabbedRouteSuspenseFallback } from '@/components/layout/tabbed-route-suspense-fallback'
@@ -62,13 +63,14 @@ function TemplatesIndex() {
   return <Navigate to={defaultPath} replace />
 }
 
-const fetchAdminLoader = async (): Promise<any> => {
+const fetchAdminLoader = async ({ request }: LoaderFunctionArgs) => {
+  if (!getAuthToken()) throw redirect('/login')
+
   try {
-    const response = await getCurrentAdmin()
-    return response
+    return await getCurrentAdmin({ signal: request.signal })
   } catch (error) {
     if (isAuthenticationError(error)) {
-      throw Response.redirect('/login')
+      throw redirect('/login')
     }
 
     throw error

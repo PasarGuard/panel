@@ -2470,6 +2470,27 @@
   "theme": {
     "title": "主题",
     "description": "自定义您的应用主题",
+    "navigation": {
+      "title": "导航样式",
+      "description": "选择 PasarGuard 在手机、平板和桌面上的导航方式。",
+      "menu": "导航菜单",
+      "menuDescription": "打开仪表盘页面或管理您的账号。",
+      "home": "首页",
+      "more": "更多",
+      "toggleGroup": "展开或收起{{group}}链接",
+      "liquid": {
+        "label": "流体玻璃",
+        "description": "玻璃底栏与悬浮侧栏，选中效果流畅过渡。"
+      },
+      "underline": {
+        "label": "下划线",
+        "description": "全宽底栏和简洁的桌面侧栏，使用动态线条标记当前页面。"
+      },
+      "classic": {
+        "label": "经典",
+        "description": "原有的桌面侧边栏和移动端菜单。"
+      }
+    },
     "light": "明亮",
     "dark": "深色",
     "system": "系统",
