@@ -398,18 +398,18 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   return (
     <>
       <div className="sticky top-0 z-30 shrink-0 lg:hidden">
-        <div className="bg-sidebar h-[env(safe-area-inset-top)]" />
-        <div className={cn(
-          'border-sidebar-border bg-sidebar/80 supports-[backdrop-filter]:bg-sidebar/65 flex h-14 items-center justify-between border-b px-4 backdrop-blur-md',
-        )}>
-          <Link to={firstAllowedRoute(admin)} className="focus-visible:ring-ring flex items-center gap-2 rounded-md outline-none focus-visible:ring-2">
-            <img src={logo} alt="" className="size-6 object-contain" />
-            <span dir={isRTL ? 'rtl' : 'ltr'} className="text-sm font-bold">
-              {t('pasarguard')}
-            </span>
-          </Link>
-          {classic && <SidebarTriggerWithBadge triggerRef={mobileTrigger} menuId={mobileMenuId} open={openMobile} showUpdateBadge={canReadSystem && hasUpdate} />}
-        </div>
+        <div className={cn('h-[env(safe-area-inset-top)]', classic ? 'bg-sidebar' : 'bg-background')} />
+        {classic && (
+          <div className="border-sidebar-border bg-sidebar/80 supports-[backdrop-filter]:bg-sidebar/65 flex h-14 items-center justify-between border-b px-4 backdrop-blur-md">
+            <Link to={firstAllowedRoute(admin)} className="focus-visible:ring-ring flex items-center gap-2 rounded-md outline-none focus-visible:ring-2">
+              <img src={logo} alt="" className="size-6 object-contain" />
+              <span dir={isRTL ? 'rtl' : 'ltr'} className="text-sm font-bold">
+                {t('pasarguard')}
+              </span>
+            </Link>
+            <SidebarTriggerWithBadge triggerRef={mobileTrigger} menuId={mobileMenuId} open={openMobile} showUpdateBadge={canReadSystem && hasUpdate} />
+          </div>
+        )}
       </div>
       {isMobile && !classic && (
         <MobileNavigation items={data.navMain} style={navigation} menuId={mobileMenuId} menuTriggerRef={mobileTrigger} showUpdate={canReadSystem && hasUpdate} {...navigationSelection} />

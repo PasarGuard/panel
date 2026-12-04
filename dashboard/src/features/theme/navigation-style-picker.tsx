@@ -36,10 +36,12 @@ function NavigationPreview({ style }: { style: NavigationStyle }) {
         </div>
       </div>
       <div className="bg-background border-border relative h-12 w-6 overflow-hidden rounded-[5px] border shadow-sm min-[600px]:h-15 min-[600px]:w-8">
-        <div className={cn('border-border/65 flex h-2 items-center justify-between border-b px-0.75', classic && 'bg-muted')}>
-          <span className="bg-foreground/30 h-0.5 w-1.5 rounded-full" />
-          {classic && <Menu className="text-foreground/70 size-1.25" />}
-        </div>
+        {classic && (
+          <div className="border-border/65 bg-muted flex h-2 items-center justify-between border-b px-0.75">
+            <span className="bg-foreground/30 h-0.5 w-1.5 rounded-full" />
+            <Menu className="text-foreground/70 size-1.25" />
+          </div>
+        )}
         <div className="bg-muted m-0.75 h-4 rounded-[2px] min-[600px]:h-6" />
         {!classic && (
           <div
