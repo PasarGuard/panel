@@ -35,6 +35,7 @@ export function parseUserAgent(userAgent: string | null | undefined): ClientInfo
     { pattern: /surge/, name: 'Surge', iconType: 'mobile' as const },
     { pattern: /shadowsocks/, name: 'Shadowsocks', iconType: 'desktop' as const },
     { pattern: /\bsf[aimt]\b|sing[\s-]?box/, name: 'sing-box', iconType: 'desktop' as const },
+    { pattern: /dodoapp/, name: 'DoDo', iconType: 'mobile' as const },
     { pattern: /happ/, name: 'Happ', iconType: 'mobile' as const },
     { pattern: /fairvpn/, name: 'FairVPN', iconType: 'mobile' as const },
     { pattern: /v2box/, name: 'V2Box', iconType: 'mobile' as const },
