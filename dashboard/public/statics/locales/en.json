@@ -2780,6 +2780,8 @@
       "portListPlaceholder": "e.g. 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "Burst Observatory",
+      "log": "Log",
       "label": "Section",
       "api": "API",
       "geodata": "Geodata",
@@ -2793,7 +2795,25 @@
       "interface": "Interface",
       "mtproto": "MTProto proxy"
     },
+    "burstObservatory": {
+      "enable": "Enable Burst Observatory",
+      "destinationHint": "Probe URL that returns HTTP 204.",
+      "connectivityHint": "Optional local connectivity check. Used when the destination probe fails."
+    },
+    "log": {
+      "configure": "Configure logging",
+      "access": "Access log path",
+      "error": "Error log path",
+      "pathHint": "Enter a path or use “none” to disable that log. Leave blank for stdout.",
+      "level": "Log level",
+      "defaultLevel": "Default (warning)",
+      "maskAddress": "IP address mask",
+      "maskAddressHint": "Use quarter, half, full, or a custom mask such as /16+/32. Leave blank to keep addresses visible.",
+      "dnsLog": "Log DNS queries"
+    },
     "sectionDesc": {
+      "burstObservatory": "Configure health probes for outbound proxies",
+      "log": "Configure Xray access, error, and DNS logs",
       "wgInterface": "WireGuard interface and keys",
       "api": "Xray gRPC API services",
       "geodata": "Schedule geodata downloads and reloads in Xray",
@@ -2920,6 +2940,7 @@
       "flow": "Flow",
       "sendThrough": "Send through",
       "sendThroughLabel": "Send Through (local IP)",
+      "sendThroughHint": "IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).",
       "serverAddress": "Address",
       "uuid": "UUID",
       "encryption": "Encryption",
@@ -3403,6 +3424,8 @@
         "h2ParamsInvalid": "HTTP/2 parameters must be a valid JSON object."
       },
       "sniffing": {
+        "domainsExcluded": "Excluded domains",
+        "ipsExcluded": "Excluded IPs",
         "section": "Sniffing",
         "enabled": "Enabled",
         "destOverride": "Dest override",
@@ -3433,6 +3456,8 @@
       "finishCurrentDescription": "Add it to the list, or close the dialog and discard the draft, before starting another inbound."
     },
     "outbound": {
+      "reverseSection": "Reverse proxy",
+      "reverseTag": "Reverse inbound tag",
       "keepAtLeastOne": "At least one outbound is required.",
       "add": "Add outbound",
       "addToList": "Add to list",
@@ -3608,6 +3633,7 @@
         "transportLayerHint": "Also proxy the transport layer stream"
       },
       "validation": {
+        "reverseTagRequired": "Enter an inbound tag for the reverse proxy.",
         "tagRequired": "Enter a tag for this outbound.",
         "addressRequired": "Server address is required.",
         "portInvalid": "Enter a valid port (1–65535).",

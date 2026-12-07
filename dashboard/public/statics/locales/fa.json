@@ -2685,6 +2685,8 @@
       "portListPlaceholder": "مثلاً 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "پایش دوره‌ای",
+      "log": "گزارش‌ها",
       "label": "بخش",
       "api": "API",
       "geodata": "داده‌های جغرافیایی",
@@ -2698,7 +2700,25 @@
       "interface": "رابط",
       "mtproto": "پروکسی MTProto"
     },
+    "burstObservatory": {
+      "enable": "فعال‌سازی پایش دوره‌ای",
+      "destinationHint": "نشانی بررسی که پاسخ HTTP 204 برمی‌گرداند.",
+      "connectivityHint": "بررسی اختیاری اتصال محلی که در صورت ناموفق بودن بررسی مقصد اجرا می‌شود."
+    },
+    "log": {
+      "configure": "تنظیم گزارش‌گیری",
+      "access": "مسیر گزارش دسترسی",
+      "error": "مسیر گزارش خطا",
+      "pathHint": "مسیر فایل را وارد کنید یا برای غیرفعال کردن گزارش از none استفاده کنید. برای خروجی استاندارد خالی بگذارید.",
+      "level": "سطح گزارش",
+      "defaultLevel": "پیش‌فرض (warning)",
+      "maskAddress": "پوشاندن نشانی IP",
+      "maskAddressHint": "از quarter، half، full یا الگویی مانند /16+/32 استفاده کنید. برای نمایش کامل نشانی‌ها خالی بگذارید.",
+      "dnsLog": "ثبت درخواست‌های DNS"
+    },
     "sectionDesc": {
+      "burstObservatory": "تنظیم بررسی سلامت پراکسی‌های خروجی",
+      "log": "تنظیم گزارش‌های دسترسی، خطا و DNS در Xray",
       "wgInterface": "تنظیمات رابط و کلیدهای وایرگارد",
       "api": "سرویس‌های gRPC API مربوط به Xray",
       "geodata": "زمان‌بندی دریافت و بارگذاری مجدد داده‌های جغرافیایی در Xray",
@@ -2825,6 +2845,7 @@
       "flow": "جریان (Flow)",
       "sendThrough": "ارسال از طریق",
       "sendThroughLabel": "ارسال از طریق (IP محلی)",
+      "sendThroughHint": "IPv4، IPv6، محدودهٔ IPv6 به صورت CIDR، origin یا srcip. برای استفاده از مقدار پیش‌فرض (0.0.0.0) خالی بگذارید.",
       "serverAddress": "آدرس",
       "uuid": "UUID",
       "encryption": "رمزنگاری",
@@ -3307,6 +3328,8 @@
         "h2ParamsInvalid": "پارامترهای HTTP/2 باید یک شیء JSON معتبر باشد."
       },
       "sniffing": {
+        "domainsExcluded": "دامنه‌های مستثنا",
+        "ipsExcluded": "آدرس‌های IP مستثنا",
         "section": "شنود ترافیک",
         "enabled": "فعال",
         "destOverride": "بازنویسی مقصد",
@@ -3337,6 +3360,8 @@
       "finishCurrentDescription": "آن را به فهرست اضافه کنید، یا دیالوگ را ببندید و پیش‌نویس را دور بیندازید، قبل از شروع ورودی دیگر."
     },
     "outbound": {
+      "reverseSection": "پراکسی معکوس",
+      "reverseTag": "برچسب ورودی معکوس",
       "add": "افزودن خروجی",
       "addToList": "افزودن به فهرست",
       "dialogTitleAdd": "افزودن خروجی",
@@ -3511,6 +3536,7 @@
         "transportLayerHint": "لایهٔ حمل استریم را نیز پروکسی کنید"
       },
       "validation": {
+        "reverseTagRequired": "برچسب ورودی پراکسی معکوس را وارد کنید.",
         "tagRequired": "یک برچسب برای این خروجی وارد کنید.",
         "addressRequired": "آدرس سرور الزامی است.",
         "portInvalid": "یک پورت معتبر وارد کنید (۱–۶۵۵۳۵).",

@@ -68,19 +68,7 @@ export function stripSparseOutboundEnvelope<T extends Record<string, unknown>>(o
   return stripEmptyStreamSettingsFromRecord(next) as T
 }
 
-function compactSettingsUser(user: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(user)) {
-    if (v === undefined || v === null) continue
-    if (v === '') continue
-    const pruned = typeof v === 'object' && v !== null && !Array.isArray(v) ? deepPruneEmptyJsonObjects(v) : v
-    if (pruned === undefined) continue
-    out[k] = pruned
-  }
-  return out
-}
-
-function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> | undefined {
+export function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'string') {
     const trimmed = value.trim()
@@ -94,56 +82,41 @@ function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> |
   }
   if (typeof value !== 'object' || Array.isArray(value)) return undefined
 
-  const pruned = deepPruneEmptyJsonObjects(value) as unknown
-  if (!pruned || typeof pruned !== 'object' || Array.isArray(pruned)) return undefined
-  return Object.keys(pruned as Record<string, unknown>).length > 0 ? (pruned as Record<string, unknown>) : undefined
+  return value as Record<string, unknown>
 }
 
-function flattenVnextLike(settings: Record<string, unknown>, protocol: 'vless' | 'vmess'): Record<string, unknown> {
-  const vnext = settings.vnext as Array<{ address?: string; port?: number; users?: Array<Record<string, unknown>> }> | undefined
-  if (!vnext?.[0]) return { ...settings }
-  const ep = vnext[0]
-  const u = ep.users?.[0] ?? {}
-  const next: Record<string, unknown> = { ...settings }
-  delete next.vnext
-  next.address = ep.address
-  next.port = ep.port
-  if (protocol === 'vless') {
-    next.id = u.id
-    next.flow = u.flow != null && u.flow !== '' ? u.flow : ''
-    next.encryption = u.encryption
-  } else {
-    next.id = u.id
-    next.security = u.security
-    next.alterId = u.alterId
+/** Convert legacy single-endpoint settings to the current Xray shape. */
+export function flattenProxyOutboundSettings(protocol: string, settings: Record<string, unknown>): Record<string, unknown> {
+  if (protocol === 'vless' || protocol === 'vmess') {
+    const { vnext, ...flat } = settings
+    if (vnext === undefined || flat.address != null) return flat
+    if (!Array.isArray(vnext) || vnext.length > 1) return { ...settings }
+    if (vnext.length === 0) return flat
+    const [endpoint] = vnext
+    if (!endpoint || typeof endpoint !== 'object' || Array.isArray(endpoint)) return { ...settings }
+    const { users, ...server } = endpoint
+    if (users !== undefined && (!Array.isArray(users) || users.length > 1)) return { ...settings }
+    const [user] = users ?? []
+    if (user !== undefined && (!user || typeof user !== 'object' || Array.isArray(user))) return { ...settings }
+    return { ...flat, ...user, ...server }
   }
-  if (u.level !== undefined) next.level = u.level
-  if (u.email !== undefined) next.email = u.email
-  if (protocol === 'vmess' && u.experiments !== undefined) next.experiments = u.experiments
-  return next
-}
-
-function flattenServersLike(settings: Record<string, unknown>, protocol: 'trojan' | 'shadowsocks'): Record<string, unknown> {
-  const servers = settings.servers as Array<Record<string, unknown>> | undefined
-  if (!servers?.[0]) return { ...settings }
-  const s = servers[0]
-  const next: Record<string, unknown> = { ...settings }
-  delete next.servers
-  for (const k of ['address', 'port', 'password', 'method', 'flow', 'level', 'email', 'uot', 'uotVersion'] as const) {
-    if (s[k] !== undefined) next[k] = s[k]
+  if (protocol === 'trojan' || protocol === 'shadowsocks') {
+    const { servers, ...flat } = settings
+    if (servers === undefined || flat.address != null) return flat
+    if (!Array.isArray(servers) || servers.length > 1) return { ...settings }
+    if (servers.length === 0) return flat
+    const [server] = servers
+    if (!server || typeof server !== 'object' || Array.isArray(server)) return { ...settings }
+    return { ...flat, ...server }
   }
-  if (protocol === 'shadowsocks' && s.ivCheck !== undefined) next.ivCheck = s.ivCheck
-  return next
+  return { ...settings }
 }
 
 /** Flatten `vnext` / `servers` into scalar fields for form editing (matches JSON tab body shape). */
 export function flattenOutboundSettings(ob: Outbound): Record<string, unknown> {
   if (ob.protocol === 'unmanaged') return {}
   const raw = ((ob as { settings?: Record<string, unknown> }).settings ?? {}) as Record<string, unknown>
-  const p = ob.protocol
-  if (p === 'vless' || p === 'vmess') return flattenVnextLike(raw, p)
-  if (p === 'trojan' || p === 'shadowsocks') return flattenServersLike(raw, p)
-  return { ...raw }
+  return flattenProxyOutboundSettings(ob.protocol, raw)
 }
 
 /** Xray rejects Hysteria outbound settings unless the required v2 discriminator is present. */
@@ -250,58 +223,17 @@ export function outboundEditorBodyFromOutbound(ob: Outbound): Record<string, unk
 
 export function normalizeSettingsFromEditor(protocol: string, settings: Record<string, unknown>): Record<string, unknown> {
   if (protocol === 'vless') {
-    const next = { ...settings }
+    const next = flattenProxyOutboundSettings(protocol, settings)
     const reverse = normalizeVlessReverseSetting(next.reverse)
 
     if (typeof next.flow === 'string' && next.flow === '') delete next.flow
-    if (Array.isArray(next.vnext) && next.vnext.length === 0) delete next.vnext
     if (reverse) next.reverse = reverse
     else delete next.reverse
     for (const key of ['address', 'port', 'id', 'encryption', 'level', 'email'] as const) {
       if (next[key] === undefined || next[key] === null || next[key] === '') delete next[key]
     }
+    if (reverse && next.encryption === undefined) next.encryption = 'none'
     return next
-  }
-  if (protocol === 'vmess') {
-    if (Array.isArray(settings.vnext) && settings.vnext.length > 0) return { ...settings }
-    const { address, port, id, alterId, security, level, email, experiments, ...rest } = settings
-    if (address != null && port != null && id != null) {
-      const user = compactSettingsUser({
-        id,
-        alterId: alterId ?? 0,
-        security,
-        level,
-        email,
-        experiments,
-      })
-      return {
-        ...rest,
-        vnext: [{ address, port, users: [user] }],
-      }
-    }
-    return { ...settings }
-  }
-  if (protocol === 'trojan') {
-    if (Array.isArray(settings.servers) && settings.servers.length > 0) return { ...settings }
-    const { address, port, password, flow, level, email, ...rest } = settings
-    if (address != null && port != null && password != null) {
-      return {
-        ...rest,
-        servers: [compactSettingsUser({ address, port, password, flow, level, email })],
-      }
-    }
-    return { ...settings }
-  }
-  if (protocol === 'shadowsocks') {
-    if (Array.isArray(settings.servers) && settings.servers.length > 0) return { ...settings }
-    const { address, port, password, method, level, email, uot, uotVersion, ivCheck, ...rest } = settings
-    if (address != null && port != null && password != null) {
-      return {
-        ...rest,
-        servers: [compactSettingsUser({ address, port, password, method, level, email, uot, uotVersion, ivCheck })],
-      }
-    }
-    return { ...settings }
   }
   if (protocol === 'hysteria') {
     return normalizeHysteriaOutboundSettings(settings)
@@ -312,7 +244,7 @@ export function normalizeSettingsFromEditor(protocol: string, settings: Record<s
   if (protocol === 'wireguard') {
     return migrateWireguardOutboundLegacySettings({ ...settings })
   }
-  return { ...settings }
+  return flattenProxyOutboundSettings(protocol, settings)
 }
 
 /** Apply parsed JSON body onto an existing outbound. Omitted keys fall back to `ob`; empty `mux` / `proxySettings` / `streamSettings` / blank `sendThrough` are stripped (keys deleted). */

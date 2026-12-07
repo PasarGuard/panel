@@ -30,12 +30,14 @@ async def add_to_messages_to_delete(state: FSMContext, *messages: Message):
 async def delete_messages(
     event: Message | CallbackQuery, state: FSMContext = None, message_ids: list[int] | None = None
 ):
-    message_ids = message_ids or []
+    message_ids = list(message_ids or [])
     if state:
-        message_ids += await state.get_value("messages_to_delete", [])
+        message_ids.extend(await state.get_value("messages_to_delete", []))
+    if not message_ids:
+        return
 
     chat_id = event.chat.id if isinstance(event, Message) else event.message.chat.id
     try:
-        await event.bot.delete_messages(chat_id, message_ids)
+        await event.bot.delete_messages(chat_id, list(dict.fromkeys(message_ids)))
     except TelegramAPIError:
         pass

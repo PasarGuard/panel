@@ -1,16 +1,14 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, case, delete, func, not_, select, update
+from sqlalchemy import case, delete, func, not_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.db.crud.general import (
-    _build_trunc_expression,
-    attach_timezone_to_period_start,
-    get_complete_period_start_for_filter,
-    to_utc_for_filter,
+    fetch_simple_list,
+    get_scoped_user_usage,
 )
 from app.db.models import (
     Admin,
@@ -39,7 +37,7 @@ from app.models.admin import (
     hash_password,
 )
 from app.models.admin_role import RoleLimits
-from app.models.stats import Period, UserUsageStat, UserUsageStatsList
+from app.models.stats import Period, UserUsageStatsList
 from app.utils.logger import get_logger
 
 logger = get_logger("admin-crud")
@@ -455,24 +453,13 @@ async def get_admins_simple(
     if query.sort:
         stmt = stmt.order_by(*[_build_admin_simple_sort_clause(sort_option) for sort_option in query.sort])
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar() or 0
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset is not None:
-            stmt = stmt.offset(query.offset)
-        if query.limit is not None:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset,
+        limit=query.limit,
+    )
 
 
 async def get_active_admins_with_data_limit(
@@ -730,66 +717,16 @@ async def get_admin_usages(
     Returns:
         UserUsageStatsList: Aggregated usage data for each period.
     """
-    # Build truncation expression with timezone support
-    trunc_expr = _build_trunc_expression(db, period, NodeUserUsage.created_at, start=start)
-
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeUserUsage.created_at >= start_utc,
-        NodeUserUsage.created_at < end_utc,
-    ]
-
-    if admin_id is not None:
-        conditions.append(User.admin_id == admin_id)
-
-    if node_id is not None:
-        conditions.append(NodeUserUsage.node_id == node_id)
-    else:
-        node_id = -1
-
-    dialect = db.bind.dialect.name
-
-    if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeUserUsage.node_id, 0).label("node_id"),
-                func.sum(NodeUserUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeUserUsage)
-            .join(User, User.id == NodeUserUsage.user_id)
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeUserUsage.node_id)
-            .order_by(trunc_expr)
-        )
-    else:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.sum(NodeUserUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeUserUsage)
-            .join(User, User.id == NodeUserUsage.user_id)
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
-
-    result = await db.execute(stmt)
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(UserUsageStat(**row_dict))
-
-    return UserUsageStatsList(period=period, start=start, end=end, stats=stats)
+    return await get_scoped_user_usage(
+        db,
+        start,
+        end,
+        period,
+        node_id,
+        group_by_node,
+        source=NodeUserUsage.__table__.join(User, User.id == NodeUserUsage.user_id),
+        scope_filter=User.admin_id == admin_id if admin_id is not None else None,
+    )
 
 
 async def update_owner_password(db: AsyncSession, owner: Admin, new_password: str) -> Admin:

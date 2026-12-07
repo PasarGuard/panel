@@ -25,6 +25,7 @@ import { pruneSockoptObject, XrayStreamSockoptInboundAccordion } from '@/feature
 import { InboundFallbacksEditor } from '@/features/core-editor/components/xray/inbound-fallbacks-editor'
 import { MasqueSettingsFields } from '@/features/core-editor/components/xray/masque-settings-fields'
 import { RealityScanDialog } from '@/features/core-editor/components/xray/reality-scan-dialog'
+import { SniffingFields } from '@/features/core-editor/components/xray/sniffing-fields'
 import { FieldMessages, ParsedTextField } from '@/features/core-editor/components/xray/stream-form-inputs'
 import { guardStreamFormsCommit } from '@/features/core-editor/components/xray/stream-form-validity'
 import { WireguardInboundFields } from '@/features/core-editor/components/xray/wireguard-inbound-fields'
@@ -941,21 +942,8 @@ function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
   return { ...next, clients } as Inbound
 }
 
-const SNIFFING_DEST_OVERRIDE_OPTIONS = ['http', 'tls', 'quic', 'fakedns'] as const
-
 /** Grid for tunnel `portMap` editor rows (index, local port, remote target, actions). */
 const TUNNEL_PORT_MAP_ROW_GRID = 'sm:grid sm:grid-cols-[2.5rem_minmax(6rem,8.5rem)_minmax(0,1fr)_2.5rem] sm:items-center sm:gap-x-2'
-
-function parseSniffingDestOverride(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(v => String(v).toLowerCase())
-  if (typeof value !== 'string' || value.trim() === '') return []
-  try {
-    const parsed = JSON.parse(value) as unknown
-    return Array.isArray(parsed) ? parsed.map(v => String(v).toLowerCase()) : []
-  } catch {
-    return []
-  }
-}
 
 type DialogMode = 'add' | 'edit'
 type InboundDialogFormValues = Record<string, string>
@@ -1166,7 +1154,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
     const wgErrorFields = sameRow ? WIREGUARD_INBOUND_FORM_FIELDS.filter(name => form.getFieldState(name).error) : []
 
     const security = getInboundSecurityRecord(row)
-    const sniffing = 'sniffing' in row && row.sniffing && typeof row.sniffing === 'object' && !Array.isArray(row.sniffing) ? (row.sniffing as Record<string, unknown>) : null
     const securityType = security?.type
     const securityOrder = typeof securityType === 'string' ? getInboundSecurityFieldOrder(caps, securityType) : []
     const hysteriaSalamander = hysteriaSalamanderSettingsForForm(row)
@@ -1199,10 +1186,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
       hysteriaObfsEnabled: hysteriaSalamander.password ? 'true' : 'false',
       hysteriaObfsPassword: hysteriaSalamander.password,
       hysteriaObfsPacketSize: hysteriaSalamander.packetSize,
-      sniffingEnabled: sniffing?.enabled ? 'true' : 'false',
-      sniffingDestOverride: JSON.stringify(parseSniffingDestOverride(sniffing?.destOverride)),
-      sniffingMetadataOnly: sniffing?.metadataOnly ? 'true' : 'false',
-      sniffingRouteOnly: sniffing?.routeOnly ? 'true' : 'false',
       transport: 'transport' in row && row.transport ? row.transport.type : 'tcp',
       security: row.protocol === 'hysteria' ? 'tls' : 'security' in row && row.security ? row.security.type : 'none',
       tunName: row.protocol === 'tun' && typeof (row as { name?: unknown }).name === 'string' ? String((row as { name?: unknown }).name) : '',
@@ -2119,8 +2102,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
     [inbound],
   )
   const hysteriaMasqueradeType = form.watch('hysteriaMasqueradeType')
-  const sniffingEnabledValue = form.watch('sniffingEnabled')
-  const isSniffingEnabled = sniffingEnabledValue === 'true'
   const currentSniffing = inbound && inbound.protocol !== 'unmanaged' && 'sniffing' in inbound ? inbound.sniffing : undefined
   const renderSniffingAccordion = () => (
     <Accordion type="single" collapsible className="mt-0! sm:col-span-2">
@@ -2132,128 +2113,12 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
           </div>
         </AccordionTrigger>
         <AccordionContent className="pt-0 pb-3">
-          <div className="flex flex-col gap-3">
-            <FormField
-              control={form.control}
-              name="sniffingEnabled"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-1">
-                  <FormLabel className="cursor-pointer text-sm font-medium">{t('coreEditor.inbound.sniffing.enabled', { defaultValue: 'Enabled' })}</FormLabel>
-                  <FormControl>
-                    <Switch
-                      checked={!!field.value && field.value !== 'false'}
-                      onCheckedChange={(checked: boolean) => {
-                        field.onChange(checked ? 'true' : 'false')
-                        if (checked) {
-                          const nextDestOverride = [...SNIFFING_DEST_OVERRIDE_OPTIONS]
-                          form.setValue('sniffingDestOverride', JSON.stringify(nextDestOverride))
-                          patchInbound({
-                            sniffing: {
-                              ...(currentSniffing as any),
-                              enabled: true,
-                              destOverride: nextDestOverride,
-                              metadataOnly: form.getValues('sniffingMetadataOnly') === 'true',
-                              routeOnly: form.getValues('sniffingRouteOnly') === 'true',
-                            },
-                          } as Partial<Inbound>)
-                        } else {
-                          form.setValue('sniffingDestOverride', JSON.stringify([]))
-                          form.setValue('sniffingMetadataOnly', 'false')
-                          form.setValue('sniffingRouteOnly', 'false')
-                          patchInbound({ sniffing: undefined } as Partial<Inbound>)
-                        }
-                      }}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-            {isSniffingEnabled ? (
-              <div className="border-border/60 space-y-3 border-t pt-3">
-                <FormField
-                  control={form.control}
-                  name="sniffingDestOverride"
-                  render={({ field }) => {
-                    const selectedProtocols = parseSniffingDestOverride(field.value)
-                    return (
-                      <FormItem className="space-y-2 py-0">
-                        <FormLabel className="text-muted-foreground text-xs font-medium">{t('coreEditor.inbound.sniffing.destOverride', { defaultValue: 'Dest override' })}</FormLabel>
-                        <FormControl>
-                          <div className="flex flex-wrap gap-x-5 gap-y-2.5 sm:gap-x-6">
-                            {SNIFFING_DEST_OVERRIDE_OPTIONS.map(protocol => (
-                              <label key={protocol} className="text-foreground flex cursor-pointer items-center gap-2.5 text-xs font-medium tracking-wide uppercase select-none">
-                                <Checkbox
-                                  checked={selectedProtocols.includes(protocol)}
-                                  onCheckedChange={checked => {
-                                    const isChecked = checked === true
-                                    const updated = isChecked ? [...new Set([...selectedProtocols, protocol])] : selectedProtocols.filter(p => p !== protocol)
-                                    field.onChange(JSON.stringify(updated))
-                                    patchInbound({
-                                      sniffing: {
-                                        ...(currentSniffing as any),
-                                        destOverride: updated,
-                                      },
-                                    } as Partial<Inbound>)
-                                  }}
-                                />
-                                <span>{protocol}</span>
-                              </label>
-                            ))}
-                          </div>
-                        </FormControl>
-                      </FormItem>
-                    )
-                  }}
-                />
-                <FormField
-                  control={form.control}
-                  name="sniffingMetadataOnly"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-0">
-                      <FormLabel className="cursor-pointer text-xs font-medium">{t('coreEditor.inbound.sniffing.metadataOnly', { defaultValue: 'Metadata only' })}</FormLabel>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value && field.value !== 'false'}
-                          onCheckedChange={(checked: boolean) => {
-                            field.onChange(checked ? 'true' : 'false')
-                            patchInbound({
-                              sniffing: {
-                                ...(currentSniffing as any),
-                                metadataOnly: checked,
-                              },
-                            } as Partial<Inbound>)
-                          }}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="sniffingRouteOnly"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-0">
-                      <FormLabel className="cursor-pointer text-xs font-medium">{t('coreEditor.inbound.sniffing.routeOnly', { defaultValue: 'Route only' })}</FormLabel>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value && field.value !== 'false'}
-                          onCheckedChange={(checked: boolean) => {
-                            field.onChange(checked ? 'true' : 'false')
-                            patchInbound({
-                              sniffing: {
-                                ...(currentSniffing as any),
-                                routeOnly: checked,
-                              },
-                            } as Partial<Inbound>)
-                          }}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </div>
-            ) : null}
-          </div>
+          <SniffingFields
+            label={t('coreEditor.inbound.sniffing.enabled', { defaultValue: 'Enabled' })}
+            value={currentSniffing}
+            onChange={sniffing => patchInbound({ sniffing: sniffing.enabled ? sniffing : undefined })}
+            t={t}
+          />
         </AccordionContent>
       </AccordionItem>
     </Accordion>
