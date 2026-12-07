@@ -580,7 +580,7 @@ class _RecordingJs:
 
     async def create_key_value(self, **params):
         self.created.append(params)
-        return object()
+        return SimpleNamespace(status=AsyncMock(return_value=SimpleNamespace(ttl=params.get("ttl"))))
 
 
 @pytest.mark.asyncio
@@ -602,6 +602,38 @@ async def test_dedup_keys_go_to_own_bucket_with_ttl(monkeypatch: pytest.MonkeyPa
     ]
     assert nats_settings.notification_dedup_kv_bucket != nats_settings.scheduler_leader_kv_bucket
     assert notification_dedup.DEDUP_KEY_TTL_SECONDS >= notification_dedup.DEDUP_WINDOW_SECONDS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ttl", [None, 0, 5, 60, notification_dedup.DEDUP_KEY_TTL_SECONDS])
+async def test_existing_dedup_bucket_ttl(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ttl):
+    from app.nats import client as nats_client
+    from config import nats_settings
+
+    kv = SimpleNamespace(status=AsyncMock(return_value=SimpleNamespace(ttl=ttl)))
+    js = SimpleNamespace(
+        create_key_value=AsyncMock(side_effect=RuntimeError("stream already exists")),
+        key_value=AsyncMock(return_value=kv),
+    )
+    nc = _FakeNats()
+    monkeypatch.setattr(notification_dedup, "_connect_nats", AsyncMock(return_value=nc))
+    monkeypatch.setattr(nats_client, "get_jetstream_context", AsyncMock(return_value=js))
+    monkeypatch.setattr(notification_dedup, "is_nats_enabled", lambda: True)
+
+    if ttl == notification_dedup.DEDUP_KEY_TTL_SECONDS:
+        assert await notification_dedup._get_kv() is kv
+        assert notification_dedup._kv is kv
+        nc.close.assert_not_awaited()
+    else:
+        assert await notification_dedup.claim_notification_slot("connect_node", (), {}) is True
+        assert notification_dedup._kv is None
+        assert notification_dedup._backing_off()
+        nc.close.assert_awaited_once()
+        expected_ttl = notification_dedup.DEDUP_KEY_TTL_SECONDS
+        assert f"incompatible TTL ({ttl!r} seconds, expected {expected_ttl} seconds)" in caplog.text
+
+    js.key_value.assert_awaited_once_with(bucket=nats_settings.notification_dedup_kv_bucket)
+    kv.status.assert_awaited_once()
 
 
 @pytest.mark.asyncio
