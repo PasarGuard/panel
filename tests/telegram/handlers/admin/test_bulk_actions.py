@@ -11,6 +11,7 @@ from app.telegram.keyboards.bulk_actions import (
     BulkTemplateSelector,
     UsernameStrategySelector,
 )
+from app.telegram.utils import shared
 
 
 class _TextValue(str):
@@ -28,8 +29,7 @@ def patch_event_types(monkeypatch, fake_message, fake_callback):
     monkeypatch.setattr(bulk_h, "Texts", _DummyTexts())
     monkeypatch.setattr(bulk_h, "Message", type(fake_message))
     monkeypatch.setattr(bulk_h, "CallbackQuery", type(fake_callback))
-    monkeypatch.setattr(bulk_h, "delete_messages", AsyncMock())
-    monkeypatch.setattr(bulk_h, "add_to_messages_to_delete", AsyncMock())
+    monkeypatch.setattr(shared, "Message", type(fake_message))
 
 
 @pytest.mark.asyncio
@@ -78,7 +78,30 @@ async def test_bulk_template_count_invalid(fake_state, fake_message):
 
     await bulk_h.bulk_template_count(event, state=fake_state)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler",
+    [bulk_h.bulk_template_count, bulk_h.process_expire_before, bulk_h.process_expiry, bulk_h.process_data_limit],
+)
+async def test_bulk_input_deletes_retry_and_valid_reply(fake_state, fake_message, handler):
+    invalid = type(fake_message)(text="bad", message_id=101)
+    await fake_state.update_data(messages_to_delete=[100])
+
+    await handler(invalid, state=fake_state)
+
+    invalid.bot.delete_messages.assert_awaited_once_with(invalid.chat.id, [101, 100])
+    assert await fake_state.get_value("messages_to_delete") == [102]
+
+    valid = type(fake_message)(text="3", message_id=103)
+    await handler(valid, state=fake_state)
+
+    valid.bot.delete_messages.assert_awaited_once_with(valid.chat.id, [103, 102])
+    valid.answer.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -100,7 +123,9 @@ async def test_bulk_template_sequence_username_invalid(fake_state, admin, fake_m
 
     await bulk_h.bulk_template_sequence_username(event, db=object(), state=fake_state, admin=admin)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -109,7 +134,45 @@ async def test_bulk_template_start_number_invalid(fake_state, admin, fake_messag
 
     await bulk_h.bulk_template_start_number(event, db=object(), state=fake_state, admin=admin)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
+
+
+@pytest.mark.asyncio
+async def test_bulk_template_sequence_deletes_each_reply(monkeypatch, fake_state, admin, fake_message):
+    username = type(fake_message)(text="alice", message_id=101)
+    await fake_state.update_data(template_id=1, count=2, messages_to_delete=[100])
+    create_users = AsyncMock(return_value=SimpleNamespace(created=2, subscription_urls=[]))
+    monkeypatch.setattr(bulk_h.user_operations, "bulk_create_users_from_template", create_users)
+
+    await bulk_h.bulk_template_sequence_username(username, db=object(), state=fake_state, admin=admin)
+
+    username.bot.delete_messages.assert_awaited_once_with(username.chat.id, [101, 100])
+    assert await fake_state.get_state() == bulk_h.forms.BulkCreateFromTemplate.start_number
+
+    start_number = type(fake_message)(text="3", message_id=103)
+    await bulk_h.bulk_template_start_number(start_number, db=object(), state=fake_state, admin=admin)
+
+    start_number.bot.delete_messages.assert_awaited_once_with(start_number.chat.id, [103, 102])
+    create_users.assert_awaited_once()
+    assert await fake_state.get_data() == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler,text",
+    [(bulk_h.bulk_template_sequence_username, "alice"), (bulk_h.bulk_template_start_number, "3")],
+)
+async def test_bulk_template_sequence_deletes_reply_if_session_is_missing(
+    fake_state, admin, fake_message, handler, text
+):
+    event = type(fake_message)(text=text)
+
+    await handler(event, db=object(), state=fake_state, admin=admin)
+
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once_with(bulk_h.Texts.canceled)
 
 
 @pytest.mark.asyncio
@@ -150,7 +213,9 @@ async def test_process_expire_before_validation(fake_state, fake_message):
 
     await bulk_h.process_expire_before(event, state=fake_state)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -183,7 +248,9 @@ async def test_process_expiry_invalid(fake_state, fake_message):
 
     await bulk_h.process_expiry(event, state=fake_state)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -212,7 +279,9 @@ async def test_process_data_limit_invalid(fake_state, fake_message):
 
     await bulk_h.process_data_limit(event, state=fake_state)
 
-    event.reply.assert_awaited_once()
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio

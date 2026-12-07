@@ -72,83 +72,67 @@ async def create_user(event: CallbackQuery, state: FSMContext):
 @router.message(forms.CreateUser.username)
 @router.callback_query(RandomUsername.Callback.filter(~F.with_template))
 async def process_username(event: Message | CallbackQuery, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
+    message = event if isinstance(event, Message) else event.message
+    await delete_messages(event, state, message_ids=[message.message_id])
     if isinstance(event, Message):
-        await add_to_messages_to_delete(state, event)
-        username = event.text
+        username = event.text or ""
         try:
             UserValidator.validate_username(username)
         except ValueError as e:
-            msg = await event.reply(f"❌ {escape(str(e))}", reply_markup=RandomUsername().as_markup())
-            await add_to_messages_to_delete(state, msg)
+            msg = await event.answer(f"❌ {escape(str(e))}", reply_markup=RandomUsername().as_markup())
+            await state.update_data(messages_to_delete=[msg.message_id])
             return
     else:
-        await add_to_messages_to_delete(state, event.message)
         username = "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=5))
 
     try:
         await user_operations.get_validated_user(db, username, admin)
         if isinstance(event, Message):
-            msg = await event.reply(Texts.username_already_exist, reply_markup=RandomUsername().as_markup())
-            await add_to_messages_to_delete(state, msg)
+            msg = await event.answer(Texts.username_already_exist, reply_markup=RandomUsername().as_markup())
+            await state.update_data(messages_to_delete=[msg.message_id])
         else:
             await event.answer(Texts.username_already_exist)
         return
     except ValueError:
         pass
 
-    await delete_messages(event, state)
-    await state.update_data(username=username)
+    msg = await message.answer(Texts.enter_data_limit, reply_markup=CancelKeyboard().as_markup())
+    await state.update_data(username=username, messages_to_delete=[msg.message_id])
     await state.set_state(forms.CreateUser.data_limit)
-    if isinstance(event, Message):
-        msg = await event.answer(Texts.enter_data_limit, reply_markup=CancelKeyboard().as_markup())
-    else:
-        msg = await event.message.answer(Texts.enter_data_limit, reply_markup=CancelKeyboard().as_markup())
-    await add_to_messages_to_delete(state, msg)
 
 
 @router.message(forms.CreateUser.data_limit)
 async def process_data_limit(event: Message, state: FSMContext):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         data_limit = float(event.text)
         if data_limit < 0:
             raise ValueError
-        await state.update_data(data_limit=data_limit)
-
-        await state.set_state(forms.CreateUser.expire)
-
-        await add_to_messages_to_delete(state, event)
-        await delete_messages(event, state)
-
-        msg = await event.answer(Texts.enter_duration, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
-    except ValueError:
-        msg = await event.reply(Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
-        return
+    msg = await event.answer(Texts.enter_duration, reply_markup=CancelKeyboard().as_markup())
+    await state.update_data(data_limit=data_limit, messages_to_delete=[msg.message_id])
+    await state.set_state(forms.CreateUser.expire)
 
 
 @router.message(forms.CreateUser.expire)
 async def process_expire(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         duration = int(event.text)
         if duration < 0:
             raise ValueError
-    except ValueError:
-        msg = await event.reply(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
-    await state.update_data(duration=duration)
-    await delete_messages(event, state)
+    await state.update_data(duration=duration, messages_to_delete=[])
     if duration:
         await state.set_state(forms.CreateUser.status)
         return await event.answer(Texts.choose_status, reply_markup=ChooseStatus().as_markup())
@@ -167,15 +151,13 @@ async def process_status(
     callback_data: ChooseStatus.Callback,
     admin: AdminDetails,
 ):
-    await state.update_data(status=callback_data.status)
-
-    await add_to_messages_to_delete(state, event.message)
-    await delete_messages(event, state)
+    await delete_messages(event, state, message_ids=[event.message.message_id])
+    await state.update_data(status=callback_data.status, messages_to_delete=[])
 
     if callback_data.status == UserStatus.on_hold.value:
         await state.set_state(forms.CreateUser.on_hold_timeout)
         msg = await event.message.answer(Texts.enter_on_hold_timeout, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+        await state.update_data(messages_to_delete=[msg.message_id])
     else:
         await state.set_state(forms.CreateUser.group_ids)
         groups = await group_operations.get_all_groups(db, GroupListQuery(), admin)
@@ -184,24 +166,20 @@ async def process_status(
 
 @router.message(forms.CreateUser.on_hold_timeout)
 async def process_on_hold_timeout(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         timeout = int(event.text)
         if timeout < 0:
             raise ValueError
-    except ValueError:
-        msg = await event.reply(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
-    await state.update_data(on_hold_timeout=timeout)
+    await state.update_data(on_hold_timeout=timeout, messages_to_delete=[])
     groups = await group_operations.get_all_groups(db, GroupListQuery(), admin)
-
-    await add_to_messages_to_delete(state, event)
-    await delete_messages(event, state)
-
+    await state.set_state(forms.CreateUser.group_ids)
     await event.answer(Texts.select_groups, reply_markup=GroupsSelector(groups).as_markup())
 
 
@@ -574,20 +552,20 @@ async def create_user_from_template_username(
 async def create_user_from_template_choose(
     event: Message | CallbackQuery, state: FSMContext, db: AsyncSession, admin: AdminDetails
 ):
-    await delete_messages(event, state)
+    message = event if isinstance(event, Message) else event.message
+    await delete_messages(event, state, message_ids=[message.message_id])
 
     if isinstance(event, Message):
-        await add_to_messages_to_delete(state, event)
-
-        username = event.text
+        username = event.text or ""
         try:
             UserValidator.validate_username(username)
         except ValueError as e:
-            msg = await event.reply(f"❌ {escape(str(e))}", reply_markup=RandomUsername(with_template=True).as_markup())
-            await add_to_messages_to_delete(state, msg)
+            msg = await event.answer(
+                f"❌ {escape(str(e))}", reply_markup=RandomUsername(with_template=True).as_markup()
+            )
+            await state.update_data(messages_to_delete=[msg.message_id])
             return
     else:
-        await add_to_messages_to_delete(state, event.message)
         username = "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=5))
 
     template_id = await state.get_value("template_id")
@@ -602,10 +580,10 @@ async def create_user_from_template_choose(
 
         await user_operations.get_validated_user(db, actual_username, admin)
         if isinstance(event, Message):
-            msg = await event.reply(
+            msg = await event.answer(
                 Texts.username_already_exist, reply_markup=RandomUsername(with_template=True).as_markup()
             )
-            await add_to_messages_to_delete(state, msg)
+            await state.update_data(messages_to_delete=[msg.message_id])
         else:
             await event.answer(Texts.username_already_exist)
         return
@@ -613,25 +591,18 @@ async def create_user_from_template_choose(
         pass
 
     await state.clear()
-    await delete_messages(event, state)
 
     user = await user_operations.create_user_from_template(
         db, CreateUserFromTemplate(username=username, user_template_id=template_id), admin
     )
     groups = await user_operations.validate_all_groups(db, user)
-    if isinstance(event, Message):
-        return await event.answer(
-            Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup()
-        )
-    else:
-        return await event.message.answer(
-            Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup()
-        )
+    return await message.answer(Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup())
 
 
 @router.message(F.text.contains("/sub/"))
 async def get_user_by_sub(event: Message, db: AsyncSession, admin: AdminDetails):
     """get exact user by subscription token, otherwise not found"""
+    await delete_messages(event, message_ids=[event.message_id])
     token = event.text.strip("/").split("/")[-1]
     try:
         db_user = await user_operations.get_validated_sub(db, token)
@@ -639,16 +610,16 @@ async def get_user_by_sub(event: Message, db: AsyncSession, admin: AdminDetails)
         try:
             enforce_permission(admin, "users", "read")
         except PermissionDenied:
-            return await event.reply(Texts.user_not_found)
+            return await event.answer(Texts.user_not_found)
 
         scope_id = get_scope_admin_id(admin, "users", "read")
         if scope_id is not None and (not user.admin or user.admin.id != scope_id):
-            return await event.reply(Texts.user_not_found)
+            return await event.answer(Texts.user_not_found)
     except ValueError:
-        return await event.reply(Texts.user_not_found)
+        return await event.answer(Texts.user_not_found)
 
     groups = await user_operations.validate_all_groups(db, user)
-    await event.reply(Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup())
+    await event.answer(Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup())
 
 
 @router.callback_query(
@@ -707,18 +678,19 @@ async def get_user(event: Message | CallbackQuery, admin: AdminDetails, db: Asyn
     """get exact user, otherwise not found"""
     try:
         if isinstance(event, Message):
+            await delete_messages(event, message_ids=[event.message_id])
             user = await user_operations.get_user(db, event.text, admin)
         else:
             user = await user_operations.get_user_by_id(db, kwargs["callback_data"].user_id, admin)
     except ValueError:
         if isinstance(event, Message):
-            return await event.reply(Texts.user_not_found, reply_markup=InlineQuerySearch(event.text).as_markup())
+            return await event.answer(Texts.user_not_found, reply_markup=InlineQuerySearch(event.text).as_markup())
         else:
             return await event.answer(Texts.user_not_found)
 
     groups = await user_operations.validate_all_groups(db, user)
     if isinstance(event, Message):
-        await event.reply(Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup())
+        await event.answer(Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup())
     else:
         await event.message.edit_text(
             Texts.user_details(user, groups), reply_markup=UserPanel(user, admin=admin).as_markup()

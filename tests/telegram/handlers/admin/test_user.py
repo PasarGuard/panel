@@ -78,7 +78,9 @@ async def test_process_data_limit_validation(fake_state, fake_message):
 
     await user_h.process_data_limit(event, fake_state)
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, fake_state, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -111,7 +113,9 @@ async def test_process_on_hold_timeout_invalid(fake_state, admin, fake_message):
 
     await user_h.process_on_hold_timeout(event, fake_state, db=object(), admin=admin)
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, fake_state, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -344,12 +348,12 @@ async def test_create_user_from_template_username(fake_state, fake_message, fake
 
 @pytest.mark.asyncio
 async def test_create_user_from_template_choose(monkeypatch, fake_state, admin, fake_user, fake_message):
-    event = type(fake_message)(text="alice")
-    fake_state._data = {"template_id": 1, "messages_to_delete": []}
+    event = type(fake_message)(text="alice", message_id=101)
+    await fake_state.update_data(template_id=1, messages_to_delete=[100])
     template = SimpleNamespace(username_prefix="", username_suffix="")
 
-    monkeypatch.setattr(user_h, "delete_messages", AsyncMock())
-    monkeypatch.setattr(user_h, "add_to_messages_to_delete", AsyncMock())
+    monkeypatch.setattr(shared, "Message", type(fake_message))
+    monkeypatch.setattr(user_h, "delete_messages", shared.delete_messages)
     monkeypatch.setattr(user_h.UserValidator, "validate_username", lambda x: x)
     monkeypatch.setattr(user_h.user_templates, "get_validated_user_template", AsyncMock(return_value=template))
     monkeypatch.setattr(user_h.user_operations, "get_validated_user", AsyncMock(side_effect=ValueError("missing")))
@@ -358,6 +362,7 @@ async def test_create_user_from_template_choose(monkeypatch, fake_state, admin, 
 
     await user_h.create_user_from_template_choose(event, state=fake_state, db=object(), admin=admin)
 
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [101, 100])
     user_h.user_operations.create_user_from_template.assert_awaited_once()
 
 
@@ -371,7 +376,8 @@ async def test_get_user_by_sub_unauthorized(monkeypatch, regular_admin, fake_use
 
     await user_h.get_user_by_sub(event, db=object(), admin=regular_admin)
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -395,7 +401,8 @@ async def test_get_user_message_not_found(monkeypatch, admin, fake_message):
 
     await user_h.get_user(event, admin=admin, db=object())
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
 
 
 @pytest.mark.asyncio
