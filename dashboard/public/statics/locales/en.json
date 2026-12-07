@@ -2780,6 +2780,8 @@
       "portListPlaceholder": "e.g. 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "Burst Observatory",
+      "log": "Log",
       "label": "Section",
       "api": "API",
       "geodata": "Geodata",
@@ -2793,7 +2795,25 @@
       "interface": "Interface",
       "mtproto": "MTProto proxy"
     },
+    "burstObservatory": {
+      "enable": "Enable Burst Observatory",
+      "destinationHint": "Probe URL that returns HTTP 204.",
+      "connectivityHint": "Optional local connectivity check. Used when the destination probe fails."
+    },
+    "log": {
+      "configure": "Configure logging",
+      "access": "Access log path",
+      "error": "Error log path",
+      "pathHint": "Enter a path or use “none” to disable that log. Leave blank for stdout.",
+      "level": "Log level",
+      "defaultLevel": "Default (warning)",
+      "maskAddress": "IP address mask",
+      "maskAddressHint": "Use quarter, half, full, or a custom mask such as /16+/32. Leave blank to keep addresses visible.",
+      "dnsLog": "Log DNS queries"
+    },
     "sectionDesc": {
+      "burstObservatory": "Configure health probes for outbound proxies",
+      "log": "Configure Xray access, error, and DNS logs",
       "wgInterface": "WireGuard interface and keys",
       "api": "Xray gRPC API services",
       "geodata": "Schedule geodata downloads and reloads in Xray",

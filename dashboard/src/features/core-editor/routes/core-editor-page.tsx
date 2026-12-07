@@ -534,6 +534,10 @@ function StoreCoreEditorPage() {
         description: 'coreEditor.sectionDesc.balancers',
         buttonText: 'coreEditor.balancer.add',
       },
+      burstObservatory: {
+        title: 'coreEditor.section.burstObservatory',
+        description: 'coreEditor.sectionDesc.burstObservatory',
+      },
       dns: {
         title: 'coreEditor.section.dns',
         description: 'coreEditor.sectionDesc.dns',
@@ -549,6 +553,10 @@ function StoreCoreEditorPage() {
       api: {
         title: 'coreEditor.section.api',
         description: 'coreEditor.sectionDesc.api',
+      },
+      log: {
+        title: 'coreEditor.section.log',
+        description: 'coreEditor.sectionDesc.log',
       },
       advanced: {
         title: 'coreEditor.section.advanced',

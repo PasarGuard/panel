@@ -574,9 +574,19 @@ export function profileToPersistedConfig(profile: Profile): Record<string, unkno
   return flattenLegacyProxyOutbounds(withWireguardSettings)
 }
 
+function validateXrayCoreConfig(config: Record<string, unknown>) {
+  const result = validateCoreConfig('xray', config)
+  const log = asRecord(config.log)
+  if (!log || result.ok || !result.issues.some(issue => issue.code === 'XCK_XRAY_STRICT_UNKNOWN_FIELD' && issue.path === '/log/logLevel')) return result
+
+  // The bundled parity manifest uses the legacy spelling, which Xray also accepts.
+  const { logLevel, ...rest } = log
+  const compatible = validateCoreConfig('xray', { ...config, log: { ...rest, loglevel: logLevel } })
+  return compatible.ok ? { ...compatible, config } : compatible
+}
+
 export function validateProfileForSave(profile: Profile) {
-  const config = profileToPersistedConfig(profile)
-  return validateCoreConfig('xray', config)
+  return validateXrayCoreConfig(profileToPersistedConfig(profile))
 }
 
 /**
@@ -586,7 +596,7 @@ export function validateProfileForSave(profile: Profile) {
 export function validateProfileForPersist(profile: Profile): XrayPersistValidationResult {
   const config = profileToPersistedConfig(profile)
   const strictBlockers = [...getXrayStrictCompileBlockers(profile), ...validateXrayGeodata(config.geodata)]
-  const r = validateCoreConfig('xray', config)
+  const r = validateXrayCoreConfig(config)
   const coreKitIssues = r.ok ? [] : filterCoreKitIssuesHidingInboundClients([...r.issues])
 
   const blockingStrict = strictBlockers.filter(i => i.severity !== 'warning' && i.severity !== 'info')
