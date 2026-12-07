@@ -4,7 +4,7 @@ import type { Issue, JsonValue, Profile } from '@pasarguard/xray-config-kit'
 import type { CoreKitValidationIssue } from '@pasarguard/core-kit'
 import { validateCoreConfig } from '@pasarguard/core-kit'
 import { filterCoreKitIssuesHidingInboundClients } from './inbound-clients-issue-filter'
-import { flattenProxyOutboundSettings } from './outbound-editor-json'
+import { flattenOutboundSettings, flattenProxyOutboundSettings } from './outbound-editor-json'
 import { sanitizeProfileInbounds } from './sanitize-inbound'
 import { validateXrayGeodata } from './xray-geodata'
 
@@ -508,6 +508,28 @@ function flattenLegacyProxyOutbounds(config: Record<string, unknown>): Record<st
   return { ...config, outbounds }
 }
 
+// The kit's source merge preserves missing reverse settings. Let the edited outbound own this object.
+function prepareVlessReverseSettings(profile: Profile): Profile {
+  const raw = profile.raw
+  const source = raw?.source
+  if (!isRecord(source) || !Array.isArray(source.outbounds)) return profile
+
+  const vlessOutbounds = new Map(profile.outbounds?.filter(outbound => outbound.protocol === 'vless').map(outbound => [outbound.tag, outbound]))
+  let changed = false
+  const outbounds = source.outbounds.map(outbound => {
+    if (!isRecord(outbound) || outbound.protocol !== 'vless' || typeof outbound.tag !== 'string' || !isRecord(outbound.settings)) return outbound
+    const model = vlessOutbounds.get(outbound.tag)
+    if (!model) return outbound
+    const settings = flattenProxyOutboundSettings('vless', outbound.settings)
+    if (!('reverse' in settings) || JSON.stringify(settings.reverse) === JSON.stringify(flattenOutboundSettings(model).reverse)) return outbound
+    delete settings.reverse
+    changed = true
+    return { ...outbound, settings }
+  })
+
+  return changed ? { ...profile, raw: { ...raw, source: { ...source, outbounds }, sourceProfileFingerprint: undefined } } : profile
+}
+
 /**
  * Issues from {@link buildXrayConfig} in strict mode when the profile does not compile (schema / semantic / unsafe patches, …).
  */
@@ -538,7 +560,7 @@ export function importRawToProfile(raw: unknown): { profile: Profile; issues: Is
 }
 
 export function profileToPersistedConfig(profile: Profile): Record<string, unknown> {
-  const prepared = prepareProfileForKit(profile)
+  const prepared = prepareVlessReverseSettings(prepareProfileForKit(profile))
   const { config } = buildXrayConfig(prepared, { mode: 'permissive' })
   const result = normalizeHysteriaSettingsForCore(
     applyHysteriaTransportUdpmasksToCompiledConfig(

@@ -49,7 +49,7 @@ import { masqueInboundTlsSecurity } from '@/features/core-editor/kit/masque-fiel
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '@/features/core-editor/kit/profile-tag-uniqueness'
 import { remapIndexAfterArrayMove } from '@/features/core-editor/kit/remap-index-after-move'
 import { normalizeTunnelNetworkForKit } from '@/features/core-editor/kit/sanitize-inbound'
-import { formatJsonObjectInput, isPlainObject, parseJsonObjectInput, streamFieldIssuesForInbound, type StreamFieldIssue } from '@/features/core-editor/kit/stream-form-fields'
+import { formatJsonObjectInput, isPlainObject, parseJsonObjectInput, SNIFFING_DEST_OVERRIDE_OPTIONS, streamFieldIssuesForInbound, type StreamFieldIssue } from '@/features/core-editor/kit/stream-form-fields'
 import {
   classifyWireguardAddresses,
   normalizeWireguardInboundForCommit,
@@ -940,8 +940,6 @@ function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
   if (!Array.isArray(clients)) return next
   return { ...next, clients } as Inbound
 }
-
-const SNIFFING_DEST_OVERRIDE_OPTIONS = ['http', 'tls', 'quic', 'fakedns'] as const
 
 /** Grid for tunnel `portMap` editor rows (index, local port, remote target, actions). */
 const TUNNEL_PORT_MAP_ROW_GRID = 'sm:grid sm:grid-cols-[2.5rem_minmax(6rem,8.5rem)_minmax(0,1fr)_2.5rem] sm:items-center sm:gap-x-2'

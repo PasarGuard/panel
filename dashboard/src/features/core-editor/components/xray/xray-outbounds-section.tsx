@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { isBooleanParityField, XrayParityFormControl } from '@/features/core-editor/components/shared/xray-parity-form-control'
 import { OutboundSpecialProtocolSettings } from '@/features/core-editor/components/xray/outbound-special-protocol-settings'
+import { VlessReverseSettings } from '@/features/core-editor/components/xray/vless-reverse-settings'
 import { FieldMessages } from '@/features/core-editor/components/xray/stream-form-inputs'
 import { guardStreamFormsCommit } from '@/features/core-editor/components/xray/stream-form-validity'
 import { XdriveSettingsFields } from '@/features/core-editor/components/xray/xdrive-settings-fields'
@@ -57,6 +58,7 @@ import {
   mergeEditorBodyIntoOutbound,
   normalizeOutboundShareUriForImport,
   normalizeSettingsFromEditor,
+  normalizeVlessReverseSetting,
   outboundEditorBodyFromOutbound,
   stripEmptyStreamSettingsFromRecord,
   stripSparseOutboundEnvelope,
@@ -113,16 +115,16 @@ function outboundHiddenSettingsKeys(protocol: string): ReadonlySet<string> | und
   return OUTBOUND_HIDDEN_SETTINGS_KEYS[protocol]
 }
 
-/** Scalars edited in `OutboundProxyEndpointSection` — hide from parity grid to avoid duplicates. */
-const ENDPOINT_SCALAR_KEYS_BY_PROTOCOL: Record<string, Set<string>> = {
-  vless: new Set(['address', 'port', 'id', 'encryption', 'flow']),
+/** Fields with dedicated controls in the outbound editor. */
+const DEDICATED_OUTBOUND_SETTINGS_KEYS: Record<string, Set<string>> = {
+  vless: new Set(['address', 'port', 'id', 'encryption', 'flow', 'reverse']),
   vmess: new Set(['address', 'port', 'id', 'alterId', 'security']),
   trojan: new Set(['address', 'port', 'password']),
   shadowsocks: new Set(['address', 'port', 'password', 'method']),
 }
 
 function filterKitSettingsKeys(protocol: string, keys: readonly string[]): string[] {
-  const flatSkip = ENDPOINT_SCALAR_KEYS_BY_PROTOCOL[protocol] ?? new Set<string>()
+  const flatSkip = DEDICATED_OUTBOUND_SETTINGS_KEYS[protocol] ?? new Set<string>()
   return keys.filter(k => !SETTINGS_NESTED_ENDPOINT_KEYS.has(k) && !flatSkip.has(k) && !OUTBOUND_SETTINGS_KIT_BLOCKLIST.has(k))
 }
 
@@ -236,20 +238,6 @@ function removeOutbound(profile: Profile, index: number): Profile {
 
 function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function vlessReverseTagFromSettings(settings: Record<string, unknown>): string {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim()
-  if (!reverse || typeof reverse !== 'object' || Array.isArray(reverse)) return ''
-  const tag = (reverse as Record<string, unknown>).tag
-  return typeof tag === 'string' ? tag.trim() : ''
-}
-
-function hasVlessReverseSettings(settings: Record<string, unknown>): boolean {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim().length > 0
-  return !!reverse && typeof reverse === 'object' && !Array.isArray(reverse)
 }
 
 function uniqueOutboundTags(outbounds: Outbound[] | undefined): string[] {
@@ -418,16 +406,16 @@ function collectOutboundRequiredIssues(ob: Outbound, t: (key: string, opts?: Rec
   if (PROXY_ENDPOINT_PROTOCOLS.has(p) || p === 'masque') {
     const s = flattenOutboundSettings(ob)
 
-    if (p === 'vless' && hasVlessReverseSettings(s)) {
-      if (!vlessReverseTagFromSettings(s)) {
+    if (p === 'vless') {
+      const reverse = normalizeVlessReverseSetting(s.reverse)
+      if (reverse && (typeof reverse.tag !== 'string' || !reverse.tag.trim())) {
         issues.push({
           field: 'reverse',
           message: t('coreEditor.outbound.validation.reverseTagRequired', {
-            defaultValue: 'Reverse outbound tag is required.',
+            defaultValue: 'Enter an inbound tag for the reverse proxy.',
           }),
         })
       }
-      return issues
     }
 
     const address = String(s.address ?? '').trim()
@@ -1205,6 +1193,13 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
                     {/* ── Server / endpoint (replaces raw `vnext` / `servers` JSON) ── */}
                     {PROXY_ENDPOINT_PROTOCOLS.has(ob.protocol) && <OutboundProxyEndpointSection ob={ob} patchOutbound={patchOutbound} t={t} />}
+                    {ob.protocol === 'vless' && (
+                      <VlessReverseSettings
+                        reverse={normalizeVlessReverseSetting(flattenOutboundSettings(ob).reverse)}
+                        onChange={reverse => patchOutboundWithSettingsMerge(ob, patchOutbound, settings => ({ ...settings, reverse }))}
+                        t={t}
+                      />
+                    )}
 
                     {/* ── Protocol-specific settings ──────────────────────── */}
                     {visibility?.settings && ob.protocol !== 'freedom' && ob.protocol !== 'blackhole' && ob.protocol !== 'dns' && settingsOrder.length > 0 && (
@@ -1333,22 +1328,6 @@ function OutboundProxyEndpointSection({ ob, patchOutbound, t }: OutboundProxyEnd
     if (!vlessVisionFlowIncompatibleWithStreamSecurity(streamSecForFlow, flowStr)) return
     patchOutboundWithSettingsMerge(ob, patchOutbound, s => ({ ...s, flow: '' }))
   }, [p, ob, flowStr, streamSecForFlow, patchOutbound])
-
-  if (p === 'vless' && hasVlessReverseSettings(flat)) {
-    const reverseTag = vlessReverseTagFromSettings(flat)
-    return (
-      <div className="rounded-md border p-4">
-        <p className="text-sm font-medium">{t('coreEditor.outbound.reverseSection', { defaultValue: 'Reverse proxy' })}</p>
-        <p className="text-muted-foreground mt-2 text-xs">
-          {t('coreEditor.outbound.reverseHint', {
-            defaultValue: reverseTag
-              ? `Traffic routed to this outbound is forwarded through reverse tag "${reverseTag}".`
-              : 'Set a reverse tag below. VLESS reverse mode does not use address, port, UUID, or encryption fields.',
-          })}
-        </p>
-      </div>
-    )
-  }
 
   const address = String(flat.address ?? '')
   const portStr = flat.port != null && flat.port !== '' ? String(flat.port) : ''

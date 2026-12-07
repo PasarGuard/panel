@@ -3349,6 +3349,8 @@
         "h2ParamsInvalid": "HTTP/2 参数必须是有效的 JSON 对象。"
       },
       "sniffing": {
+        "domainsExcluded": "排除的域名",
+        "ipsExcluded": "排除的 IP",
         "section": "流量嗅探",
         "enabled": "启用",
         "destOverride": "目标覆盖",
@@ -3379,6 +3381,8 @@
       "finishCurrentDescription": "请先加入列表，或关闭对话框并丢弃草稿，再开始另一个入站。"
     },
     "outbound": {
+      "reverseSection": "反向代理",
+      "reverseTag": "反向代理入站标签",
       "add": "添加出站",
       "addToList": "添加到列表",
       "dialogTitleAdd": "添加出站",
@@ -3553,6 +3557,7 @@
         "transportLayerHint": "同时代理传输层流"
       },
       "validation": {
+        "reverseTagRequired": "请输入反向代理的入站标签。",
         "tagRequired": "请为此出站输入标签。",
         "addressRequired": "服务器地址为必填项。",
         "portInvalid": "请输入有效端口（1–65535）。",

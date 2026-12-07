@@ -3307,6 +3307,8 @@
         "h2ParamsInvalid": "پارامترهای HTTP/2 باید یک شیء JSON معتبر باشد."
       },
       "sniffing": {
+        "domainsExcluded": "دامنه‌های مستثنا",
+        "ipsExcluded": "آدرس‌های IP مستثنا",
         "section": "شنود ترافیک",
         "enabled": "فعال",
         "destOverride": "بازنویسی مقصد",
@@ -3337,6 +3339,8 @@
       "finishCurrentDescription": "آن را به فهرست اضافه کنید، یا دیالوگ را ببندید و پیش‌نویس را دور بیندازید، قبل از شروع ورودی دیگر."
     },
     "outbound": {
+      "reverseSection": "پراکسی معکوس",
+      "reverseTag": "برچسب ورودی معکوس",
       "add": "افزودن خروجی",
       "addToList": "افزودن به فهرست",
       "dialogTitleAdd": "افزودن خروجی",
@@ -3511,6 +3515,7 @@
         "transportLayerHint": "لایهٔ حمل استریم را نیز پروکسی کنید"
       },
       "validation": {
+        "reverseTagRequired": "برچسب ورودی پراکسی معکوس را وارد کنید.",
         "tagRequired": "یک برچسب برای این خروجی وارد کنید.",
         "addressRequired": "آدرس سرور الزامی است.",
         "portInvalid": "یک پورت معتبر وارد کنید (۱–۶۵۵۳۵).",

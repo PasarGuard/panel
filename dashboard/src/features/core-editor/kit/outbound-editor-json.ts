@@ -68,7 +68,7 @@ export function stripSparseOutboundEnvelope<T extends Record<string, unknown>>(o
   return stripEmptyStreamSettingsFromRecord(next) as T
 }
 
-function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> | undefined {
+export function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'string') {
     const trimmed = value.trim()
@@ -82,9 +82,7 @@ function normalizeVlessReverseSetting(value: unknown): Record<string, unknown> |
   }
   if (typeof value !== 'object' || Array.isArray(value)) return undefined
 
-  const pruned = deepPruneEmptyJsonObjects(value) as unknown
-  if (!pruned || typeof pruned !== 'object' || Array.isArray(pruned)) return undefined
-  return Object.keys(pruned as Record<string, unknown>).length > 0 ? (pruned as Record<string, unknown>) : undefined
+  return value as Record<string, unknown>
 }
 
 /** Convert legacy single-endpoint settings to the current Xray shape. */
@@ -234,6 +232,7 @@ export function normalizeSettingsFromEditor(protocol: string, settings: Record<s
     for (const key of ['address', 'port', 'id', 'encryption', 'level', 'email'] as const) {
       if (next[key] === undefined || next[key] === null || next[key] === '') delete next[key]
     }
+    if (reverse && next.encryption === undefined) next.encryption = 'none'
     return next
   }
   if (protocol === 'hysteria') {
