@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ignoreValidity } from '@/features/core-editor/components/xray/stream-form-validity'
 import { cleanStringList, formatTextInput, parseTrimmedTextInput, syncTypedText } from '@/features/core-editor/kit/stream-form-fields'
@@ -184,6 +185,15 @@ export function StringListField({ label, hint, placeholder, value, onChange, t, 
       {hint && <p className={hintClass}>{hint}</p>}
       {children}
     </div>
+  )
+}
+
+export function SwitchField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium">
+      {label}
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </label>
   )
 }
 

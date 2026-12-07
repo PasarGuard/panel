@@ -72,8 +72,6 @@ export function syncTypedText<T>(text: string, stored: T, parse: (raw: string) =
   return format(stored)
 }
 
-export const SNIFFING_DEST_OVERRIDE_OPTIONS = ['http', 'tls', 'quic', 'fakedns'] as const
-
 /** The entries of a list as trimmed strings (non-strings are stringified), without blanks; anything but an array gives `[]`. */
 export function cleanStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
