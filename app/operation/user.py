@@ -59,7 +59,6 @@ from app.db.crud.wireguard import ensure_wireguard_subnet_pools
 from app.db.models import User, UserStatus, UserTemplate
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
-from app.models.settings import HWIDSettings
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
     Period,
@@ -116,7 +115,7 @@ from app.operation.permissions import (
 )
 from app.settings import general_settings, hwid_settings, subscription_settings
 from app.utils.helpers import fix_datetime_timezone
-from app.utils.hwid import resolve_effective_hwid_settings
+from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_settings
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
@@ -196,17 +195,6 @@ class UserOperation(BaseOperation):
     @staticmethod
     def _is_non_blocking_sync_operator(operator_type: OperatorType) -> bool:
         return operator_type in (OperatorType.API, OperatorType.WEB)
-
-    @staticmethod
-    def _resolve_effective_hwid_limit(
-        hwid_limit: int | None,
-        effective_hwid_conf: HWIDSettings | None,
-    ) -> int | None:
-        if hwid_limit is not None:
-            return hwid_limit
-        if effective_hwid_conf is None or not effective_hwid_conf.enabled:
-            return None
-        return effective_hwid_conf.fallback_limit
 
     @staticmethod
     def _apply_explicit_null_hwid_limit(db_user: User, modified_user: UserModify) -> None:
@@ -702,7 +690,7 @@ class UserOperation(BaseOperation):
             admin.role.hwid if admin.role is not None else None,
         )
 
-        effective_hwid_limit = self._resolve_effective_hwid_limit(new_user.hwid_limit, effective_hwid_conf)
+        effective_hwid_limit = resolve_effective_hwid_limit(new_user.hwid_limit, effective_hwid_conf)
 
         if not skip_role_limits:
             await self._enforce_user_limits(
@@ -776,7 +764,7 @@ class UserOperation(BaseOperation):
                 global_hwid_conf,
                 admin.role.hwid if admin.role is not None else None,
             )
-            effective_hwid_limit = self._resolve_effective_hwid_limit(modified_user.hwid_limit, effective_hwid_conf)
+            effective_hwid_limit = resolve_effective_hwid_limit(modified_user.hwid_limit, effective_hwid_conf)
 
         if hwid_limit_was_changed and effective_hwid_limit is not None and effective_hwid_limit > 0:
             current_count = await get_user_hwid_count(db, db_user.id)

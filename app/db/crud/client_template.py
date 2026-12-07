@@ -22,6 +22,7 @@ TEMPLATE_TYPE_TO_LEGACY_KEY: dict[ClientTemplateType, str] = {
     ClientTemplateType.user_agent: "USER_AGENT_TEMPLATE",
     ClientTemplateType.grpc_user_agent: "GRPC_USER_AGENT_TEMPLATE",
 }
+from .general import fetch_simple_list
 
 
 def _build_client_template_simple_sort_clause(sort_option: ClientTemplateSimpleSortOption):
@@ -128,18 +129,13 @@ async def get_client_templates_simple(
     else:
         stmt = stmt.order_by(ClientTemplate.template_type.asc(), ClientTemplate.id.asc())
 
-    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
-
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)
-
-    rows = (await db.execute(stmt)).all()
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def count_client_templates_by_type(db: AsyncSession, template_type: ClientTemplateType) -> int:
