@@ -333,19 +333,17 @@ async def modify_expiry(event: CallbackQuery, callback_data: UserPanel.Callback,
 
 @router.message(forms.ModifyUser.new_expiry)
 async def modify_expiry_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
     try:
         duration = int(event.text)
         if duration < 0:
             raise ValueError
-    except ValueError:
-        msg = await event.reply(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
     user_id = await state.get_value("user_id")
     await state.clear()
-    await delete_messages(event, state)
     try:
         user = await user_operations.get_user_by_id(db, user_id, admin)
     except ValueError:
@@ -381,19 +379,17 @@ async def modify_data_limit(event: CallbackQuery, callback_data: UserPanel.Callb
 
 @router.message(forms.ModifyUser.new_data_limit)
 async def modify_data_limit_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
     try:
         data_limit = float(event.text)
         if data_limit < 0:
             raise ValueError
-    except ValueError:
-        msg = await event.reply(text=Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
     user_id = await state.get_value("user_id")
     await state.clear()
-    await delete_messages(event, state)
     try:
         user = await user_operations.get_user_by_id(db, user_id, admin)
     except ValueError:
@@ -423,12 +419,10 @@ async def modify_note(event: CallbackQuery, callback_data: UserPanel.Callback, s
 
 @router.message(forms.ModifyUser.new_note)
 async def modify_note_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
     note = event.text
     user_id = await state.get_value("user_id")
     await state.clear()
-    await delete_messages(event, state)
     try:
         user = await user_operations.get_user_by_id(db, user_id, admin)
     except ValueError:

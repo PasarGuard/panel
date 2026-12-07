@@ -7,6 +7,7 @@ from app.db.models import UserStatus
 from app.telegram.handlers.admin import user as user_h
 from app.telegram.keyboards.group import GroupsSelector, SelectGroupAction
 from app.telegram.keyboards.user import ChooseStatus, ChooseTemplate, UserPanel, UserPanelAction
+from app.telegram.utils import shared
 
 
 class _TextValue(str):
@@ -191,7 +192,9 @@ async def test_modify_expiry_done_invalid(fake_state, admin, fake_message):
 
     await user_h.modify_expiry_done(event, state=fake_state, db=object(), admin=admin)
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, fake_state, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -210,7 +213,9 @@ async def test_modify_data_limit_done_invalid(fake_state, admin, fake_message):
 
     await user_h.modify_data_limit_done(event, state=fake_state, db=object(), admin=admin)
 
-    event.reply.assert_awaited_once()
+    user_h.delete_messages.assert_awaited_once_with(event, fake_state, message_ids=[event.message_id])
+    event.answer.assert_awaited_once()
+    assert await fake_state.get_value("messages_to_delete") == [event.message_id + 1]
 
 
 @pytest.mark.asyncio
@@ -233,6 +238,34 @@ async def test_modify_note_done_user_not_found(monkeypatch, fake_state, admin, f
 
     await user_h.modify_note_done(event, state=fake_state, db=object(), admin=admin)
 
+    event.answer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler,reply",
+    [
+        (user_h.modify_expiry_done, "2"),
+        (user_h.modify_data_limit_done, "2.5"),
+        (user_h.modify_note_done, "updated note"),
+    ],
+)
+async def test_modify_user_deletes_prompt_and_reply(
+    monkeypatch, fake_state, admin, fake_user, fake_message, handler, reply
+):
+    event = type(fake_message)(text=reply, message_id=101)
+    await fake_state.update_data(user_id=fake_user.id, messages_to_delete=[100])
+    monkeypatch.setattr(shared, "Message", type(fake_message))
+    monkeypatch.setattr(user_h, "delete_messages", shared.delete_messages)
+    monkeypatch.setattr(user_h.user_operations, "get_user_by_id", AsyncMock(return_value=fake_user))
+    monkeypatch.setattr(user_h.user_operations, "modify_user", AsyncMock(return_value=fake_user))
+    monkeypatch.setattr(user_h.user_operations, "validate_all_groups", AsyncMock(return_value=[]))
+
+    await handler(event, state=fake_state, db=object(), admin=admin)
+
+    event.bot.delete_messages.assert_awaited_once_with(event.chat.id, [101, 100])
+    assert await fake_state.get_data() == {}
+    user_h.user_operations.modify_user.assert_awaited_once()
     event.answer.assert_awaited_once()
 
 
