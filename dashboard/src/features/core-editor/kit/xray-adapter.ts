@@ -4,6 +4,7 @@ import type { Issue, JsonValue, Profile } from '@pasarguard/xray-config-kit'
 import type { CoreKitValidationIssue } from '@pasarguard/core-kit'
 import { validateCoreConfig } from '@pasarguard/core-kit'
 import { filterCoreKitIssuesHidingInboundClients } from './inbound-clients-issue-filter'
+import { flattenProxyOutboundSettings } from './outbound-editor-json'
 import { sanitizeProfileInbounds } from './sanitize-inbound'
 import { validateXrayGeodata } from './xray-geodata'
 
@@ -496,6 +497,17 @@ function applyWireguardOutboundSettingsFromProfile(profile: Profile, config: Rec
   return changed ? { ...config, outbounds } : config
 }
 
+function flattenLegacyProxyOutbounds(config: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(config.outbounds)) return config
+  const outbounds = config.outbounds.map(outbound => {
+    if (!isRecord(outbound) || typeof outbound.protocol !== 'string' || !isRecord(outbound.settings)) return outbound
+    const settings = outbound.settings
+    if (!('vnext' in settings) && !('servers' in settings)) return outbound
+    return { ...outbound, settings: flattenProxyOutboundSettings(outbound.protocol, settings) }
+  })
+  return { ...config, outbounds }
+}
+
 /**
  * Issues from {@link buildXrayConfig} in strict mode when the profile does not compile (schema / semantic / unsafe patches, …).
  */
@@ -536,7 +548,8 @@ export function profileToPersistedConfig(profile: Profile): Record<string, unkno
   )
 
   const withTopLevel = applyFinalmaskFragmentCompatibilityToCompiledConfig(applyUnmodeledTopLevelSectionsToCompiledConfig(prepared, result))
-  return keepWireguardInboundStreamOptions(applyWireguardOutboundSettingsFromProfile(prepared, withTopLevel))
+  const withWireguardSettings = keepWireguardInboundStreamOptions(applyWireguardOutboundSettingsFromProfile(prepared, withTopLevel))
+  return flattenLegacyProxyOutbounds(withWireguardSettings)
 }
 
 export function validateProfileForSave(profile: Profile) {

@@ -389,7 +389,7 @@ function simpleOutboundStreamSettingsForProtocolSwitch(ob: Outbound): Record<str
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Merge into flattened settings, then canonicalize (`vnext` / `servers`) for storage. */
+/** Apply an endpoint edit to flat settings. */
 function patchOutboundWithSettingsMerge(ob: Outbound, patchOutbound: (next: Outbound) => void, mut: (flat: Record<string, unknown>) => Record<string, unknown>) {
   const flat = { ...flattenOutboundSettings(ob) }
   const merged = mut(flat)
