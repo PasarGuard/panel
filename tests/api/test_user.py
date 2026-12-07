@@ -1120,6 +1120,37 @@ def test_user_routes_by_id_and_default_id(access_token):
         cleanup_groups(access_token, core, groups)
 
 
+def test_modify_user_routes_distinguish_ids_and_usernames(access_token):
+    core, groups = setup_groups(access_token, 1)
+    id_user = create_user(access_token, group_ids=[groups[0]["id"]])
+    username_user = None
+    try:
+        # This username parses to the other user's ID on the default route.
+        numeric_username = str(id_user["id"]).zfill(20)
+        username_user = create_user(access_token, username=numeric_username, group_ids=[groups[0]["id"]])
+        headers = auth_headers(access_token)
+
+        response = client.put(f"/api/user/{id_user['username']}", headers=headers, json={"note": "wrong route"})
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+        response = client.put(f"/api/user/{numeric_username}", headers=headers, json={"note": "by ID"})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["id"] == id_user["id"]
+
+        response = client.put(
+            f"/api/user/by-username/{numeric_username}", headers=headers, json={"note": "by username"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["id"] == username_user["id"]
+        assert response.json()["note"] == "by username"
+        assert client.get(f"/api/user/{id_user['id']}", headers=headers).json()["note"] == "by ID"
+    finally:
+        if username_user:
+            delete_user(access_token, username_user["username"])
+        delete_user(access_token, id_user["username"])
+        cleanup_groups(access_token, core, groups)
+
+
 def test_get_users_count_metric_passes_filters(access_token, monkeypatch):
     start = datetime(2024, 2, 1, tzinfo=UTC)
     end = start + timedelta(days=7)
