@@ -526,7 +526,9 @@ async def _prepare_subscription_inbound_data(
             hole_timeout_ms=inbound_config.get("xdrive_hole_timeout_ms"),
             template=inbound_config.get("xdrive_template"),
             s3=inbound_config.get("xdrive_s3"),
-            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True) if xs and xs.xmux else inbound_config.get("xdrive_xmux"),
+            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True)
+            if xs and xs.xmux
+            else inbound_config.get("xdrive_xmux"),
         )
     elif network in ("ws", "websocket", "httpupgrade"):
         ws = ts.websocket_settings if ts else None
@@ -801,7 +803,9 @@ class HostManager:
                     self._hosts[host_id] = host_data
             await self._reset_cache()
 
-    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+    async def _prepare_host_updates(
+        self, db: AsyncSession, hosts: list[BaseHost]
+    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
         serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
@@ -815,7 +819,11 @@ class HostManager:
                 prepared_hosts.append(result)
             else:
                 hosts_to_remove.append(host.id)
+        return prepared_hosts, hosts_to_remove
 
+    async def _apply_host_updates(
+        self, prepared_hosts: list[tuple[int, SubscriptionInboundData]], hosts_to_remove: list[int]
+    ):
         await self._add_prepared_hosts_local(prepared_hosts)
 
         async with self._lock:
@@ -824,20 +832,12 @@ class HostManager:
 
         await self._persist_state()
 
-    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
-        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
-        inbounds_list = await core_manager.get_inbounds()
-        await upsert_inbounds(db, inbounds_list)
-        await db.commit()
+    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
 
-        prepared_hosts = []
-        hosts_to_remove = []
-        for host in serialized_hosts:
-            result = await self._prepare_host_entry(db, host, inbounds_list)
-            if result:
-                prepared_hosts.append(result)
-            else:
-                hosts_to_remove.append(host.id)
+    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
 
         # Publish messages - all workers will process via listener
         for host_id, host_data in prepared_hosts:
@@ -848,13 +848,7 @@ class HostManager:
             await self._publish({"action": "remove", "host_id": host_id})
 
         # Keep local state in sync immediately, while still broadcasting via NATS.
-        await self._add_prepared_hosts_local(prepared_hosts)
-        async with self._lock:
-            for host_id in hosts_to_remove:
-                self._hosts.pop(host_id, None)
-
-        # Persist state to NATS KV
-        await self._persist_state()
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
         await self._reset_cache()
 
     async def remove_host(self, id: int):

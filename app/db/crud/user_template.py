@@ -1,4 +1,4 @@
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -13,6 +13,7 @@ from app.models.user_template import (
 )
 
 from .admin_role import remove_ids_from_role_access
+from .general import fetch_simple_list
 from .group import get_groups_by_ids
 
 
@@ -206,23 +207,13 @@ async def get_user_templates_simple(
     else:
         stmt = stmt.order_by(UserTemplate.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def remove_user_templates(db: AsyncSession, template_ids: list[int]) -> None:

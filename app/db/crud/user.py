@@ -78,7 +78,9 @@ from .general import (
     _build_trunc_expression,
     attach_timezone_to_period_start,
     build_json_proxy_settings_search_condition,
+    fetch_simple_list,
     get_complete_period_start_for_filter,
+    get_scoped_user_usage,
     to_utc_for_filter,
 )
 from .group import get_groups_by_ids
@@ -710,24 +712,14 @@ async def get_users_simple(
     elif search:
         stmt = stmt.order_by(User.id)
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+        strip_count_order=True,
+    )
 
 
 async def get_expired_users(
@@ -956,59 +948,16 @@ async def get_user_usages(
     Retrieves user usages within a specified date range.
     Groups data by periods in the timezone of the start/end parameters.
     """
-    # Build the appropriate truncation expression
-    trunc_expr = _build_trunc_expression(db, period, NodeUserUsage.created_at, start)
-
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeUserUsage.created_at >= start_utc,
-        NodeUserUsage.created_at < end_utc,
-        NodeUserUsage.user_id == user_id,
-    ]
-
-    if node_id is not None:
-        conditions.append(NodeUserUsage.node_id == node_id)
-    else:
-        node_id = -1
-
-    dialect = db.bind.dialect.name
-    if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeUserUsage.node_id, 0).label("node_id"),
-                func.sum(NodeUserUsage.used_traffic).label("total_traffic"),
-            )
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeUserUsage.node_id)
-            .order_by(trunc_expr)
-        )
-
-    else:
-        stmt = (
-            select(trunc_expr.label("period_start"), func.sum(NodeUserUsage.used_traffic).label("total_traffic"))
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
-
-    result = await db.execute(stmt)
-
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(UserUsageStat(**row_dict))
-
-    return UserUsageStatsList(period=period, start=start, end=end, stats=stats)
+    return await get_scoped_user_usage(
+        db,
+        start,
+        end,
+        period,
+        node_id,
+        group_by_node,
+        source=NodeUserUsage.__table__,
+        scope_filter=NodeUserUsage.user_id == user_id,
+    )
 
 
 async def get_users_count_by_admin(db: AsyncSession, admin_id: int | None) -> int:

@@ -13,6 +13,7 @@ from app.db.crud.api_key import (
     revoke_api_key as revoke_api_key_crud,
     update_api_key,
 )
+from app.db.models import APIKey
 from app.models.admin import AdminDetails
 from app.models.admin_role import PermissionScope, RolePermissions
 from app.models.api_key import (
@@ -83,6 +84,27 @@ def _check_permissions_not_exceed_admin(admin: AdminDetails, requested: RolePerm
 _CUSTOM_KEY_INHERIT_DENIED = "An API key with custom permissions cannot create, change or rotate inheriting keys"
 
 
+def _build_api_key_create_response(db_key: APIKey, raw_key: str) -> APIKeyCreateResponse:
+    return APIKeyCreateResponse(
+        id=db_key.id,
+        admin_id=db_key.admin_id,
+        name=db_key.name,
+        note=db_key.note,
+        permissions=RolePermissions.model_validate(db_key.permissions),
+        inherit_permissions=db_key.inherit_permissions,
+        created_at=db_key.created_at,
+        expire_date=db_key.expire_date,
+        max_requests=db_key.max_requests,
+        request_count=db_key.request_count,
+        delete_on_limit=db_key.delete_on_limit,
+        revoked_at=db_key.revoked_at,
+        status=db_key.status,
+        is_expired=db_key.is_expired,
+        api_key=raw_key,
+        api_key_trimmed=db_key.api_key_trimmed,
+    )
+
+
 class APIKeyOperation(BaseOperation):
     async def create_api_key(
         self, db: AsyncSession, *, admin: AdminDetails, model: APIKeyCreate
@@ -132,24 +154,7 @@ class APIKeyOperation(BaseOperation):
         except IntegrityError:
             await self.raise_error(message="API key already exists", code=409, db=db)
 
-        return APIKeyCreateResponse(
-            id=db_key.id,
-            admin_id=db_key.admin_id,
-            name=db_key.name,
-            note=db_key.note,
-            permissions=RolePermissions.model_validate(db_key.permissions),
-            inherit_permissions=db_key.inherit_permissions,
-            created_at=db_key.created_at,
-            expire_date=db_key.expire_date,
-            max_requests=db_key.max_requests,
-            request_count=db_key.request_count,
-            delete_on_limit=db_key.delete_on_limit,
-            revoked_at=db_key.revoked_at,
-            status=db_key.status,
-            is_expired=db_key.is_expired,
-            api_key=raw_key,
-            api_key_trimmed=db_key.api_key_trimmed,
-        )
+        return _build_api_key_create_response(db_key, raw_key)
 
     async def list_api_keys(self, db: AsyncSession, *, admin: AdminDetails, query: APIKeysQuery) -> APIKeysResponse:
         scope_admin_id = None if admin.is_owner else admin.id
@@ -263,24 +268,7 @@ class APIKeyOperation(BaseOperation):
         admin_username = db_key.admin.username if db_key.admin else "Unknown"
         await notify_modify(api_key_resp, admin_username, admin.username)
 
-        return APIKeyCreateResponse(
-            id=db_key.id,
-            admin_id=db_key.admin_id,
-            name=db_key.name,
-            note=db_key.note,
-            permissions=RolePermissions.model_validate(db_key.permissions),
-            inherit_permissions=db_key.inherit_permissions,
-            created_at=db_key.created_at,
-            expire_date=db_key.expire_date,
-            max_requests=db_key.max_requests,
-            request_count=db_key.request_count,
-            delete_on_limit=db_key.delete_on_limit,
-            revoked_at=db_key.revoked_at,
-            status=db_key.status,
-            is_expired=db_key.is_expired,
-            api_key=raw_key,
-            api_key_trimmed=db_key.api_key_trimmed,
-        )
+        return _build_api_key_create_response(db_key, raw_key)
 
     async def get_api_key(self, db: AsyncSession, *, admin: AdminDetails, key_id: int) -> APIKeyResponse:
         scope_admin_id = None if admin.is_owner else admin.id
