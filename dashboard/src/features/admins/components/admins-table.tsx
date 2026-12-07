@@ -17,7 +17,7 @@ import { DataTable } from './data-table'
 import { setupColumns } from './columns'
 import { Filters } from './filters'
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { PaginationControls } from './filters'
+import { PaginationControls } from '@/components/common/pagination-controls'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { getAdminsPerPageLimitSize, setAdminsPerPageLimitSize } from '@/utils/userPreferenceStorage'
@@ -893,11 +893,10 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
       <PaginationControls
         currentPage={currentPage}
         totalPages={Math.ceil((adminsResponse?.total || 0) / itemsPerPage)}
-        itemsPerPage={itemsPerPage}
-        totalItems={adminsResponse?.total || 0}
         isLoading={isPageLoading}
         onPageChange={handlePageChange}
-        onItemsPerPageChange={handleItemsPerPageChange}
+        pageSize={{ value: itemsPerPage, onChange: handleItemsPerPageChange }}
+        compact
       />
       {adminToDelete && <DeleteAlertDialog admin={adminToDelete} isOpen={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)} onConfirm={handleConfirmDelete} />}
       {adminToToggleStatus && (

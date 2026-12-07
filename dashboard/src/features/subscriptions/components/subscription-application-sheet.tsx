@@ -128,7 +128,7 @@ function SubscriptionApplicationSheetCreate({ open, onOpenChange, onConfirm, isS
             </SheetHeader>
 
             <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4">
-              <ApplicationFieldsGridCreate iconBroken={iconBroken} setIconBroken={setIconBroken} />
+              <ApplicationFieldsGrid control={form.control} iconBroken={iconBroken} setIconBroken={setIconBroken} />
               <DownloadLinksSection variant="create" linksFieldName="download_links" rowIdPrefix="create" />
             </div>
 
@@ -201,7 +201,7 @@ function SubscriptionApplicationSheetEdit({ form, applicationIndex, rowId, open,
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4">
-          <ApplicationFieldsGridEdit form={form} applicationIndex={applicationIndex} iconBroken={iconBroken} setIconBroken={setIconBroken} />
+          <ApplicationFieldsGrid control={form.control} applicationIndex={applicationIndex} iconBroken={iconBroken} setIconBroken={setIconBroken} />
           <DownloadLinksSection
             variant="edit"
             linksFieldName={linksFieldName}
@@ -226,212 +226,48 @@ function SubscriptionApplicationSheetEdit({ form, applicationIndex, rowId, open,
   )
 }
 
-function ApplicationFieldsGridCreate({ iconBroken, setIconBroken }: { iconBroken: boolean; setIconBroken: (v: boolean) => void }) {
-  const { t } = useTranslation()
-  const isRtl = useDirDetection() === 'rtl'
-  const [selectedLanguage, setSelectedLanguage] = useState('en')
-  const { control } = useFormContext<SubscriptionApplicationFormData>()
-  return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <FormField
-        control={control}
-        name="name"
-        render={({ field }) => (
-          <FormItem className="space-y-1">
-            <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.name')}</FormLabel>
-            <FormControl>
-              <Input placeholder={t('settings.subscriptions.applications.namePlaceholder')} {...field} className="h-8 text-xs" />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="icon_url"
-        render={({ field }) => (
-          <FormItem className="space-y-1">
-            <div className="flex items-center gap-1.5">
-              <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.iconUrl', { defaultValue: 'Icon URL' })}</FormLabel>
-              <IconUrlInfoPopover />
-            </div>
-            <FormControl>
-              <div className="flex items-center gap-2">
-                <Input
-                  placeholder={t('settings.subscriptions.applications.iconUrlPlaceholder', { defaultValue: 'https://...' })}
-                  {...field}
-                  className="h-8 min-w-0 flex-1 font-mono text-xs"
-                  dir="ltr"
-                />
-                {field.value && !iconBroken && isValidIconUrl(String(field.value)) ? (
-                  <img src={String(field.value)} alt="" className="h-8 w-8 shrink-0 rounded-sm object-cover" onError={() => setIconBroken(true)} />
-                ) : (
-                  <div className="bg-muted text-muted-foreground/80 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm">
-                    <span className="text-[10px]">🖼️</span>
-                  </div>
-                )}
-              </div>
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="platform"
-        render={({ field }) => (
-          <FormItem className="space-y-1 sm:col-span-2">
-            <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.platform')}</FormLabel>
-            <Select onValueChange={field.onChange} value={field.value}>
-              <FormControl>
-                <SelectTrigger className="h-8 w-full text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-              </FormControl>
-              <SelectContent className="scrollbar-thin z-[60]">
-                {platformOptions.map(option => (
-                  <SelectItem key={option.value} value={option.value}>
-                    <div className="flex items-center gap-1.5">
-                      <PlatformIcon platform={option.value} />
-                      <span className="text-xs">{t(option.label)}</span>
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="import_url"
-        render={({ field }) => (
-          <FormItem className="space-y-1 sm:col-span-2">
-            <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.importUrl')}</FormLabel>
-            <FormControl>
-              <Input placeholder={t('settings.subscriptions.applications.importUrlPlaceholder')} {...field} className="h-8 font-mono text-xs" dir="ltr" />
-            </FormControl>
-            <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.applications.importUrlDescription')}</FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="description"
-        render={({ field }) => (
-          <FormItem className="space-y-1 sm:col-span-2">
-            <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.descriptionApp')}</FormLabel>
-            <FormControl>
-              <div className="flex flex-col gap-2">
-                <Tabs value={selectedLanguage} onValueChange={setSelectedLanguage} className="w-full">
-                  <TabsList className="flex h-auto w-full flex-wrap gap-1 overflow-x-auto px-1 sm:w-fit sm:flex-nowrap sm:gap-4">
-                    {languageOptions.map(option => (
-                      <TabsTrigger key={option.value} className="flex-1 px-1 text-xs sm:flex-none sm:px-2" value={option.value}>
-                        <span className="me-1">{option.icon}</span>
-                        <span>{option.label}</span>
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-                <Textarea
-                  placeholder={t('settings.subscriptions.applications.descriptionPlaceholder', {
-                    lang: languageOptions.find(lang => lang.value === selectedLanguage)?.label || 'English',
-                  })}
-                  value={field.value?.[selectedLanguage] || ''}
-                  onChange={e => {
-                    const current = field.value || {}
-                    field.onChange({
-                      ...current,
-                      [selectedLanguage]: e.target.value,
-                    })
-                  }}
-                  className={cn('min-h-[60px] resize-none text-xs', isRtl && selectedLanguage !== 'fa' && 'text-left')}
-                  dir={isRtl && selectedLanguage !== 'fa' ? 'ltr' : undefined}
-                  rows={2}
-                />
-              </div>
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="recommended"
-        render={({ field }) => (
-          <FormItem className="bg-muted/30 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 sm:col-span-2">
-            <div className="space-y-0.5">
-              <FormLabel className="text-xs font-medium">{t('settings.subscriptions.applications.recommended')}</FormLabel>
-              <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.applications.recommendedDescription')}</FormDescription>
-            </div>
-            <FormControl>
-              <Switch checked={field.value} onCheckedChange={field.onChange} />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-
-      <FormField
-        control={control}
-        name="show_when_hwid_enabled"
-        render={({ field }) => (
-          <FormItem className="bg-muted/30 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 sm:col-span-2">
-            <div className="space-y-0.5">
-              <FormLabel className="text-xs font-medium">{t('settings.subscriptions.applications.showWhenHwidEnabled')}</FormLabel>
-              <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.applications.showWhenHwidEnabledDescription')}</FormDescription>
-            </div>
-            <FormControl>
-              <Switch checked={field.value} onCheckedChange={field.onChange} />
-            </FormControl>
-          </FormItem>
-        )}
-      />
-    </div>
-  )
-}
-
-function ApplicationFieldsGridEdit({
-  form,
-  applicationIndex,
-  iconBroken,
-  setIconBroken,
-}: {
-  form: SubscriptionSettingsForm
-  applicationIndex: number
+type ApplicationFieldsGridProps = {
   iconBroken: boolean
-  setIconBroken: (v: boolean) => void
-}) {
+  setIconBroken: (broken: boolean) => void
+} & (
+  | { control: Control<SubscriptionApplicationFormData>; applicationIndex?: undefined }
+  | { control: SubscriptionSettingsForm['control']; applicationIndex: number }
+)
+
+function ApplicationFieldsGrid({ control, applicationIndex, iconBroken, setIconBroken }: ApplicationFieldsGridProps) {
   const { t } = useTranslation()
   const isRtl = useDirDetection() === 'rtl'
   const [selectedLanguage, setSelectedLanguage] = useState('en')
+  const isEditing = applicationIndex !== undefined
+  // Each field uses the same value type at the root and inside applications.
+  const applicationControl = control as unknown as Control<SubscriptionFormData & SubscriptionApplicationFormData>
+  const fieldName = <Name extends keyof SubscriptionApplicationFormData>(name: Name): Name | `applications.${number}.${Name}` =>
+    isEditing ? `applications.${applicationIndex}.${name}` : name
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.name`}
-        render={({ field }) => (
+        control={applicationControl}
+        name={fieldName('name')}
+        render={({ field, fieldState }) => (
           <FormItem className="space-y-1">
             <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.name')}</FormLabel>
             <FormControl>
               <Input placeholder={t('settings.subscriptions.applications.namePlaceholder')} {...field} className="h-8 text-xs" />
             </FormControl>
-            {form.formState.errors.applications?.[applicationIndex]?.name && (
-              <p className="text-destructive text-[0.8rem] font-medium">{t('validation.required', { field: t('settings.subscriptions.applications.name') })}</p>
+            {isEditing ? (
+              fieldState.error && (
+                <p className="text-destructive text-[0.8rem] font-medium">{t('validation.required', { field: t('settings.subscriptions.applications.name') })}</p>
+              )
+            ) : (
+              <FormMessage />
             )}
           </FormItem>
         )}
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.icon_url`}
+        control={applicationControl}
+        name={fieldName('icon_url')}
         render={({ field }) => (
           <FormItem className="space-y-1">
             <div className="flex items-center gap-1.5">
@@ -461,8 +297,8 @@ function ApplicationFieldsGridEdit({
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.platform`}
+        control={applicationControl}
+        name={fieldName('platform')}
         render={({ field }) => (
           <FormItem className="space-y-1 sm:col-span-2">
             <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.platform')}</FormLabel>
@@ -489,13 +325,13 @@ function ApplicationFieldsGridEdit({
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.import_url`}
+        control={applicationControl}
+        name={fieldName('import_url')}
         render={({ field }) => (
           <FormItem className="space-y-1 sm:col-span-2">
             <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.importUrl')}</FormLabel>
             <FormControl>
-              <Input placeholder={t('settings.subscriptions.applications.importUrlPlaceholder')} {...field} className="h-8 text-left font-mono text-xs" dir="ltr" />
+              <Input placeholder={t('settings.subscriptions.applications.importUrlPlaceholder')} {...field} className={cn('h-8 font-mono text-xs', isEditing && 'text-left')} dir="ltr" />
             </FormControl>
             <FormDescription className="text-muted-foreground text-xs">{t('settings.subscriptions.applications.importUrlDescription')}</FormDescription>
             <FormMessage />
@@ -504,8 +340,8 @@ function ApplicationFieldsGridEdit({
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.description`}
+        control={applicationControl}
+        name={fieldName('description')}
         render={({ field }) => (
           <FormItem className="space-y-1 sm:col-span-2">
             <FormLabel className="text-muted-foreground/80 text-xs">{t('settings.subscriptions.applications.descriptionApp')}</FormLabel>
@@ -545,8 +381,8 @@ function ApplicationFieldsGridEdit({
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.recommended`}
+        control={applicationControl}
+        name={fieldName('recommended')}
         render={({ field }) => (
           <FormItem className="bg-muted/30 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 sm:col-span-2">
             <div className="space-y-0.5">
@@ -561,8 +397,8 @@ function ApplicationFieldsGridEdit({
       />
 
       <FormField
-        control={form.control}
-        name={`applications.${applicationIndex}.show_when_hwid_enabled`}
+        control={applicationControl}
+        name={fieldName('show_when_hwid_enabled')}
         render={({ field }) => (
           <FormItem className="bg-muted/30 flex flex-row items-center justify-between space-y-0 rounded-lg border p-3 sm:col-span-2">
             <div className="space-y-0.5">
