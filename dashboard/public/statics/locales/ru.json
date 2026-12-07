@@ -2796,6 +2796,7 @@
       "flow": "Поток (Flow)",
       "sendThrough": "Отправлять через",
       "sendThroughLabel": "Отправлять через (локальный IP)",
+      "sendThroughHint": "IPv4, IPv6, диапазон IPv6 в формате CIDR, origin или srcip. Оставьте пустым, чтобы использовать значение по умолчанию (0.0.0.0).",
       "serverAddress": "Адрес",
       "uuid": "UUID",
       "encryption": "Шифрование",

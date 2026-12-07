@@ -1,7 +1,7 @@
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -1065,7 +1065,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
               >
                 <Form {...form}>
                   <form className="flex flex-col gap-4" onSubmit={e => e.preventDefault()}>
-                    {/* ── Identity: Tag + Protocol ────────────────────────── */}
+                    {/* ── Outbound settings ──────────────────────────────── */}
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
@@ -1154,31 +1154,34 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                         )}
                       />
 
-                      {'sendThrough' in ob && (
-                        <FormField
-                          control={form.control}
-                          name={K_SEND}
-                          render={({ field }) => (
-                            <FormItem className="sm:col-span-2">
-                              <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send Through (local IP)' })}</FormLabel>
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  dir="ltr"
-                                  className="h-10"
-                                  placeholder="0.0.0.0"
-                                  onChange={e => {
-                                    const v = e.target.value
-                                    field.onChange(v)
-                                    patchOutbound({ ...ob, sendThrough: v || undefined } as Outbound)
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      )}
+                      <FormField
+                        control={form.control}
+                        name={K_SEND}
+                        render={({ field }) => (
+                          <FormItem className="sm:col-span-2">
+                            <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send through' })}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                value={field.value ?? ''}
+                                dir="ltr"
+                                className="h-10"
+                                placeholder="0.0.0.0"
+                                onChange={e => {
+                                  const value = e.target.value.trim()
+                                  field.onChange(value)
+                                  patchOutbound({ ...ob, sendThrough: value || undefined })
+                                }}
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t('coreEditor.field.sendThroughHint', {
+                                defaultValue: 'IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).',
+                              })}
+                            </FormDescription>
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
                     {/* Keyed per outbound: the MASQUE box keeps its authentication choice in local state. */}

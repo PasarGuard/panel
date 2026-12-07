@@ -2825,6 +2825,7 @@
       "flow": "جریان (Flow)",
       "sendThrough": "ارسال از طریق",
       "sendThroughLabel": "ارسال از طریق (IP محلی)",
+      "sendThroughHint": "IPv4، IPv6، محدودهٔ IPv6 به صورت CIDR، origin یا srcip. برای استفاده از مقدار پیش‌فرض (0.0.0.0) خالی بگذارید.",
       "serverAddress": "آدرس",
       "uuid": "UUID",
       "encryption": "رمزنگاری",

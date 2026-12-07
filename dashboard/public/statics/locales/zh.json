@@ -2867,6 +2867,7 @@
       "flow": "流 (Flow)",
       "sendThrough": "发送经过",
       "sendThroughLabel": "发送经过（本地 IP）",
+      "sendThroughHint": "支持 IPv4、IPv6、IPv6 CIDR、origin 或 srcip。留空时使用默认值（0.0.0.0）。",
       "serverAddress": "地址",
       "uuid": "UUID",
       "encryption": "加密",

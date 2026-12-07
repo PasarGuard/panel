@@ -2920,6 +2920,7 @@
       "flow": "Flow",
       "sendThrough": "Send through",
       "sendThroughLabel": "Send Through (local IP)",
+      "sendThroughHint": "IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).",
       "serverAddress": "Address",
       "uuid": "UUID",
       "encryption": "Encryption",
