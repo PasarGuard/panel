@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import shutil
 from pathlib import Path
@@ -6,6 +7,7 @@ import pytest
 import pytest_asyncio
 from alembic.command import upgrade
 from alembic.config import Config
+from pydantic import BaseModel
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -59,6 +61,14 @@ def _execute(path: Path, *statements: str) -> list:
 
 def _settings_rows(path: Path) -> int:
     return _execute(path, "SELECT COUNT(*) FROM settings")[0][0]
+
+
+def _restore_the_row(path: Path, copy_from: Path) -> None:
+    _execute(
+        path,
+        f"ATTACH DATABASE '{copy_from}' AS source",
+        "INSERT INTO settings SELECT * FROM source.settings",
+    )
 
 
 @pytest.fixture(scope="module")
@@ -125,11 +135,37 @@ async def test_copying_the_row_from_a_backup_or_a_new_database_restores_every_ac
     else:
         _migrate_to_head(copy_from)
 
-    _execute(
-        panel_reads,
-        f"ATTACH DATABASE '{copy_from}' AS source",
-        "INSERT INTO settings SELECT * FROM source.settings",
-    )
+    _restore_the_row(panel_reads, copy_from)
 
     for accessor in ACCESSORS:
         assert await getattr(app_settings, accessor)() is not None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reads_without_the_row_all_get_the_remedy_and_the_restored_row_is_loaded_next(
+    database_at_head: Path, panel_reads: Path
+):
+    results = await asyncio.gather(*(app_settings.subscription_settings() for _ in range(20)), return_exceptions=True)
+
+    assert all(isinstance(result, RuntimeError) and "9af04c077ede" in str(result) for result in results)
+
+    _restore_the_row(panel_reads, database_at_head)
+
+    assert isinstance(await app_settings.subscription_settings(), BaseModel)
+
+
+@pytest.mark.asyncio
+async def test_a_settings_refresh_without_the_row_keeps_reporting_the_remedy_until_the_row_is_back(
+    database_at_head: Path, panel_reads: Path
+):
+    await app_settings.refresh_caches()
+
+    for accessor in ACCESSORS:
+        with pytest.raises(RuntimeError, match="9af04c077ede"):
+            await getattr(app_settings, accessor)()
+
+    _restore_the_row(panel_reads, database_at_head)
+    await app_settings.refresh_caches()
+
+    for accessor in ACCESSORS:
+        assert isinstance(await getattr(app_settings, accessor)(), BaseModel)
