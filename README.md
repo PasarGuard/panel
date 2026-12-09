@@ -197,6 +197,11 @@ pasarguard --help
 
 
 
+You can also deploy it on a VPS with NodeRings:
+
+[![Deploy on NodeRings](https://noderings.com/badges/deploy-on-noderings.svg)](https://noderings.com/deploy/pasarguard)
+
+
 # 📚 Documentation
 
 <div align="left">
