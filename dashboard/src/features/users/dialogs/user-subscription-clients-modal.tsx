@@ -213,7 +213,7 @@ const detectOS = (userAgent: string, clientInfo?: { name: string; isKnownClient:
     }
 
     // iOS-only clients
-    if (['shadowrocket', 'quantumult', 'streisand', 'stash', 'surge'].includes(clientName)) {
+    if (['shadowrocket', 'quantumult', 'streisand', 'stash', 'surge', 'nimb'].includes(clientName)) {
       return 'iOS'
     }
 
