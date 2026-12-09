@@ -17,6 +17,7 @@ describe('default subscription rules', () => {
   it('keeps other clients on the catch-all and has no InHive rule', () => {
     expect(matchDefaultRule('InHive/1.0')).toBe('links_base64')
     expect(matchDefaultRule('unknown-client/1.0')).toBe('links_base64')
+    expect(matchDefaultRule('Ghostlane/1.0.511 (olcbox)')).toBe('links_base64')
     expect(defaultSubscriptionRules.some(rule => /inhive/i.test(rule.pattern))).toBe(false)
   })
 })
