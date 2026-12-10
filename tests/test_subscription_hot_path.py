@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.pool import StaticPool
 
 from app.db import base
+from app.db.crud.group import group_hosts_loader
 from app.db.crud.user import get_user_by_id
 from app.db.models import Group, ProxyInbound, User, UserUsageResetLogs, users_groups_association
 from app.operation.subscription import SubscriptionOperation
@@ -67,7 +68,9 @@ async def test_inbounds_skips_sql_when_groups_and_inbounds_are_loaded(db_session
     session, user_id, engine = db_session
     user = (
         await session.execute(
-            select(User).options(selectinload(User.groups).selectinload(Group.inbounds)).where(User.id == user_id)
+            select(User)
+            .options(selectinload(User.groups).options(selectinload(Group.inbounds), group_hosts_loader()))
+            .where(User.id == user_id)
         )
     ).scalar_one()
 
@@ -86,6 +89,19 @@ async def test_inbounds_skips_sql_when_groups_and_inbounds_are_loaded(db_session
 
     assert tags == ["vless-tcp"]
     assert select_count == 0
+
+
+@pytest.mark.asyncio
+async def test_inbounds_falls_back_to_sql_when_group_hosts_are_not_loaded(db_session):
+    # A group's hosts also decide which inbounds a user reaches, so loaded inbounds alone are not enough.
+    session, user_id, _engine = db_session
+    user = (
+        await session.execute(
+            select(User).options(selectinload(User.groups).selectinload(Group.inbounds)).where(User.id == user_id)
+        )
+    ).scalar_one()
+
+    assert await user.inbounds() == ["vless-tcp"]
 
 
 @pytest.mark.asyncio

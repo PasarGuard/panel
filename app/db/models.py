@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from datetime import UTC, datetime as dt
 from enum import Enum
 from typing import Any
@@ -20,7 +21,9 @@ from sqlalchemy import (
     case,
     event,
     func,
+    literal_column,
     or_,
+    union,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_object_session
@@ -67,6 +70,15 @@ users_groups_association = Table(
     fk_id_table_column("groups_id", "groups.id", primary_key=True),
 )
 
+# A group can list individual hosts besides (or instead of) whole inbounds. A host belongs to exactly one inbound, so
+# the inbounds a group reaches are its own inbounds plus the inbounds of its hosts (see group_inbound_tags_subquery).
+hosts_groups_association = Table(
+    "hosts_groups_association",
+    Base.metadata,
+    fk_id_table_column("host_id", "hosts.id", primary_key=True, ondelete="CASCADE"),
+    fk_id_table_column("group_id", "groups.id", primary_key=True, ondelete="CASCADE"),
+)
+
 # The association primary keys are ordered from the owning entity to the group.
 # Reverse indexes keep group-centric joins, counts, and bulk deletes from scanning
 # every membership row on databases that do not auto-index foreign keys.
@@ -79,6 +91,11 @@ Index(
     "ix_users_groups_association_groups_id_user_id",
     users_groups_association.c.groups_id,
     users_groups_association.c.user_id,
+)
+Index(
+    "ix_hosts_groups_association_group_id_host_id",
+    hosts_groups_association.c.group_id,
+    hosts_groups_association.c.host_id,
 )
 
 
@@ -334,47 +351,26 @@ class User(Base, CreatedAtUTCMixin):
     def last_traffic_reset_time(self):
         return self.usage_logs[-1].reset_at if self.usage_logs else self.created_at
 
-    async def inbounds(self) -> list[str]:
-        """Returns a flat list of all included inbound tags for enabled groups."""
-        if "_wireguard_inbounds" in self.__dict__:
-            return list(self.__dict__["_wireguard_inbounds"])
+    async def access(self) -> UserAccess:
+        """Inbounds and hosts this user reaches through its enabled groups."""
+        if (cached := self.__dict__.get("_access")) is not None:
+            return cached
         loaded_groups = self.__dict__.get("groups")
-        if loaded_groups is not None:
-            inbound_tags: set[str] = set()
-            inbounds_loaded = True
-            for group in loaded_groups:
-                if "inbounds" not in group.__dict__:
-                    inbounds_loaded = False
-                    break
-                if group.is_disabled:
-                    continue
-                for inbound in group.__dict__.get("inbounds") or []:
-                    inbound_tags.add(inbound.tag)
-            if inbounds_loaded:
-                return list(inbound_tags)
+        if loaded_groups is not None and all(
+            "inbounds" in group.__dict__ and "hosts" in group.__dict__ for group in loaded_groups
+        ):
+            return _access_from_groups(loaded_groups)
 
         session = async_object_session(self)
         if session is not None:
-            stmt = (
-                select(ProxyInbound.tag)
-                .select_from(users_groups_association)
-                .join(Group, users_groups_association.c.groups_id == Group.id)
-                .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
-                .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
-                .where(users_groups_association.c.user_id == self.id, Group.is_disabled.is_(False))
-                .distinct()
-            )
-            result = await session.execute(stmt)
-            return list(result.scalars().all())
+            return await fetch_user_access(session, self.id)
 
         # Fallback for detached instances: use already-loaded attrs only.
-        included_tags = set()
-        for group in loaded_groups or []:
-            if group.is_disabled:
-                continue
-            for inbound in group.__dict__.get("inbounds") or []:
-                included_tags.add(inbound.tag)
-        return list(included_tags)
+        return _access_from_groups(loaded_groups or [])
+
+    async def inbounds(self) -> list[str]:
+        """Returns a flat list of all included inbound tags for enabled groups."""
+        return list((await self.access()).inbounds)
 
     @property
     def group_ids(self):
@@ -626,6 +622,9 @@ class ProxyHost(Base, IdMixin):
         String(256), ForeignKey("inbounds.tag", ondelete="SET NULL", onupdate="CASCADE"), nullable=True, init=False
     )
     inbound: Mapped[ProxyInbound | None] = relationship(back_populates="hosts", init=False)
+    groups: Mapped[list[Group]] = relationship(
+        secondary=hosts_groups_association, back_populates="hosts", init=False, passive_deletes=True
+    )
     security: Mapped[ProxyHostSecurity] = mapped_column(
         SQLEnum(ProxyHostSecurity),
         unique=False,
@@ -881,6 +880,9 @@ class Group(Base, IdMixin):
     name: Mapped[str] = mapped_column(String(64))
     users: Mapped[list[User]] = relationship(secondary=users_groups_association, back_populates="groups", init=False)
     inbounds: Mapped[list[ProxyInbound]] = relationship(secondary=inbounds_groups_association, back_populates="groups")
+    hosts: Mapped[list[ProxyHost]] = relationship(
+        secondary=hosts_groups_association, back_populates="groups", init=False
+    )
     templates: Mapped[list[UserTemplate]] = relationship(
         secondary=template_group_association, back_populates="groups", init=False
     )
@@ -901,6 +903,10 @@ class Group(Base, IdMixin):
             .scalar_subquery()
             .label("inbound_ids")
         )
+
+    @property
+    def host_ids(self) -> list[int]:
+        return sorted(host.id for host in self.hosts)
 
     @hybrid_property
     def inbound_tags(self) -> list[str]:
@@ -933,6 +939,99 @@ class Group(Base, IdMixin):
             .scalar_subquery()
             .label("total_users")
         )
+
+
+@dataclass(frozen=True, slots=True)
+class UserAccess:
+    """What a user may reach through the enabled groups they belong to.
+
+    ``inbounds``      every inbound tag the user has to be provisioned on (node side).
+    ``full_inbounds`` inbounds granted as a whole: every host of the inbound is served in the subscription.
+    ``host_ids``      hosts granted one by one: only these hosts are served, whatever else their inbound has.
+    """
+
+    inbounds: tuple[str, ...] = ()
+    full_inbounds: tuple[str, ...] = ()
+    host_ids: tuple[int, ...] = ()
+
+    def allows_host(self, host_id: int | None, inbound_tag: str | None) -> bool:
+        return inbound_tag in self.full_inbounds or (host_id is not None and host_id in self.host_ids)
+
+
+def _access_from_groups(groups) -> UserAccess:
+    """Build a UserAccess from already loaded groups (inbounds and hosts must be loaded on them)."""
+    inbounds: set[str] = set()
+    full_inbounds: set[str] = set()
+    host_ids: set[int] = set()
+    for group in groups:
+        if group.is_disabled:
+            continue
+        for inbound in group.__dict__.get("inbounds") or []:
+            inbounds.add(inbound.tag)
+            full_inbounds.add(inbound.tag)
+        for host in group.__dict__.get("hosts") or []:
+            if host.inbound_tag:
+                inbounds.add(host.inbound_tag)
+                host_ids.add(host.id)
+    return UserAccess(tuple(sorted(inbounds)), tuple(sorted(full_inbounds)), tuple(sorted(host_ids)))
+
+
+async def fetch_user_access(session, user_id: int) -> UserAccess:
+    """Resolve a user's UserAccess with one query, without loading any group or host rows."""
+    via_inbounds = (
+        select(
+            literal_column("'inbound'").label("kind"),
+            ProxyInbound.tag.label("tag"),
+            literal_column("0").label("host_id"),
+        )
+        .select_from(users_groups_association)
+        .join(Group, users_groups_association.c.groups_id == Group.id)
+        .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
+        .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
+        .where(users_groups_association.c.user_id == user_id, Group.is_disabled.is_(False))
+    )
+    via_hosts = (
+        select(
+            literal_column("'host'").label("kind"),
+            ProxyHost.inbound_tag.label("tag"),
+            ProxyHost.id.label("host_id"),
+        )
+        .select_from(users_groups_association)
+        .join(Group, users_groups_association.c.groups_id == Group.id)
+        .join(hosts_groups_association, Group.id == hosts_groups_association.c.group_id)
+        .join(ProxyHost, hosts_groups_association.c.host_id == ProxyHost.id)
+        .where(
+            users_groups_association.c.user_id == user_id,
+            Group.is_disabled.is_(False),
+            ProxyHost.inbound_tag.is_not(None),
+        )
+    )
+    inbounds: set[str] = set()
+    full_inbounds: set[str] = set()
+    host_ids: set[int] = set()
+    for kind, tag, host_id in (await session.execute(union(via_inbounds, via_hosts))).all():
+        inbounds.add(tag)
+        if kind == "inbound":
+            full_inbounds.add(tag)
+        else:
+            host_ids.add(host_id)
+    return UserAccess(tuple(sorted(inbounds)), tuple(sorted(full_inbounds)), tuple(sorted(host_ids)))
+
+
+def group_inbound_tags_subquery():
+    """``(group_id, tag)`` for every inbound a group reaches: its own inbounds plus the inbounds of its hosts."""
+    via_inbounds = (
+        select(inbounds_groups_association.c.group_id.label("group_id"), ProxyInbound.tag.label("tag"))
+        .select_from(inbounds_groups_association)
+        .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
+    )
+    via_hosts = (
+        select(hosts_groups_association.c.group_id.label("group_id"), ProxyHost.inbound_tag.label("tag"))
+        .select_from(hosts_groups_association)
+        .join(ProxyHost, hosts_groups_association.c.host_id == ProxyHost.id)
+        .where(ProxyHost.inbound_tag.is_not(None))
+    )
+    return union(via_inbounds, via_hosts).subquery("group_inbound_tags")
 
 
 class CoreType(str, Enum):

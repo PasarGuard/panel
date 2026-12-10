@@ -98,7 +98,9 @@ export default function Group({ group, onEdit, onToggleStatus, canUpdate = true,
                 <div className={cn('min-h-2 min-w-2 flex-shrink-0 rounded-full', group.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <div className="min-w-0 truncate font-medium">{group.name}</div>
-                  <div className="text-muted-foreground flex-shrink-0 font-mono text-xs">({group.inbound_tags?.length || 0})</div>
+                  <div className="text-muted-foreground flex-shrink-0 font-mono text-xs">
+                    ({t('hosts')}: {group.host_ids?.length || 0}, {t('inbounds', { defaultValue: t('inbound') })}: {group.inbound_tags?.length || 0})
+                  </div>
                 </div>
               </div>
               <div className="text-muted-foreground min-w-0 truncate text-sm">

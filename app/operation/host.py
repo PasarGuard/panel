@@ -4,6 +4,7 @@ from app import notification
 from app.core.hosts import host_manager
 from app.core.manager import core_manager
 from app.db import AsyncSession
+from app.db.crud.group import get_group_ids_by_host_ids
 from app.db.crud.host import (
     create_host,
     get_host_by_id,
@@ -25,6 +26,7 @@ from app.models.host import (
     RemoveHostsResponse,
 )
 from app.operation import BaseOperation
+from app.operation.group import resync_group_members, resync_groups_of_hosts
 from app.utils.logger import get_logger
 
 logger = get_logger("host-operation")
@@ -151,6 +153,7 @@ class HostOperation(BaseOperation):
             await self.validate_mtproto_host(db, modified_host)
 
         db_host = await self.get_validated_host(db, host_id)
+        previous_inbound_tag = db_host.inbound_tag
 
         db_host = await modify_host(db=db, db_host=db_host, modified_host=modified_host)
 
@@ -167,11 +170,16 @@ class HostOperation(BaseOperation):
         ]
         await host_manager.add_hosts(db, [db_host, *dependents])
 
+        if db_host.inbound_tag != previous_inbound_tag:
+            # Groups listing this host reach the inbound it moved to, so their users must follow.
+            await resync_groups_of_hosts(db, [host_id])
+
         return host
 
     async def remove_host(self, db: AsyncSession, host_id: int, admin: AdminDetails):
         db_host = await self.get_validated_host(db, host_id)
         await self.check_download_hosts_unused(db, {db_host.id})
+        group_ids = await get_group_ids_by_host_ids(db, [db_host.id])
         await remove_host(db, db_host)
         logger.info(f'Host "{db_host.id}" deleted by admin "{admin.username}"')
 
@@ -180,6 +188,7 @@ class HostOperation(BaseOperation):
         asyncio.create_task(notification.remove_host(host, admin.username))
 
         await host_manager.remove_host(host.id)
+        await resync_group_members(db, group_ids)
 
     async def modify_hosts(
         self, db: AsyncSession, modified_hosts: list[CreateHost], admin: AdminDetails
@@ -187,6 +196,7 @@ class HostOperation(BaseOperation):
         try:
             db_hosts = await get_hosts(db=db)
             hosts_by_id = {host.id: host for host in db_hosts}
+            inbound_tags_before = {host.id: host.inbound_tag for host in db_hosts}
             host_ids = [host.id for host in modified_hosts if host.id is not None]
             modified_ids = set(host_ids)
             if len(host_ids) != len(modified_ids):
@@ -210,6 +220,13 @@ class HostOperation(BaseOperation):
         db_hosts = await get_hosts(db=db)
         await host_manager.add_hosts(db, db_hosts)
 
+        if moved_host_ids := [
+            host.id
+            for host in db_hosts
+            if host.id in inbound_tags_before and inbound_tags_before[host.id] != host.inbound_tag
+        ]:
+            await resync_groups_of_hosts(db, moved_host_ids)
+
         logger.info(f'Host\'s has been modified by admin "{admin.username}"')
 
         asyncio.create_task(notification.modify_hosts(admin.username))
@@ -232,6 +249,7 @@ class HostOperation(BaseOperation):
 
         host_ids = [h.id for h in db_hosts]
         await self.check_download_hosts_unused(db, set(host_ids))
+        group_ids = await get_group_ids_by_host_ids(db, host_ids)
 
         # Batch delete using CRUD function
         await remove_hosts(db, host_ids)
@@ -242,6 +260,8 @@ class HostOperation(BaseOperation):
             host = BaseHost.model_validate(db_host)
             asyncio.create_task(notification.remove_host(host, admin.username))
             await host_manager.remove_host(host.id)
+
+        await resync_group_members(db, group_ids)
 
         return RemoveHostsResponse(hosts=[str(h.id) for h in db_hosts], count=len(db_hosts))
 

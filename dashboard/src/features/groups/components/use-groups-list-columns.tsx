@@ -29,6 +29,13 @@ export const useGroupsListColumns = ({ onEdit, onToggleStatus, canUpdate = true,
         ),
       },
       {
+        id: 'hosts',
+        header: t('hosts'),
+        width: '1fr',
+        cell: group => <span className="text-muted-foreground truncate text-xs">{group.host_ids?.length || 0}</span>,
+        hideOnMobile: true,
+      },
+      {
         id: 'inbounds',
         header: t('inbounds', { defaultValue: t('inbound') }),
         width: '1fr',

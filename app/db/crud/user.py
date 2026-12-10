@@ -38,7 +38,6 @@ from app.db.models import (
     Node,
     NodeUserUsage,
     NotificationReminder,
-    ProxyInbound,
     ReminderType,
     User,
     UserHWID,
@@ -46,7 +45,7 @@ from app.db.models import (
     UserStatusCreate,
     UserSubscriptionUpdate,
     UserUsageResetLogs,
-    inbounds_groups_association,
+    fetch_user_access,
     users_groups_association,
 )
 from app.models.proxy import MtprotoSettings, ProxyTable
@@ -83,7 +82,7 @@ from .general import (
     get_scoped_user_usage,
     to_utc_for_filter,
 )
-from .group import get_groups_by_ids
+from .group import get_groups_by_ids, group_hosts_loader
 from .wireguard import (
     lock_users_subnets,
     release_allocations_by_user_ids,
@@ -181,7 +180,7 @@ def _build_user_select_stmt(
         else:
             groups_loader = selectinload(User.groups)
             if load_group_inbounds:
-                groups_loader = groups_loader.selectinload(Group.inbounds)
+                groups_loader = groups_loader.options(selectinload(Group.inbounds), group_hosts_loader())
         options.append(groups_loader)
     if options:
         stmt = stmt.options(*options)
@@ -335,16 +334,7 @@ async def get_wireguard_subscription_user(
     if user is None:
         return None
 
-    tags_stmt = (
-        select(ProxyInbound.tag)
-        .select_from(users_groups_association)
-        .join(Group, users_groups_association.c.groups_id == Group.id)
-        .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
-        .join(ProxyInbound, inbounds_groups_association.c.inbound_id == ProxyInbound.id)
-        .where(users_groups_association.c.user_id == user_id, Group.is_disabled.is_(False))
-        .distinct()
-    )
-    user.__dict__["_wireguard_inbounds"] = list((await db.execute(tags_stmt)).scalars().all())
+    user.__dict__["_access"] = await fetch_user_access(db, user_id)
     return user
 
 
@@ -439,7 +429,7 @@ async def _get_users_for_node_sync(
         .options(
             load_only(User.id, User.admin_id, User.status, User.proxy_settings),
             joinedload(User.admin).joinedload(Admin.role),
-            selectinload(User.groups).selectinload(Group.inbounds),
+            selectinload(User.groups).options(selectinload(Group.inbounds), group_hosts_loader()),
         )
     )
     if statuses is not None:
@@ -558,7 +548,8 @@ async def get_users(
 
     groups_loader = selectinload(User.groups)
     if load_group_inbounds:
-        groups_loader = groups_loader.selectinload(Group.inbounds)
+        # The hosts a group lists are part of what its members reach, next to the group's inbounds.
+        groups_loader = groups_loader.options(selectinload(Group.inbounds), group_hosts_loader())
 
     options = [
         admin_loader,

@@ -212,6 +212,7 @@ async def _prepare_subscription_inbound_data(
         dns = list(wg_over.dns) if wg_over.dns else None
 
         return SubscriptionInboundData(
+            host_id=host.id,
             remark=host.remark,
             inbound_tag=host.inbound_tag,
             protocol=protocol,
@@ -577,6 +578,7 @@ async def _prepare_subscription_inbound_data(
         )
 
     return SubscriptionInboundData(
+        host_id=host.id,
         remark=host.remark,
         inbound_tag=host.inbound_tag,
         protocol=protocol,

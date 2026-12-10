@@ -169,7 +169,12 @@ class SubscriptionUserResponse(UserResponse):
 
 
 class UsersResponseWithInbounds(SubscriptionUserResponse):
+    # Every inbound the user is provisioned on.
     inbounds: list[str] | None = Field(default_factory=list)
+    # Which hosts of those inbounds are served: all hosts of ``full_inbounds`` plus the single ``host_ids``.
+    # Both None means "unknown" (callers that only know the inbounds): every host of ``inbounds`` is served.
+    full_inbounds: list[str] | None = None
+    host_ids: list[int] | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

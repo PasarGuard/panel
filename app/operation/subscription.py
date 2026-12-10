@@ -122,7 +122,10 @@ class SubscriptionOperation(BaseOperation):
         with phase("subscription.user_model"):
             user = UsersResponseWithInbounds.model_validate(db_user.__dict__)
         with phase("subscription.inbounds"):
-            user.inbounds = await db_user.inbounds()
+            access = await db_user.access()
+            user.inbounds = list(access.inbounds)
+            user.full_inbounds = list(access.full_inbounds)
+            user.host_ids = list(access.host_ids)
         user.expire = db_user.expire
         user.lifetime_used_traffic = db_user.lifetime_used_traffic
 

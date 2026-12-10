@@ -221,13 +221,19 @@ REMOVE_CORE = {
 
 CREATE_GROUP = {
     "title": "Create Group",
-    "description": "**Name:** {name}\n" + "**Inbound Tags:** {inbound_tags}\n" + "**Status:** {status}\n",
+    "description": "**Name:** {name}\n"
+    + "**Inbound Tags:** {inbound_tags}\n"
+    + "**Host IDs:** {host_ids}\n"
+    + "**Status:** {status}\n",
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
 MODIFY_GROUP = {
     "title": "Modify Group",
-    "description": "**Name:** {name}\n" + "**Inbound Tags:** {inbound_tags}\n" + "**Status:** {status}\n",
+    "description": "**Name:** {name}\n"
+    + "**Inbound Tags:** {inbound_tags}\n"
+    + "**Host IDs:** {host_ids}\n"
+    + "**Status:** {status}\n",
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 

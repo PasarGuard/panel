@@ -313,6 +313,7 @@ CREATE_GROUP = """
 ➖➖➖➖➖➖➖➖➖
 <b>Name:</b> <code>{name}</code>
 <b>Inbound Tags:</b> <code>{inbound_tags}</code>
+<b>Host IDs:</b> <code>{host_ids}</code>
 <b>Status:</b> <code>{status}</code>
 ➖➖➖➖➖➖➖➖➖
 <i>ID</i>: <code>{id}</code>
@@ -324,6 +325,7 @@ MODIFY_GROUP = """
 ➖➖➖➖➖➖➖➖➖
 <b>Name:</b> <code>{name}</code>
 <b>Inbound Tags:</b> <code>{inbound_tags}</code>
+<b>Host IDs:</b> <code>{host_ids}</code>
 <b>Status:</b> <code>{status}</code>
 ➖➖➖➖➖➖➖➖➖
 <i>ID</i>: <code>{id}</code>

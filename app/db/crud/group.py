@@ -1,12 +1,14 @@
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, with_expression
+from sqlalchemy.orm import load_only, selectinload, with_expression
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.db.models import (
     Group,
+    ProxyHost,
     ProxyInbound,
     User,
+    hosts_groups_association,
     inbounds_groups_association,
     template_group_association,
     users_groups_association,
@@ -25,6 +27,11 @@ from .general import fetch_simple_list
 from .host import upsert_inbounds
 
 
+def group_hosts_loader():
+    """Loader for Group.hosts that fetches only what a group needs from a host (its id and inbound)."""
+    return selectinload(Group.hosts).load_only(ProxyHost.id, ProxyHost.inbound_tag)
+
+
 def _build_group_simple_sort_clause(sort_option: GroupSimpleSortOption):
     field_map = {
         GroupSimpleSortField.id: Group.id,
@@ -32,6 +39,22 @@ def _build_group_simple_sort_clause(sort_option: GroupSimpleSortOption):
     }
     column = field_map[sort_option.field]
     return column.desc() if sort_option.value.startswith("-") else column.asc()
+
+
+async def get_hosts_by_ids(db: AsyncSession, host_ids: list[int]) -> list[ProxyHost]:
+    """Hosts for the given ids, in the same order. Callers validate that every id exists first."""
+    if not host_ids:
+        return []
+    # Only id and inbound_tag are read from these, so keep the (large) host JSON columns out of memory.
+    stmt = select(ProxyHost).where(ProxyHost.id.in_(host_ids)).options(load_only(ProxyHost.id, ProxyHost.inbound_tag))
+    hosts = {host.id: host for host in (await db.execute(stmt)).scalars().all()}
+    return [hosts[host_id] for host_id in host_ids if host_id in hosts]
+
+
+async def get_existing_host_ids(db: AsyncSession, host_ids: list[int]) -> set[int]:
+    if not host_ids:
+        return set()
+    return set((await db.execute(select(ProxyHost.id).where(ProxyHost.id.in_(host_ids)))).scalars().all())
 
 
 async def get_inbounds_by_tags(db: AsyncSession, tags: list[str]) -> list[ProxyInbound]:
@@ -58,6 +81,7 @@ async def load_group_attrs(
         set_committed_value(group, "_total_users_query", total_users)
     if load_inbounds:
         await group.awaitable_attrs.inbounds
+        await group.awaitable_attrs.hosts
 
 
 async def get_group_by_id(db: AsyncSession, group_id: int) -> Group | None:
@@ -74,7 +98,11 @@ async def get_group_by_id(db: AsyncSession, group_id: int) -> Group | None:
     stmt = (
         select(Group)
         .where(Group.id == group_id)
-        .options(with_expression(Group._total_users_query, Group.total_users), selectinload(Group.inbounds))
+        .options(
+            with_expression(Group._total_users_query, Group.total_users),
+            selectinload(Group.inbounds),
+            group_hosts_loader(),
+        )
     )
     return (await db.execute(stmt)).unique().scalar_one_or_none()
 
@@ -92,9 +120,10 @@ async def create_group(db: AsyncSession, group: GroupCreate) -> Group:
     """
     db_group = Group(
         name=group.name,
-        inbounds=await get_inbounds_by_tags(db, group.inbound_tags),
+        inbounds=await get_inbounds_by_tags(db, group.inbound_tags or []),
         is_disabled=group.is_disabled,
     )
+    db_group.hosts = await get_hosts_by_ids(db, group.host_ids or [])
     db.add(db_group)
     await db.commit()
     await db.refresh(db_group)
@@ -116,7 +145,9 @@ async def get_group(db: AsyncSession, query: GroupListQuery) -> tuple[list[Group
             - int: The total count of groups
     """
     groups = select(Group).options(
-        with_expression(Group._total_users_query, Group.total_users), selectinload(Group.inbounds)
+        with_expression(Group._total_users_query, Group.total_users),
+        selectinload(Group.inbounds),
+        group_hosts_loader(),
     )
     # ids=[] (e.g. none of the requested ids are in the admin's allowlist) must match nothing, not everything.
     if query.ids is not None:
@@ -135,7 +166,7 @@ async def get_group(db: AsyncSession, query: GroupListQuery) -> tuple[list[Group
 
     count = (await db.execute(count_query)).scalar_one()
 
-    # inbounds are eagerly loaded and total_users is computed in SQL, so no User rows are loaded
+    # inbounds and hosts are eagerly loaded and total_users is computed in SQL, so no User rows are loaded
     all_groups = (await db.execute(groups)).unique().scalars().all()
 
     return all_groups, count
@@ -200,6 +231,7 @@ async def get_groups_by_ids(
         options.append(selectinload(Group.users))
     if load_inbounds:
         options.append(selectinload(Group.inbounds))
+        options.append(group_hosts_loader())
     if options:
         stmt = stmt.options(*options)
 
@@ -226,6 +258,8 @@ async def modify_group(db: AsyncSession, db_group: Group, modified_group: GroupM
     if modified_group.inbound_tags is not None:
         inbounds = await get_inbounds_by_tags(db, modified_group.inbound_tags)
         db_group.inbounds = inbounds
+    if modified_group.host_ids is not None:
+        db_group.hosts = await get_hosts_by_ids(db, modified_group.host_ids)
     if db_group.name != modified_group.name:
         db_group.name = modified_group.name
     if modified_group.is_disabled is not None:
@@ -279,6 +313,31 @@ async def remove_groups(db: AsyncSession, group_ids: list[int]) -> None:
     await db.execute(delete(users_groups_association).where(users_groups_association.c.groups_id.in_(group_ids)))
     await db.execute(delete(template_group_association).where(template_group_association.c.group_id.in_(group_ids)))
     await db.execute(delete(inbounds_groups_association).where(inbounds_groups_association.c.group_id.in_(group_ids)))
+    await db.execute(delete(hosts_groups_association).where(hosts_groups_association.c.group_id.in_(group_ids)))
     await db.execute(delete(Group).where(Group.id.in_(group_ids)))
     await remove_ids_from_role_access(db, "allowed_group_ids", group_ids)
     await db.commit()
+
+
+async def get_group_ids_by_host_ids(db: AsyncSession, host_ids: list[int]) -> list[int]:
+    """Ids of the groups that list any of the given hosts."""
+    group_ids: set[int] = set()
+    # 10k ids per query: asyncpg caps a statement at 32767 bind parameters.
+    for start in range(0, len(host_ids), 10_000):
+        stmt = (
+            select(hosts_groups_association.c.group_id)
+            .where(hosts_groups_association.c.host_id.in_(host_ids[start : start + 10_000]))
+            .distinct()
+        )
+        group_ids.update((await db.execute(stmt)).scalars())
+    return sorted(group_ids)
+
+
+async def remove_hosts_from_groups(db: AsyncSession, host_ids: list[int]) -> None:
+    """Drop the given hosts from every group (no commit)."""
+    for start in range(0, len(host_ids), 10_000):
+        await db.execute(
+            delete(hosts_groups_association).where(
+                hosts_groups_association.c.host_id.in_(host_ids[start : start + 10_000])
+            )
+        )

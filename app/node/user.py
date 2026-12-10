@@ -10,10 +10,9 @@ from app.db.models import (
     AdminRole,
     AdminStatus,
     Group,
-    ProxyInbound,
     User,
     UserStatus,
-    inbounds_groups_association,
+    group_inbound_tags_subquery,
     users_groups_association,
 )
 from app.models.protocol import ProxyProtocol
@@ -66,11 +65,15 @@ def _inbounds_from_loaded_groups(user: User) -> list[str] | None:
             continue
 
         loaded_inbounds = group.__dict__.get("inbounds")
-        if loaded_inbounds is None:
+        loaded_hosts = group.__dict__.get("hosts")
+        if loaded_inbounds is None or loaded_hosts is None:
             return None
 
         for inbound in loaded_inbounds:
             tags.add(inbound.tag)
+        for host in loaded_hosts:
+            if host.inbound_tag:
+                tags.add(host.inbound_tag)
 
     return list(tags)
 
@@ -156,11 +159,13 @@ async def core_users(
     inbound_tags = list(dict.fromkeys(inbound_tags or []))
 
     # Use dialect-specific aggregation and grouping
+    # (group, tag) pairs for every inbound a group reaches: its own inbounds and the inbounds of its hosts.
+    group_tags = group_inbound_tags_subquery()
     if dialect == "postgresql":
-        inbound_agg = func.string_agg(ProxyInbound.tag.distinct(), ",").label("inbound_tags")
+        inbound_agg = func.string_agg(group_tags.c.tag.distinct(), ",").label("inbound_tags")
     else:
         # MySQL and SQLite use group_concat
-        inbound_agg = func.group_concat(ProxyInbound.tag.distinct()).label("inbound_tags")
+        inbound_agg = func.group_concat(group_tags.c.tag.distinct()).label("inbound_tags")
 
     stmt = (
         select(
@@ -178,12 +183,11 @@ async def core_users(
                 Group.is_disabled.is_(False),
             ),
         )
-        .join(inbounds_groups_association, Group.id == inbounds_groups_association.c.group_id)
         .join(
-            ProxyInbound,
+            group_tags,
             and_(
-                inbounds_groups_association.c.inbound_id == ProxyInbound.id,
-                ProxyInbound.tag.in_(inbound_tags) if inbound_tags else True,
+                group_tags.c.group_id == Group.id,
+                group_tags.c.tag.in_(inbound_tags) if inbound_tags else True,
             ),
         )
         # Exclude users whose admin role blocks user sync for the admin's current status.

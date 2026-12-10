@@ -15,6 +15,7 @@ async def _send_group_change(group: GroupResponse, by: str, template: dict, colo
         color,
         name=name,
         inbound_tags=group.inbound_tags,
+        host_ids=group.host_ids,
         is_disabled=group.is_disabled,
         status="Disabled" if group.is_disabled else "Enabled",
         id=group.id,

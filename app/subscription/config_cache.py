@@ -33,6 +33,8 @@ def make_sub_config_key(
     status = getattr(user, "status", None)
     status_key = status.value if hasattr(status, "value") else status
     inbounds = getattr(user, "inbounds", None) or ()
+    full_inbounds = getattr(user, "full_inbounds", None) or ()
+    host_ids = getattr(user, "host_ids", None) or ()
     proxy_settings = getattr(user, "proxy_settings", None)
     # Every protocol builder reads per-user proxy settings. In particular, a
     # cached links subscription otherwise keeps old Shadowsocks credentials
@@ -52,6 +54,8 @@ def make_sub_config_key(
         getattr(user, "used_traffic", None) if config_format == "wireguard" else None,
         expire_key,
         tuple(inbounds),
+        tuple(full_inbounds),
+        tuple(host_ids),
         proxy_key,
     )
 

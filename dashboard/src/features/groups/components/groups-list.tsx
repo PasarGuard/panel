@@ -74,6 +74,7 @@ export default function GroupsList({ isDialogOpen, onOpenChange }: GroupsListPro
     form.reset({
       name: group.name,
       inbound_tags: group.inbound_tags || [],
+      host_ids: group.host_ids || [],
       is_disabled: group.is_disabled,
     })
     onOpenChange(true)
@@ -88,6 +89,7 @@ export default function GroupsList({ isDialogOpen, onOpenChange }: GroupsListPro
         data: {
           name: group.name,
           inbound_tags: group.inbound_tags,
+          host_ids: group.host_ids,
           is_disabled: !group.is_disabled,
         },
       })

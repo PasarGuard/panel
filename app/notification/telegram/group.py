@@ -14,6 +14,7 @@ async def _send_group_change(group: GroupResponse, by: str, template: str):
     data = template.format(
         name=name,
         inbound_tags=", ".join(escape_tg_html(tuple(group.inbound_tags or ()))),
+        host_ids=", ".join(str(host_id) for host_id in group.host_ids or ()),
         is_disabled=group.is_disabled,
         status="Disabled" if group.is_disabled else "Enabled",
         id=group.id,

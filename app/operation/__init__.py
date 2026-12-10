@@ -18,7 +18,7 @@ from app.db.crud import (
     get_user_template,
 )
 from app.db.crud.admin import get_admin_by_id
-from app.db.crud.group import get_groups_by_ids
+from app.db.crud.group import get_existing_host_ids, get_groups_by_ids
 from app.db.crud.user import get_user_by_id, get_wireguard_subscription_user
 from app.db.models import Admin as DBAdmin, ClientTemplate, CoreConfig, Group, Node, ProxyHost, User, UserTemplate
 from app.models.admin import AdminDetails
@@ -359,6 +359,13 @@ class BaseOperation:
         for tag in tags:
             if tag not in await core_manager.get_inbounds():
                 await self.raise_error(f"{tag} not found", 400)
+
+    async def check_host_ids(self, db: AsyncSession, host_ids: list[int]) -> None:
+        """Refuse host ids that do not exist, so a group cannot silently lose hosts."""
+        if not host_ids:
+            return
+        if missing := sorted(set(host_ids) - await get_existing_host_ids(db, host_ids)):
+            await self.raise_error(f"Host not found: {', '.join(map(str, missing))}", 400, db=db)
 
     async def check_host_inbound_tags(self, tags: list[str]) -> None:
         await self.check_inbound_tags(tags)

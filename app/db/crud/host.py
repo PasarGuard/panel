@@ -5,7 +5,7 @@ from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import ProxyHost, ProxyInbound
+from app.db.models import ProxyHost, ProxyInbound, hosts_groups_association
 from app.models.host import CreateHost, HostListQuery
 
 
@@ -213,6 +213,8 @@ async def remove_host(db: AsyncSession, db_host: ProxyHost) -> ProxyHost:
     Returns:
         ProxyHost: The removed proxy host.
     """
+    # The association rows are removed explicitly: SQLite does not enforce the ON DELETE CASCADE.
+    await db.execute(delete(hosts_groups_association).where(hosts_groups_association.c.host_id == db_host.id))
     await db.delete(db_host)
     await db.commit()
     return db_host
@@ -229,5 +231,6 @@ async def remove_hosts(db: AsyncSession, host_ids: list[int]) -> None:
     if not host_ids:
         return
 
+    await db.execute(delete(hosts_groups_association).where(hosts_groups_association.c.host_id.in_(host_ids)))
     await db.execute(delete(ProxyHost).where(ProxyHost.id.in_(host_ids)))
     await db.commit()

@@ -1737,7 +1737,8 @@ export interface GroupCreate {
      * @maxLength 64
      */
   name: string;
-  inbound_tags: string[];
+  inbound_tags?: string[];
+  host_ids?: number[];
   is_disabled?: boolean;
 }
 
@@ -1748,6 +1749,7 @@ export interface GroupModify {
      */
   name: string;
   inbound_tags?: string[] | null;
+  host_ids?: number[] | null;
   is_disabled?: boolean;
 }
 
@@ -1758,6 +1760,7 @@ export interface GroupResponse {
      */
   name: string;
   inbound_tags?: string[] | null;
+  host_ids?: number[] | null;
   is_disabled?: boolean;
   id: number;
   total_users?: number;

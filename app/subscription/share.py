@@ -317,6 +317,15 @@ async def filter_hosts(hosts: list[SubscriptionInboundData], user_status: UserSt
     return [host for host in hosts if not host.status or user_status in host.status]
 
 
+def user_can_use_host(user: UsersResponseWithInbounds, host: SubscriptionInboundData) -> bool:
+    """Whether the user's groups reach this host: through its whole inbound, or through the host itself."""
+    if user.full_inbounds is None and user.host_ids is None:
+        return host.inbound_tag in (user.inbounds or ())
+    return host.inbound_tag in (user.full_inbounds or ()) or (
+        host.host_id is not None and host.host_id in (user.host_ids or ())
+    )
+
+
 async def process_host(
     inbound: SubscriptionInboundData,
     format_variables: dict,
@@ -487,6 +496,8 @@ async def process_inbounds_and_tags(
     for host_data in hosts:
         if host_data.network in XRAY_ONLY_NETWORKS and not isinstance(conf, XrayConfiguration):
             # Links, sing-box, Clash and Outline cannot carry these transports.
+            continue
+        if not user_can_use_host(user, host_data):
             continue
         result = await process_host(host_data, format_variables, user.inbounds, proxy_settings, custom_variables)
         if not result:
