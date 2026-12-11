@@ -253,7 +253,9 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
         : dataLimitHasValue
           ? { data_limit: normalizeDataLimit(values.data_limit) }
           : {}
+      const expiration = values.expires_at ? new Date(`${values.expires_at}Z`).toISOString() : null
       const editData = {
+        ...(form.formState.dirtyFields.expires_at ? { expires_at: expiration } : {}),
         password: values.password || undefined,
         ...(form.formState.dirtyFields.status ? { status: values.status || 'active' } : {}),
         ...dataLimitPayload,
@@ -299,6 +301,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
           username: values.username,
           password: values.password, // Ensure password is present
           status: values.status || 'active',
+          expires_at: expiration,
           ...dataLimitPayload,
           discord_webhook: values.discord_webhook,
           sub_domain: values.sub_domain,
@@ -478,6 +481,21 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                     </FormItem>
                   )}
                 />
+                {(!editingAdmin || (form.watch('role_id') !== 1 && !isEditingCurrentAdmin)) && (
+                  <FormField
+                    control={form.control}
+                    name="expires_at"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('admins.expiresAt', { defaultValue: 'Account expires at (UTC)' })}</FormLabel>
+                        <FormControl>
+                          <Input type="datetime-local" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
                 <AdminDataLimitField form={form} />
               </div>
 

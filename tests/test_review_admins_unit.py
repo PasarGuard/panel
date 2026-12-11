@@ -232,3 +232,40 @@ async def test_changing_admin_data_limit_rearms_usage_warnings_above_the_new_usa
             )
         ).scalars()
         assert sorted(thresholds) == kept_thresholds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_expired_admin_node_policy(disconnect):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.models import AdminStatus
+    from app.operation.admin_sync import expire_due_admins
+
+    async with TestSession() as session:
+        suffix = uuid4().hex[:8]
+        role = AdminRole(name=f"expiry_{suffix}", disconnect_users_when_disabled=disconnect)
+        session.add(role)
+        await session.flush()
+        past = datetime.now(UTC) - timedelta(minutes=1)
+        due = Admin(username=f"due_{suffix}", hashed_password="fixture", role_id=role.id, expires_at=past)
+        future = Admin(
+            username=f"future_{suffix}",
+            hashed_password="fixture",
+            role_id=role.id,
+            expires_at=past + timedelta(days=1),
+        )
+        session.add_all([due, future])
+        await session.commit()
+
+        with (
+            patch("app.operation.admin_sync.get_admin_users_for_node_sync", AsyncMock(return_value=[])) as get_users,
+            patch("app.operation.admin_sync.sync_remove_users", AsyncMock()) as remove_users,
+        ):
+            await expire_due_admins(session)
+            await expire_due_admins(session)
+
+        assert due.status == AdminStatus.disabled
+        assert future.status == AdminStatus.active
+        assert get_users.await_count == int(disconnect)
+        assert remove_users.await_count == int(disconnect)
