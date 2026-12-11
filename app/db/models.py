@@ -649,7 +649,7 @@ class ProxyHost(Base, IdMixin):
     status: Mapped[list[UserStatus] | None] = mapped_column(EnumArray(UserStatus, 60), default=list, server_default="")
     ech: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
     vless_route: Mapped[str | None] = mapped_column(String(4), default=None)
-    pinned_peer_cert_sha256: Mapped[str | None] = mapped_column(String(128), default=None)
+    pinned_peer_cert_sha256: Mapped[str | None] = mapped_column(Text, default=None)
     verify_peer_cert_by_name: Mapped[set[str] | None] = mapped_column(
         StringArray(1000), default_factory=set, unique=False, nullable=True
     )
