@@ -2,7 +2,6 @@ import base64
 import json
 import urllib.parse as urlparse
 from collections.abc import Iterable
-from random import choice
 from urllib.parse import quote
 
 from app.models.subscription import (
@@ -105,36 +104,8 @@ class StandardLinks(BaseSubscription):
         else:
             payload["mode"] = config.mode
 
-        extra = {
-            "scMaxEachPostBytes": config.sc_max_each_post_bytes,
-            "scMinPostsIntervalMs": config.sc_min_posts_interval_ms,
-            "xPaddingBytes": config.x_padding_bytes,
-            "xPaddingObfsMode": config.x_padding_obfs_mode,
-            "xPaddingKey": config.x_padding_key,
-            "xPaddingHeader": config.x_padding_header,
-            "xPaddingPlacement": config.x_padding_placement,
-            "xPaddingMethod": config.x_padding_method,
-            "uplinkHTTPMethod": config.uplink_http_method,
-            "sessionIDPlacement": config.session_placement,
-            "sessionIDKey": config.session_key,
-            "sessionIDTable": config.session_id_table,
-            "sessionIDLength": config.session_id_length,
-            "seqPlacement": config.seq_placement,
-            "seqKey": config.seq_key,
-            "uplinkDataPlacement": config.uplink_data_placement,
-            "uplinkDataKey": config.uplink_data_key,
-            "uplinkChunkSize": config.uplink_chunk_size,
-            "noGRPCHeader": config.no_grpc_header,
-            "xmux": config.xmux,
-            "headers": dict(config.http_headers) if config.http_headers else {},
-            "downloadSettings": config.download_settings,
-        }
-
-        if config.random_user_agent:
-            if config.mode in ("stream-one", "stream-up") and not config.no_grpc_header:
-                extra["headers"]["User-Agent"] = choice(self.grpc_user_agent_data)
-            else:
-                extra["headers"]["User-Agent"] = choice(self.user_agent_list)
+        extra = self._xhttp_extra(config)
+        extra["downloadSettings"] = config.download_settings
 
         extra = self._normalize_and_remove_none_values(extra)
         if extra:

@@ -25,7 +25,7 @@ from app.telegram.keyboards.bulk_actions import (
 from app.telegram.keyboards.confim_action import ConfirmAction
 from app.telegram.utils import forms
 from app.telegram.utils.filters import HasPermission, IsScopeAll
-from app.telegram.utils.shared import add_to_messages_to_delete, delete_messages
+from app.telegram.utils.shared import delete_messages
 from app.telegram.utils.texts import Message as Texts
 
 user_operations = UserOperation(OperatorType.TELEGRAM)
@@ -83,33 +83,27 @@ async def bulk_create_from_template(event: CallbackQuery, db: AsyncSession, stat
 @router.callback_query(BulkTemplateSelector.Callback.filter())
 async def bulk_template_chosen(event: CallbackQuery, state: FSMContext, callback_data: BulkTemplateSelector.Callback):
     await delete_messages(event, state, message_ids=[event.message.message_id])
-    await state.set_state(forms.BulkCreateFromTemplate.count)
-    await state.update_data(template_id=callback_data.template_id, messages_to_delete=[])
     msg = await event.message.answer(Texts.enter_bulk_count, reply_markup=CancelKeyboard().as_markup())
-    await add_to_messages_to_delete(state, msg)
+    await state.update_data(template_id=callback_data.template_id, messages_to_delete=[msg.message_id])
+    await state.set_state(forms.BulkCreateFromTemplate.count)
 
 
 @router.message(forms.BulkCreateFromTemplate.count)
 async def bulk_template_count(event: Message, state: FSMContext):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         count = int(event.text)
+        if count <= 0 or count > 500:
+            raise ValueError
     except TypeError, ValueError:
-        msg = await event.reply(text=Texts.bulk_count_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+        msg = await event.answer(text=Texts.bulk_count_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
-    if count <= 0 or count > 500:
-        msg = await event.reply(text=Texts.bulk_count_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
-        return
-
-    await state.update_data(count=count, messages_to_delete=[])
-    await state.set_state(forms.BulkCreateFromTemplate.strategy)
     msg = await event.answer(Texts.choose_username_strategy, reply_markup=UsernameStrategySelector().as_markup())
-    await add_to_messages_to_delete(state, msg)
+    await state.update_data(count=count, messages_to_delete=[msg.message_id])
+    await state.set_state(forms.BulkCreateFromTemplate.strategy)
 
 
 @router.callback_query(UsernameStrategySelector.Callback.filter())
@@ -143,15 +137,14 @@ async def bulk_template_strategy(
 
 @router.message(forms.BulkCreateFromTemplate.username)
 async def bulk_template_sequence_username(event: Message, db: AsyncSession, state: FSMContext, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     base_username = (event.text or "").strip()
     try:
         UserValidator.validate_username(base_username)
     except ValueError as e:
-        msg = await event.reply(f"❌ {escape(str(e))}", reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+        msg = await event.answer(f"❌ {escape(str(e))}", reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
     data = await state.get_data()
@@ -160,34 +153,26 @@ async def bulk_template_sequence_username(event: Message, db: AsyncSession, stat
 
     if not template_id or not count:
         await state.clear()
-        return await event.reply(Texts.canceled)
+        return await event.answer(Texts.canceled)
 
-    await state.update_data(base_username=base_username)
+    msg = await event.answer(Texts.enter_bulk_sequence_start_number, reply_markup=CancelKeyboard().as_markup())
+    await state.update_data(base_username=base_username, messages_to_delete=[msg.message_id])
     await state.set_state(forms.BulkCreateFromTemplate.start_number)
-    msg = await event.reply(Texts.enter_bulk_sequence_start_number, reply_markup=CancelKeyboard().as_markup())
-    await add_to_messages_to_delete(state, msg)
 
 
 @router.message(forms.BulkCreateFromTemplate.start_number)
 async def bulk_template_start_number(event: Message, db: AsyncSession, state: FSMContext, admin: AdminDetails):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     text_value = (event.text or "").strip()
-    start_number: int | None
-    if text_value == "":
-        start_number = None
-    else:
-        try:
-            start_number = int(text_value)
-        except ValueError:
-            msg = await event.reply(text=Texts.start_number_not_valid, reply_markup=CancelKeyboard().as_markup())
-            await add_to_messages_to_delete(state, msg)
-            return
-        if start_number < 0:
-            msg = await event.reply(text=Texts.start_number_not_valid, reply_markup=CancelKeyboard().as_markup())
-            await add_to_messages_to_delete(state, msg)
-            return
+    try:
+        start_number = int(text_value) if text_value else None
+        if start_number is not None and start_number < 0:
+            raise ValueError
+    except ValueError:
+        msg = await event.answer(text=Texts.start_number_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
+        return
 
     data = await state.get_data()
     template_id = data.get("template_id")
@@ -196,7 +181,7 @@ async def bulk_template_start_number(event: Message, db: AsyncSession, state: FS
 
     if not template_id or not count or not base_username:
         await state.clear()
-        return await event.reply(Texts.canceled)
+        return await event.answer(Texts.canceled)
 
     await _perform_bulk_creation(
         event,
@@ -222,7 +207,6 @@ async def _perform_bulk_creation(
     base_username: str | None = None,
     start_number: int | None = None,
 ):
-    await delete_messages(event, state)
     target = _message_target(event)
 
     try:
@@ -263,12 +247,11 @@ async def delete_expired(event: CallbackQuery, state: FSMContext):
 
 @router.message(forms.DeleteExpired.expired_before)
 async def process_expire_before(event: Message, state: FSMContext):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     if not event.text or not event.text.isnumeric():
-        msg = await event.reply(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+        msg = await event.answer(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
     await state.clear()
@@ -318,14 +301,13 @@ async def modify_expiry(event: CallbackQuery, state: FSMContext):
 
 @router.message(forms.BulkModify.expiry)
 async def process_expiry(event: Message, state: FSMContext):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         amount = int(event.text)
-    except ValueError:
-        msg = await event.reply(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.duration_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
     await state.clear()
@@ -369,14 +351,13 @@ async def modify_data_limit(event: CallbackQuery, state: FSMContext):
 
 @router.message(forms.BulkModify.data_limit)
 async def process_data_limit(event: Message, state: FSMContext):
-    await delete_messages(event, state)
-    await add_to_messages_to_delete(state, event)
+    await delete_messages(event, state, message_ids=[event.message_id])
 
     try:
         amount = int(event.text)
-    except ValueError:
-        msg = await event.reply(text=Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
-        await add_to_messages_to_delete(state, msg)
+    except TypeError, ValueError:
+        msg = await event.answer(text=Texts.data_limit_not_valid, reply_markup=CancelKeyboard().as_markup())
+        await state.update_data(messages_to_delete=[msg.message_id])
         return
 
     await state.clear()

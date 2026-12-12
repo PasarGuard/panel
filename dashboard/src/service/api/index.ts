@@ -290,14 +290,18 @@ export interface APIKeyResponse {
 
 export interface APIKeyUpdate {
   admin_id?: number | null;
-  name?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name?: string;
   note?: string | null;
   permissions?: RolePermissions | null;
-  inherit_permissions?: boolean | null;
+  inherit_permissions?: boolean;
   expire_date?: string | null;
   max_requests?: number | null;
   delete_on_limit?: boolean;
-  status?: APIKeyStatus | null;
+  status?: APIKeyStatus;
 }
 
 export interface APIKeysResponse {

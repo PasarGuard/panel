@@ -492,35 +492,3 @@ class SingBoxConfiguration(BaseSubscription):
             config["multiplex"] = multiplex_config
 
         return self._normalize_and_remove_none_values(config)
-
-    def _select_port(self, port: int | str) -> int:
-        """Select a random port if multiple are provided"""
-        if isinstance(port, str):
-            ports = port.split(",")
-            return int(choice(ports))
-        return port
-
-    @staticmethod
-    def _parse_wireguard_reserved(reserved: str | None) -> list[int] | None:
-        """Parse WireGuard reserved bytes from common persisted string formats."""
-        if not reserved:
-            return None
-
-        raw = reserved.strip()
-        if not raw:
-            return None
-
-        if raw.startswith("[") and raw.endswith("]"):
-            raw = raw[1:-1]
-
-        values: list[int] = []
-        for part in raw.split(","):
-            piece = part.strip()
-            if not piece:
-                continue
-            try:
-                values.append(int(piece))
-            except ValueError:
-                return None
-
-        return values or None

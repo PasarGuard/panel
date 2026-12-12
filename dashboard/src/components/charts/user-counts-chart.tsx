@@ -7,7 +7,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import AdminFilterCombobox from '@/components/common/admin-filter-combobox'
-import UserCountStatsModal from '@/features/users/dialogs/user-count-stats-modal'
+import StatsDistributionDialog from '@/features/users/dialogs/stats-distribution-dialog'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
@@ -778,7 +778,8 @@ export function UserCountsChart({ nodeId, isSudo, nodesData = [] }: UserCountsCh
         </CardContent>
       </Card>
 
-      <UserCountStatsModal
+      <StatsDistributionDialog
+        variant="user-count"
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         data={selectedData}

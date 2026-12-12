@@ -1,49 +1,40 @@
 from app.models.admin_role import AdminRoleResponse
-from app.models.settings import NotificationSettings
-from app.notification.client import send_discord_webhook
-from app.notification.helpers import get_discord_webhook
-from app.settings import notification_settings
 from app.utils.helpers import escape_ds_markdown_list
 
 from . import colors, messages
+from .utils import send_embed
 
 ENTITY = "admin_role"
 
 
-async def create_admin_role(role: AdminRoleResponse, by: str):
+async def _send_admin_role_change(role: AdminRoleResponse, by: str, template: dict, color: int):
     name, by = escape_ds_markdown_list((role.name, by))
-    message = {**messages.CREATE_ADMIN_ROLE, "footer": dict(messages.CREATE_ADMIN_ROLE["footer"])}
-    message["description"] = message["description"].format(name=name, is_owner=role.is_owner)
-    message["footer"]["text"] = message["footer"]["text"].format(id=role.id, by=by)
-    data = {"content": "", "embeds": [message]}
-    data["embeds"][0]["color"] = colors.GREEN
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_discord:
-        webhook = get_discord_webhook(settings, ENTITY)
-        await send_discord_webhook(data, webhook)
+    await send_embed(
+        ENTITY,
+        template,
+        color,
+        name=name,
+        is_owner=role.is_owner,
+        id=role.id,
+        by=by,
+    )
+
+
+async def create_admin_role(role: AdminRoleResponse, by: str):
+    await _send_admin_role_change(role, by, messages.CREATE_ADMIN_ROLE, colors.GREEN)
 
 
 async def modify_admin_role(role: AdminRoleResponse, by: str):
-    name, by = escape_ds_markdown_list((role.name, by))
-    message = {**messages.MODIFY_ADMIN_ROLE, "footer": dict(messages.MODIFY_ADMIN_ROLE["footer"])}
-    message["description"] = message["description"].format(name=name, is_owner=role.is_owner)
-    message["footer"]["text"] = message["footer"]["text"].format(id=role.id, by=by)
-    data = {"content": "", "embeds": [message]}
-    data["embeds"][0]["color"] = colors.YELLOW
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_discord:
-        webhook = get_discord_webhook(settings, ENTITY)
-        await send_discord_webhook(data, webhook)
+    await _send_admin_role_change(role, by, messages.MODIFY_ADMIN_ROLE, colors.YELLOW)
 
 
 async def remove_admin_role(role: AdminRoleResponse, by: str):
     name, by = escape_ds_markdown_list((role.name, by))
-    message = {**messages.REMOVE_ADMIN_ROLE, "footer": dict(messages.REMOVE_ADMIN_ROLE["footer"])}
-    message["description"] = message["description"].format(name=name)
-    message["footer"]["text"] = message["footer"]["text"].format(id=role.id, by=by)
-    data = {"content": "", "embeds": [message]}
-    data["embeds"][0]["color"] = colors.RED
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_discord:
-        webhook = get_discord_webhook(settings, ENTITY)
-        await send_discord_webhook(data, webhook)
+    await send_embed(
+        ENTITY,
+        messages.REMOVE_ADMIN_ROLE,
+        colors.RED,
+        name=name,
+        id=role.id,
+        by=by,
+    )

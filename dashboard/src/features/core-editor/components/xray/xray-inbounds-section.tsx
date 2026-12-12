@@ -25,6 +25,7 @@ import { pruneSockoptObject, XrayStreamSockoptInboundAccordion } from '@/feature
 import { InboundFallbacksEditor } from '@/features/core-editor/components/xray/inbound-fallbacks-editor'
 import { MasqueSettingsFields } from '@/features/core-editor/components/xray/masque-settings-fields'
 import { RealityScanDialog } from '@/features/core-editor/components/xray/reality-scan-dialog'
+import { SniffingFields } from '@/features/core-editor/components/xray/sniffing-fields'
 import { FieldMessages, ParsedTextField } from '@/features/core-editor/components/xray/stream-form-inputs'
 import { guardStreamFormsCommit } from '@/features/core-editor/components/xray/stream-form-validity'
 import { WireguardInboundFields } from '@/features/core-editor/components/xray/wireguard-inbound-fields'
@@ -941,21 +942,8 @@ function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
   return { ...next, clients } as Inbound
 }
 
-const SNIFFING_DEST_OVERRIDE_OPTIONS = ['http', 'tls', 'quic', 'fakedns'] as const
-
 /** Grid for tunnel `portMap` editor rows (index, local port, remote target, actions). */
 const TUNNEL_PORT_MAP_ROW_GRID = 'sm:grid sm:grid-cols-[2.5rem_minmax(6rem,8.5rem)_minmax(0,1fr)_2.5rem] sm:items-center sm:gap-x-2'
-
-function parseSniffingDestOverride(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(v => String(v).toLowerCase())
-  if (typeof value !== 'string' || value.trim() === '') return []
-  try {
-    const parsed = JSON.parse(value) as unknown
-    return Array.isArray(parsed) ? parsed.map(v => String(v).toLowerCase()) : []
-  } catch {
-    return []
-  }
-}
 
 type DialogMode = 'add' | 'edit'
 type InboundDialogFormValues = Record<string, string>
@@ -1166,7 +1154,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
     const wgErrorFields = sameRow ? WIREGUARD_INBOUND_FORM_FIELDS.filter(name => form.getFieldState(name).error) : []
 
     const security = getInboundSecurityRecord(row)
-    const sniffing = 'sniffing' in row && row.sniffing && typeof row.sniffing === 'object' && !Array.isArray(row.sniffing) ? (row.sniffing as Record<string, unknown>) : null
     const securityType = security?.type
     const securityOrder = typeof securityType === 'string' ? getInboundSecurityFieldOrder(caps, securityType) : []
     const hysteriaSalamander = hysteriaSalamanderSettingsForForm(row)
@@ -1199,10 +1186,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
       hysteriaObfsEnabled: hysteriaSalamander.password ? 'true' : 'false',
       hysteriaObfsPassword: hysteriaSalamander.password,
       hysteriaObfsPacketSize: hysteriaSalamander.packetSize,
-      sniffingEnabled: sniffing?.enabled ? 'true' : 'false',
-      sniffingDestOverride: JSON.stringify(parseSniffingDestOverride(sniffing?.destOverride)),
-      sniffingMetadataOnly: sniffing?.metadataOnly ? 'true' : 'false',
-      sniffingRouteOnly: sniffing?.routeOnly ? 'true' : 'false',
       transport: 'transport' in row && row.transport ? row.transport.type : 'tcp',
       security: row.protocol === 'hysteria' ? 'tls' : 'security' in row && row.security ? row.security.type : 'none',
       tunName: row.protocol === 'tun' && typeof (row as { name?: unknown }).name === 'string' ? String((row as { name?: unknown }).name) : '',
@@ -2119,8 +2102,6 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
     [inbound],
   )
   const hysteriaMasqueradeType = form.watch('hysteriaMasqueradeType')
-  const sniffingEnabledValue = form.watch('sniffingEnabled')
-  const isSniffingEnabled = sniffingEnabledValue === 'true'
   const currentSniffing = inbound && inbound.protocol !== 'unmanaged' && 'sniffing' in inbound ? inbound.sniffing : undefined
   const renderSniffingAccordion = () => (
     <Accordion type="single" collapsible className="mt-0! sm:col-span-2">
@@ -2132,128 +2113,12 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
           </div>
         </AccordionTrigger>
         <AccordionContent className="pt-0 pb-3">
-          <div className="flex flex-col gap-3">
-            <FormField
-              control={form.control}
-              name="sniffingEnabled"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-1">
-                  <FormLabel className="cursor-pointer text-sm font-medium">{t('coreEditor.inbound.sniffing.enabled', { defaultValue: 'Enabled' })}</FormLabel>
-                  <FormControl>
-                    <Switch
-                      checked={!!field.value && field.value !== 'false'}
-                      onCheckedChange={(checked: boolean) => {
-                        field.onChange(checked ? 'true' : 'false')
-                        if (checked) {
-                          const nextDestOverride = [...SNIFFING_DEST_OVERRIDE_OPTIONS]
-                          form.setValue('sniffingDestOverride', JSON.stringify(nextDestOverride))
-                          patchInbound({
-                            sniffing: {
-                              ...(currentSniffing as any),
-                              enabled: true,
-                              destOverride: nextDestOverride,
-                              metadataOnly: form.getValues('sniffingMetadataOnly') === 'true',
-                              routeOnly: form.getValues('sniffingRouteOnly') === 'true',
-                            },
-                          } as Partial<Inbound>)
-                        } else {
-                          form.setValue('sniffingDestOverride', JSON.stringify([]))
-                          form.setValue('sniffingMetadataOnly', 'false')
-                          form.setValue('sniffingRouteOnly', 'false')
-                          patchInbound({ sniffing: undefined } as Partial<Inbound>)
-                        }
-                      }}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-            {isSniffingEnabled ? (
-              <div className="border-border/60 space-y-3 border-t pt-3">
-                <FormField
-                  control={form.control}
-                  name="sniffingDestOverride"
-                  render={({ field }) => {
-                    const selectedProtocols = parseSniffingDestOverride(field.value)
-                    return (
-                      <FormItem className="space-y-2 py-0">
-                        <FormLabel className="text-muted-foreground text-xs font-medium">{t('coreEditor.inbound.sniffing.destOverride', { defaultValue: 'Dest override' })}</FormLabel>
-                        <FormControl>
-                          <div className="flex flex-wrap gap-x-5 gap-y-2.5 sm:gap-x-6">
-                            {SNIFFING_DEST_OVERRIDE_OPTIONS.map(protocol => (
-                              <label key={protocol} className="text-foreground flex cursor-pointer items-center gap-2.5 text-xs font-medium tracking-wide uppercase select-none">
-                                <Checkbox
-                                  checked={selectedProtocols.includes(protocol)}
-                                  onCheckedChange={checked => {
-                                    const isChecked = checked === true
-                                    const updated = isChecked ? [...new Set([...selectedProtocols, protocol])] : selectedProtocols.filter(p => p !== protocol)
-                                    field.onChange(JSON.stringify(updated))
-                                    patchInbound({
-                                      sniffing: {
-                                        ...(currentSniffing as any),
-                                        destOverride: updated,
-                                      },
-                                    } as Partial<Inbound>)
-                                  }}
-                                />
-                                <span>{protocol}</span>
-                              </label>
-                            ))}
-                          </div>
-                        </FormControl>
-                      </FormItem>
-                    )
-                  }}
-                />
-                <FormField
-                  control={form.control}
-                  name="sniffingMetadataOnly"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-0">
-                      <FormLabel className="cursor-pointer text-xs font-medium">{t('coreEditor.inbound.sniffing.metadataOnly', { defaultValue: 'Metadata only' })}</FormLabel>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value && field.value !== 'false'}
-                          onCheckedChange={(checked: boolean) => {
-                            field.onChange(checked ? 'true' : 'false')
-                            patchInbound({
-                              sniffing: {
-                                ...(currentSniffing as any),
-                                metadataOnly: checked,
-                              },
-                            } as Partial<Inbound>)
-                          }}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="sniffingRouteOnly"
-                  render={({ field }) => (
-                    <FormItem className="flex flex-row items-center justify-between gap-3 space-y-0 py-0">
-                      <FormLabel className="cursor-pointer text-xs font-medium">{t('coreEditor.inbound.sniffing.routeOnly', { defaultValue: 'Route only' })}</FormLabel>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value && field.value !== 'false'}
-                          onCheckedChange={(checked: boolean) => {
-                            field.onChange(checked ? 'true' : 'false')
-                            patchInbound({
-                              sniffing: {
-                                ...(currentSniffing as any),
-                                routeOnly: checked,
-                              },
-                            } as Partial<Inbound>)
-                          }}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </div>
-            ) : null}
-          </div>
+          <SniffingFields
+            label={t('coreEditor.inbound.sniffing.enabled', { defaultValue: 'Enabled' })}
+            value={currentSniffing}
+            onChange={sniffing => patchInbound({ sniffing: sniffing.enabled ? sniffing : undefined })}
+            t={t}
+          />
         </AccordionContent>
       </AccordionItem>
     </Accordion>
@@ -2551,6 +2416,172 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
 
   if (!profile) return null
 
+  const renderInboundFields = (inbound: Inbound, trackGeneratedPort = false) => (
+    <>
+      <FormField
+        control={form.control}
+        name="tag"
+        render={({ field, fieldState }) => (
+          <FormItem>
+            <FormLabel>{t('coreEditor.field.tag', { defaultValue: 'Tag' })}</FormLabel>
+            <FormControl>
+              <Input
+                {...field}
+                className="h-10"
+                isError={!!fieldState.error}
+                onChange={e => {
+                  const v = e.target.value
+                  field.onChange(v)
+                  setIsTagAutoGenerated(false)
+                  if (isTagDuplicate(v)) {
+                    setDuplicateTagError(v)
+                    return
+                  }
+                  form.clearErrors('tag')
+                  patchInbound({ tag: v })
+                }}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
+        name="protocol"
+        render={({ field, fieldState }) => (
+          <FormItem>
+            <FormLabel>{t('coreEditor.field.protocol', { defaultValue: 'Protocol' })}</FormLabel>
+            <Select
+              dir="ltr"
+              value={field.value}
+              onValueChange={v => {
+                const protocol = v as Parameters<typeof createDefaultInboundForProtocol>[0]['protocol']
+                field.onChange(protocol)
+                const next = applyInboundEditorCreationDefaults(
+                  createDefaultInboundForProtocol({
+                    protocol,
+                    ...kitArgsPreservingListenPort(inbound),
+                    clientDefaults: 'empty',
+                  }),
+                )
+                replaceEffectiveInbound(next)
+                form.setValue('protocol', next.protocol)
+                form.setValue('tag', next.tag ?? '')
+                form.setValue('listen', 'listen' in next ? listenAddressForForm(next.listen) : '')
+                form.setValue('port', 'port' in next && next.port !== undefined ? String(next.port) : '')
+                syncVlessFieldsFromInboundForm(form, next)
+                form.setValue('shadowsocksMethod', shadowsocksMethodFormValue(next))
+                form.setValue('shadowsocksPassword', shadowsocksPasswordFormValue(next))
+                form.setValue('shadowsocksNetwork', shadowsocksNetworkFormValue(next))
+                setShadowsocksPasswordJustGenerated(false)
+                setVlessDecryptionJustGenerated(false)
+                form.setValue('transport', 'transport' in next && next.transport ? next.transport.type : 'tcp')
+                form.setValue('security', 'security' in next && next.security ? next.security.type : 'none')
+                syncSecurityFormFields(next)
+                syncTransportFormFields(next)
+                syncTunnelFormFieldsFromInbound(next)
+                syncTunFormFieldsFromInbound(next)
+                syncWireguardFormFieldsFromInbound(next)
+              }}
+            >
+              <FormControl className={cn(!!fieldState.error && 'border-destructive')}>
+                <SelectTrigger className="h-10 py-2" dir="ltr">
+                  <SelectValue />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent dir="ltr">
+                {protocolSelectOptions.map(p => (
+                  <SelectItem key={p} value={p}>
+                    {formatInboundProtocolForUi(p, t)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      <FormField
+        control={form.control}
+        name="listen"
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('coreEditor.field.listen', { defaultValue: 'Listen' })}</FormLabel>
+            <FormControl>
+              <Input
+                {...field}
+                className="h-10"
+                dir="ltr"
+                placeholder="0.0.0.0"
+                onChange={e => {
+                  const v = e.target.value
+                  field.onChange(v)
+                  if (!shouldPersistInboundListen(v)) patchInbound({ listen: undefined } as Partial<Inbound>)
+                  else patchInbound({ listen: v.trim() })
+                }}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+
+      {inbound.protocol !== 'tun' && (
+        <FormField
+          control={form.control}
+          name="port"
+          render={({ field, fieldState }) => (
+            <FormItem>
+              <FormLabel>{t('coreEditor.field.port', { defaultValue: 'Port' })}</FormLabel>
+              <FormControl>
+                <div className="relative">
+                  <Input
+                    {...field}
+                    className="h-10 pr-10"
+                    dir="ltr"
+                    isError={!!fieldState.error}
+                    placeholder={inbound.protocol === 'wireguard' ? '51820' : '443 or 1000-2000,444'}
+                    onChange={e => {
+                      const v = e.target.value
+                      field.onChange(v)
+                      if (trackGeneratedPort) setIsPortAutoGenerated(false)
+                      if (v.trim() === '') patchInbound({ port: undefined } as Partial<Inbound>)
+                      else if (inbound.protocol === 'wireguard') patchInbound({ port: parseWireguardInboundPort(v) ?? v } as Partial<Inbound>)
+                      else {
+                        const n = Number(v)
+                        patchInbound({ port: Number.isFinite(n) ? n : v } as Partial<Inbound>)
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="absolute top-0 right-0 h-10 px-3 hover:bg-transparent"
+                    onClick={() => {
+                      const p = randomInboundPort(profile)
+                      field.onChange(String(p))
+                      if (trackGeneratedPort) setIsPortAutoGenerated(false)
+                      patchInbound({ port: p } as Partial<Inbound>)
+                    }}
+                    title={t('coreEditor.inbound.randomPort', { defaultValue: 'Generate random port' })}
+                  >
+                    <Dices className="text-muted-foreground h-4 w-4" />
+                  </Button>
+                </div>
+              </FormControl>
+              <FormMessage />
+              {trackGeneratedPort && <FieldMessages issues={streamFieldIssues} field="port" />}
+            </FormItem>
+          )}
+        />
+      )}
+    </>
+  )
+
   return (
     <div className="space-y-6">
       <CoreEditorDataTable
@@ -2666,164 +2697,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
           <Form {...form}>
             <form className="flex flex-col gap-4 pb-6" onSubmit={e => e.preventDefault()}>
               <div className="grid gap-4 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="tag"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.tag', { defaultValue: 'Tag' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          isError={!!fieldState.error}
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            setIsTagAutoGenerated(false)
-                            if (isTagDuplicate(v)) {
-                              setDuplicateTagError(v)
-                              return
-                            }
-                            form.clearErrors('tag')
-                            patchInbound({ tag: v })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="protocol"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.protocol', { defaultValue: 'Protocol' })}</FormLabel>
-                      <Select
-                        dir="ltr"
-                        value={field.value}
-                        onValueChange={v => {
-                          const protocol = v as Parameters<typeof createDefaultInboundForProtocol>[0]['protocol']
-                          field.onChange(protocol)
-                          const next = applyInboundEditorCreationDefaults(
-                            createDefaultInboundForProtocol({
-                              protocol,
-                              ...kitArgsPreservingListenPort(inbound),
-                              clientDefaults: 'empty',
-                            }),
-                          )
-                          replaceEffectiveInbound(next)
-                          form.setValue('protocol', next.protocol)
-                          form.setValue('tag', next.tag ?? '')
-                          form.setValue('listen', 'listen' in next ? listenAddressForForm(next.listen) : '')
-                          form.setValue('port', 'port' in next && next.port !== undefined ? String(next.port) : '')
-                          syncVlessFieldsFromInboundForm(form, next)
-                          form.setValue('shadowsocksMethod', shadowsocksMethodFormValue(next))
-                          form.setValue('shadowsocksPassword', shadowsocksPasswordFormValue(next))
-                          form.setValue('shadowsocksNetwork', shadowsocksNetworkFormValue(next))
-                          setShadowsocksPasswordJustGenerated(false)
-                          setVlessDecryptionJustGenerated(false)
-                          form.setValue('transport', 'transport' in next && next.transport ? next.transport.type : 'tcp')
-                          form.setValue('security', 'security' in next && next.security ? next.security.type : 'none')
-                          syncSecurityFormFields(next)
-                          syncTransportFormFields(next)
-                          syncTunnelFormFieldsFromInbound(next)
-                          syncTunFormFieldsFromInbound(next)
-                          syncWireguardFormFieldsFromInbound(next)
-                        }}
-                      >
-                        <FormControl className={cn(!!fieldState.error && 'border-destructive')}>
-                          <SelectTrigger className="h-10 py-2" dir="ltr">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent dir="ltr">
-                          {protocolSelectOptions.map(p => (
-                            <SelectItem key={p} value={p}>
-                              {formatInboundProtocolForUi(p, t)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="listen"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.listen', { defaultValue: 'Listen' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          dir="ltr"
-                          placeholder="0.0.0.0"
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            if (!shouldPersistInboundListen(v)) patchInbound({ listen: undefined } as Partial<Inbound>)
-                            else patchInbound({ listen: v.trim() })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="port"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.port', { defaultValue: 'Port' })}</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input
-                            {...field}
-                            className="h-10 pr-10"
-                            dir="ltr"
-                            isError={!!fieldState.error}
-                            placeholder="443 or 1000-2000,444"
-                            onChange={e => {
-                              const v = e.target.value
-                              field.onChange(v)
-                              setIsPortAutoGenerated(false)
-                              if (v.trim() === '') patchInbound({ port: undefined } as Partial<Inbound>)
-                              else {
-                                const n = Number(v)
-                                patchInbound({ port: Number.isFinite(n) ? n : v } as Partial<Inbound>)
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="absolute top-0 right-0 h-10 px-3 hover:bg-transparent"
-                            onClick={() => {
-                              const p = randomInboundPort(profile)
-                              field.onChange(String(p))
-                              setIsPortAutoGenerated(false)
-                              patchInbound({ port: p } as Partial<Inbound>)
-                            }}
-                            title={t('coreEditor.inbound.randomPort', { defaultValue: 'Generate random port' })}
-                          >
-                            <Dices className="text-muted-foreground h-4 w-4" />
-                          </Button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                      <FieldMessages issues={streamFieldIssues} field="port" />
-                    </FormItem>
-                  )}
-                />
+                {renderInboundFields(inbound, true)}
 
                 {inbound.protocol === 'vless' && (
                   <FormField
@@ -4669,158 +4543,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
           <Form {...form}>
             <form className="space-y-4" onSubmit={e => e.preventDefault()}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="tag"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.tag', { defaultValue: 'Tag' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          isError={!!fieldState.error}
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            setIsTagAutoGenerated(false)
-                            if (isTagDuplicate(v)) {
-                              setDuplicateTagError(v)
-                              return
-                            }
-                            form.clearErrors('tag')
-                            patchInbound({ tag: v })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="protocol"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.protocol', { defaultValue: 'Protocol' })}</FormLabel>
-                      <Select
-                        dir="ltr"
-                        value={field.value}
-                        onValueChange={v => {
-                          const protocol = v as Parameters<typeof createDefaultInboundForProtocol>[0]['protocol']
-                          field.onChange(protocol)
-                          const next = applyInboundEditorCreationDefaults(
-                            createDefaultInboundForProtocol({
-                              protocol,
-                              ...kitArgsPreservingListenPort(inbound),
-                              clientDefaults: 'empty',
-                            }),
-                          )
-                          replaceEffectiveInbound(next)
-                          form.setValue('protocol', next.protocol)
-                          form.setValue('tag', next.tag ?? '')
-                          form.setValue('listen', 'listen' in next ? listenAddressForForm(next.listen) : '')
-                          form.setValue('port', 'port' in next && next.port !== undefined ? String(next.port) : '')
-                          syncVlessFieldsFromInboundForm(form, next)
-                          form.setValue('shadowsocksMethod', shadowsocksMethodFormValue(next))
-                          form.setValue('shadowsocksPassword', shadowsocksPasswordFormValue(next))
-                          form.setValue('shadowsocksNetwork', shadowsocksNetworkFormValue(next))
-                          setShadowsocksPasswordJustGenerated(false)
-                          setVlessDecryptionJustGenerated(false)
-                          form.setValue('transport', 'transport' in next && next.transport ? next.transport.type : 'tcp')
-                          form.setValue('security', 'security' in next && next.security ? next.security.type : 'none')
-                          syncSecurityFormFields(next)
-                          syncTransportFormFields(next)
-                          syncTunnelFormFieldsFromInbound(next)
-                          syncTunFormFieldsFromInbound(next)
-                          syncWireguardFormFieldsFromInbound(next)
-                        }}
-                      >
-                        <FormControl className={cn(!!fieldState.error && 'border-destructive')}>
-                          <SelectTrigger className="h-10 py-2" dir="ltr">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent dir="ltr">
-                          {protocolSelectOptions.map(p => (
-                            <SelectItem key={p} value={p}>
-                              {formatInboundProtocolForUi(p, t)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="listen"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.listen', { defaultValue: 'Listen' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          dir="ltr"
-                          placeholder="0.0.0.0"
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            if (!shouldPersistInboundListen(v)) patchInbound({ listen: undefined } as Partial<Inbound>)
-                            else patchInbound({ listen: v.trim() })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="port"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.port', { defaultValue: 'Port' })}</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input
-                            {...field}
-                            className="h-10 pr-10"
-                            dir="ltr"
-                            isError={!!fieldState.error}
-                            placeholder="443 or 1000-2000,444"
-                            onChange={e => {
-                              const v = e.target.value
-                              field.onChange(v)
-                              if (v.trim() === '') patchInbound({ port: undefined } as Partial<Inbound>)
-                              else {
-                                const n = Number(v)
-                                patchInbound({ port: Number.isFinite(n) ? n : v } as Partial<Inbound>)
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="absolute top-0 right-0 h-10 px-3 hover:bg-transparent"
-                            onClick={() => {
-                              const p = randomInboundPort(profile)
-                              field.onChange(String(p))
-                              patchInbound({ port: p } as Partial<Inbound>)
-                            }}
-                            title={t('coreEditor.inbound.randomPort', { defaultValue: 'Generate random port' })}
-                          >
-                            <Dices className="text-muted-foreground h-4 w-4" />
-                          </Button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {renderInboundFields(inbound)}
 
                 <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
                   <FormField
@@ -5083,161 +4806,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
           <Form {...form}>
             <form className="space-y-4" onSubmit={e => e.preventDefault()}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="tag"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.tag', { defaultValue: 'Tag' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          isError={!!fieldState.error}
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            setIsTagAutoGenerated(false)
-                            if (isTagDuplicate(v)) {
-                              setDuplicateTagError(v)
-                              return
-                            }
-                            form.clearErrors('tag')
-                            patchInbound({ tag: v })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="protocol"
-                  render={({ field, fieldState }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.protocol', { defaultValue: 'Protocol' })}</FormLabel>
-                      <Select
-                        dir="ltr"
-                        value={field.value}
-                        onValueChange={v => {
-                          const protocol = v as Parameters<typeof createDefaultInboundForProtocol>[0]['protocol']
-                          field.onChange(protocol)
-                          const next = applyInboundEditorCreationDefaults(
-                            createDefaultInboundForProtocol({
-                              protocol,
-                              ...kitArgsPreservingListenPort(inbound),
-                              clientDefaults: 'empty',
-                            }),
-                          )
-                          replaceEffectiveInbound(next)
-                          form.setValue('protocol', next.protocol)
-                          form.setValue('tag', next.tag ?? '')
-                          form.setValue('listen', 'listen' in next ? listenAddressForForm(next.listen) : '')
-                          form.setValue('port', 'port' in next && next.port !== undefined ? String(next.port) : '')
-                          syncVlessFieldsFromInboundForm(form, next)
-                          form.setValue('shadowsocksMethod', shadowsocksMethodFormValue(next))
-                          form.setValue('shadowsocksPassword', shadowsocksPasswordFormValue(next))
-                          form.setValue('shadowsocksNetwork', shadowsocksNetworkFormValue(next))
-                          setShadowsocksPasswordJustGenerated(false)
-                          setVlessDecryptionJustGenerated(false)
-                          form.setValue('transport', 'transport' in next && next.transport ? next.transport.type : 'tcp')
-                          form.setValue('security', 'security' in next && next.security ? next.security.type : 'none')
-                          syncSecurityFormFields(next)
-                          syncTransportFormFields(next)
-                          syncTunnelFormFieldsFromInbound(next)
-                          syncTunFormFieldsFromInbound(next)
-                          syncWireguardFormFieldsFromInbound(next)
-                        }}
-                      >
-                        <FormControl className={cn(!!fieldState.error && 'border-destructive')}>
-                          <SelectTrigger className="h-10 py-2" dir="ltr">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent dir="ltr">
-                          {protocolSelectOptions.map(p => (
-                            <SelectItem key={p} value={p}>
-                              {formatInboundProtocolForUi(p, t)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="listen"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('coreEditor.field.listen', { defaultValue: 'Listen' })}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          className="h-10"
-                          dir="ltr"
-                          placeholder="0.0.0.0"
-                          onChange={e => {
-                            const v = e.target.value
-                            field.onChange(v)
-                            if (!shouldPersistInboundListen(v)) patchInbound({ listen: undefined } as Partial<Inbound>)
-                            else patchInbound({ listen: v.trim() })
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                {inbound.protocol !== 'tun' && (
-                  <FormField
-                    control={form.control}
-                    name="port"
-                    render={({ field, fieldState }) => (
-                      <FormItem>
-                        <FormLabel>{t('coreEditor.field.port', { defaultValue: 'Port' })}</FormLabel>
-                        <FormControl>
-                          <div className="relative">
-                            <Input
-                              {...field}
-                              className="h-10 pr-10"
-                              dir="ltr"
-                              isError={!!fieldState.error}
-                              placeholder={inbound.protocol === 'wireguard' ? '51820' : '443 or 1000-2000,444'}
-                              onChange={e => {
-                                const v = e.target.value
-                                field.onChange(v)
-                                if (v.trim() === '') patchInbound({ port: undefined } as Partial<Inbound>)
-                                else if (inbound.protocol === 'wireguard') patchInbound({ port: parseWireguardInboundPort(v) ?? v } as Partial<Inbound>)
-                                else {
-                                  const n = Number(v)
-                                  patchInbound({ port: Number.isFinite(n) ? n : v } as Partial<Inbound>)
-                                }
-                              }}
-                            />
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="absolute top-0 right-0 h-10 px-3 hover:bg-transparent"
-                              onClick={() => {
-                                const p = randomInboundPort(profile)
-                                field.onChange(String(p))
-                                patchInbound({ port: p } as Partial<Inbound>)
-                              }}
-                              title={t('coreEditor.inbound.randomPort', { defaultValue: 'Generate random port' })}
-                            >
-                              <Dices className="text-muted-foreground h-4 w-4" />
-                            </Button>
-                          </div>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
+                {renderInboundFields(inbound)}
 
                 {inbound.protocol === 'tun' && (
                   <div className="grid gap-3 rounded-md border p-3 sm:col-span-2">

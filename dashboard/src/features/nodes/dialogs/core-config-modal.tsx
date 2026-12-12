@@ -15,6 +15,7 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { DEFAULT_XRAY_CORE_CONFIG_JSON } from '@/lib/default-xray-core-config'
 import { DEFAULT_MTPROTO_CORE_CONFIG_JSON } from '@/lib/default-mtproto-core-config'
+import { resolveTelemtInbound } from '@pasarguard/core-kit/mtproto'
 import {
   canGenerateShadowsocksPassword,
   createWireGuardCoreConfigJson,
@@ -41,7 +42,7 @@ import type { CoreBackendType, CoreConfigFormValues } from '@/features/nodes/for
 import { VlessAdvancedGenerationModal, type VlessKeyVariant } from '@/features/core-editor/components/shared/vless-advanced-generation-modal'
 import { XrayInboundTagPicker } from '@/features/core-editor/components/shared/xray-inbound-tag-selectors'
 import { isXrayCoreType } from '@/features/core-editor/kit/core-kind'
-import { mtprotoConfigIssues } from '@/features/core-editor/kit/mtproto-config'
+import { mtprotoIssueText, mtprotoIssues } from '@/features/core-editor/kit/mtproto-config'
 
 interface CoreConfigModalProps {
   isDialogOpen: boolean
@@ -213,8 +214,7 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
           const interfaceName = typeof parsedConfig.interface_name === 'string' ? parsedConfig.interface_name.trim() : ''
           setInboundTags(interfaceName ? [interfaceName] : [])
         } else if (selectedBackendType === 'mtproto') {
-          const inboundTag = typeof parsedConfig.inbound_tag === 'string' && parsedConfig.inbound_tag.trim() ? parsedConfig.inbound_tag.trim() : 'mtproto'
-          setInboundTags([inboundTag])
+          setInboundTags([resolveTelemtInbound(parsedConfig).tag])
         } else if (parsedConfig.inbounds && Array.isArray(parsedConfig.inbounds)) {
           const tags = parsedConfig.inbounds.filter((inbound: any) => typeof inbound.tag === 'string' && inbound.tag.trim() !== '').map((inbound: any) => inbound.tag)
           setInboundTags(tags)
@@ -390,9 +390,9 @@ export default function CoreConfigModal({ isDialogOpen, onOpenChange, form, edit
 
       // The panel's MTProto rules, checked here so the admin sees the problem next to the JSON.
       if (backendType === 'mtproto' && configObj !== null && typeof configObj === 'object' && !Array.isArray(configObj)) {
-        const [firstIssue] = mtprotoConfigIssues(configObj)
+        const [firstIssue] = mtprotoIssues(configObj)
         if (firstIssue) {
-          const message = t(`coreEditor.mtproto.issue.${firstIssue}`)
+          const message = mtprotoIssueText(firstIssue, t)
           form.setError('config', { type: 'manual', message })
           toast.error(message)
           return

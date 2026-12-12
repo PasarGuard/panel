@@ -171,38 +171,9 @@ class XrayConfiguration(BaseSubscription):
             "host": host if host else None,
         }
 
-        extra = {
-            "headers": dict(config.http_headers) if config.http_headers else {},
-            "scMaxEachPostBytes": config.sc_max_each_post_bytes,
-            "scMinPostsIntervalMs": config.sc_min_posts_interval_ms,
-            "xPaddingBytes": config.x_padding_bytes,
-            "xPaddingObfsMode": config.x_padding_obfs_mode,
-            "xPaddingKey": config.x_padding_key,
-            "xPaddingHeader": config.x_padding_header,
-            "xPaddingPlacement": config.x_padding_placement,
-            "xPaddingMethod": config.x_padding_method,
-            "uplinkHTTPMethod": config.uplink_http_method,
-            "sessionIDPlacement": config.session_placement,
-            "sessionIDKey": config.session_key,
-            "sessionIDTable": config.session_id_table,
-            "sessionIDLength": config.session_id_length,
-            "seqPlacement": config.seq_placement,
-            "seqKey": config.seq_key,
-            "uplinkDataPlacement": config.uplink_data_placement,
-            "uplinkDataKey": config.uplink_data_key,
-            "uplinkChunkSize": config.uplink_chunk_size,
-            "noGRPCHeader": config.no_grpc_header,
-            "xmux": config.xmux,
-            "downloadSettings": self._xhttp_download_config(config.download_settings)
-            if config.download_settings
-            else None,
-        }
-
-        if config.random_user_agent:
-            if config.mode in ("stream-one", "stream-up") and not config.no_grpc_header:
-                extra["headers"]["User-Agent"] = choice(self.grpc_user_agent_data)
-            else:
-                extra["headers"]["User-Agent"] = choice(self.user_agent_list)
+        download_settings = self._xhttp_download_config(config.download_settings) if config.download_settings else None
+        extra = self._xhttp_extra(config)
+        extra = {"headers": extra.pop("headers"), **extra, "downloadSettings": download_settings}
 
         xhttp_settings["extra"] = extra
         return self._normalize_and_remove_none_values(xhttp_settings)
@@ -514,17 +485,21 @@ class XrayConfiguration(BaseSubscription):
 
         Read credentials from a ``masque`` mapping in ``settings`` when present,
         otherwise from ``settings`` itself; ``pass`` takes precedence over
-        ``password``. Return ``(main_outbound, extra_outbounds)``. Invalid
-        credentials or DNS values raise ``pydantic.ValidationError``; port
-        conversion errors from outbound construction also propagate.
+        ``password``. If no login is supplied, use the panel user ID, which
+        the node uses as the MASQUE account email. Return ``(main_outbound,
+        extra_outbounds)``. Validation and port conversion errors propagate.
         """
         masque_settings = settings.get("masque")
         if not isinstance(masque_settings, dict):
             masque_settings = settings
 
+        user = masque_settings.get("user", "")
+        if user == "" and (user_id := settings.get("_user_id")) is not None:
+            user = str(user_id)
+
         masque_data = MasqueProtocolData.model_validate(
             {
-                "user": masque_settings.get("user", ""),
+                "user": user,
                 "password": masque_settings.get("pass", masque_settings.get("password", "")),
                 "remote_dns": inbound.masque_remote_dns,
             }
@@ -693,35 +668,3 @@ class XrayConfiguration(BaseSubscription):
                 stream_settings["finalmask"] = finalmask
 
         return stream_settings
-
-    def _select_port(self, port: int | str) -> int:
-        """Select a random port if multiple are provided"""
-        if isinstance(port, str):
-            ports = port.split(",")
-            return int(choice(ports))
-        return port
-
-    @staticmethod
-    def _parse_wireguard_reserved(reserved: str | None) -> list[int] | None:
-        """Parse WireGuard reserved bytes from common persisted string formats."""
-        if not reserved:
-            return None
-
-        raw = reserved.strip()
-        if not raw:
-            return None
-
-        if raw.startswith("[") and raw.endswith("]"):
-            raw = raw[1:-1]
-
-        values: list[int] = []
-        for part in raw.split(","):
-            piece = part.strip()
-            if not piece:
-                continue
-            try:
-                values.append(int(piece))
-            except ValueError:
-                return None
-
-        return values or None

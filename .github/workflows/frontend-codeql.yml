@@ -3,14 +3,18 @@ name: "Frontend CodeQL"
 on:
   push:
     branches:
-      - "*"
+      - "**"
     paths:
       - "dashboard/**"
+      - "app/templates/**/*.html"
+      - ".github/workflows/frontend-codeql.yml"
   pull_request:
     branches:
-      - "*"
+      - "**"
     paths:
       - "dashboard/**"
+      - "app/templates/**/*.html"
+      - ".github/workflows/frontend-codeql.yml"
   schedule:
     - cron: "0 11 * * 3"
 
@@ -38,9 +42,7 @@ jobs:
         uses: github/codeql-action/init@v4.39.5
         with:
           languages: ${{ matrix.language }}
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@v4.39.5
+          build-mode: none
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4.39.5
