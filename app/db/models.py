@@ -124,6 +124,7 @@ class Admin(Base, CreatedAtUTCMixin):
         default=AdminStatus.active,
         server_default="active",
     )
+    expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     last_status_change: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     sub_template: Mapped[str | None] = mapped_column(String(1024), default=None)
     sub_domain: Mapped[str | None] = mapped_column(String(256), default=None)
@@ -135,6 +136,13 @@ class Admin(Base, CreatedAtUTCMixin):
     role_id: Mapped[int] = fk_id_column("admin_roles.id", default=0)
     role: Mapped[AdminRole | None] = relationship(back_populates="admins", init=False, lazy="select")
     permission_overrides: Mapped[dict | None] = mapped_column(PostgresJSONB, default=None)
+
+    @property
+    def has_expired(self) -> bool:
+        deadline = self.expires_at
+        if deadline is None:
+            return False
+        return (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)) <= dt.now(UTC)
 
     @hybrid_property
     def is_disabled(self) -> bool:
@@ -1092,7 +1100,7 @@ class APIKey(Base, CreatedAtUTCMixin):
         """False if the key is disabled, its admin is missing/disabled, has expired, or hit its request limit."""
         if self.status == APIKeyStatus.disabled:
             return False
-        if self.admin is None or self.admin.status == AdminStatus.disabled:
+        if self.admin is None or (self.admin.is_disabled or self.admin.has_expired):
             return False
         return not (self.is_expired or self.is_limited)
 

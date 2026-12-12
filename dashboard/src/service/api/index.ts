@@ -382,6 +382,7 @@ export interface AdminCreate {
   telegram_id?: number | null;
   discord_webhook?: string | null;
   status?: AdminCreateStatus;
+  expires_at?: string | null;
   data_limit?: number | null;
   sub_template?: string | null;
   sub_domain?: string | null;
@@ -468,6 +469,7 @@ export interface AdminDetails {
   used_traffic?: number;
   data_limit?: number | null;
   status?: AdminStatus;
+  expires_at?: string | null;
   sub_template?: string | null;
   lifetime_used_traffic?: number | null;
   note?: string | null;
@@ -490,6 +492,7 @@ export interface AdminModify {
   telegram_id?: number | null;
   discord_webhook?: string | null;
   status?: AdminModifyStatus;
+  expires_at?: string | null;
   data_limit?: number | null;
   sub_template?: string | null;
   sub_domain?: string | null;

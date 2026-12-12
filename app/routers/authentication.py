@@ -270,7 +270,7 @@ async def get_current_for_request(
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if admin.status == AdminStatus.disabled:
+    if admin.is_disabled or admin.has_expired:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="your account has been disabled",
@@ -292,7 +292,7 @@ async def get_current_with_metrics(
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if admin.status == AdminStatus.disabled:
+    if admin.is_disabled or admin.has_expired:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="your account has been disabled",
@@ -366,7 +366,7 @@ async def validate_admin(db: AsyncSession, username: str, password: str) -> Admi
         return AdminValidationResult(
             id=db_admin.id,
             username=db_admin.username,
-            status=db_admin.status,
+            status=AdminStatus.disabled if db_admin.has_expired else db_admin.status,
             hashed_password=db_admin.hashed_password,
         )
 
@@ -410,7 +410,7 @@ async def validate_mini_app_admin(db: AsyncSession, token: str) -> AdminValidati
         return AdminValidationResult(
             id=db_admin.id,
             username=db_admin.username,
-            status=db_admin.status,
+            status=AdminStatus.disabled if db_admin.has_expired else db_admin.status,
             hashed_password=db_admin.hashed_password,
         )
     return None

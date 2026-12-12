@@ -86,6 +86,7 @@ def build_admin_details(
         used_traffic=used_traffic,
         data_limit=db_admin.data_limit,
         status=db_admin.status,
+        expires_at=db_admin.expires_at,
         telegram_id=db_admin.telegram_id,
         discord_webhook=db_admin.discord_webhook,
         sub_domain=db_admin.sub_domain,
@@ -187,6 +188,8 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
     Returns:
         Admin: The updated admin object.
     """
+    if "expires_at" in modified_admin.model_fields_set:
+        db_admin.expires_at = modified_admin.expires_at
     if modified_admin.status is not None and modified_admin.status != db_admin.status:
         db_admin.status = modified_admin.status
         db_admin.last_status_change = datetime.now(UTC)
@@ -604,6 +607,31 @@ async def delete_admin_notification_reminders(
     if above_threshold is not None:
         conditions.append(AdminNotificationReminder.threshold > above_threshold)
     await db.execute(delete(AdminNotificationReminder).where(*conditions))
+
+
+async def get_admins_due_to_expire(db: AsyncSession, now: datetime) -> list[Admin]:
+    stmt = (
+        select(Admin)
+        .options(selectinload(Admin.role))
+        .where(Admin.status != AdminStatus.disabled, Admin.expires_at <= now)
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def disable_expired_admin(db: AsyncSession, admin: Admin, now: datetime) -> bool:
+    # A concurrent edit can extend or clear the deadline after it was selected.
+    result = await db.execute(
+        update(Admin)
+        .where(Admin.id == admin.id, Admin.status == admin.status, Admin.expires_at <= now)
+        .values(status=AdminStatus.disabled, last_status_change=now)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    if not result.rowcount:
+        return False
+
+    await db.refresh(admin, attribute_names=["status", "role"])
+    return True
 
 
 async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
