@@ -585,10 +585,6 @@ function validateXrayCoreConfig(config: Record<string, unknown>) {
   return compatible.ok ? { ...compatible, config } : compatible
 }
 
-export function validateProfileForSave(profile: Profile) {
-  return validateXrayCoreConfig(profileToPersistedConfig(profile))
-}
-
 /**
  * Persist validation: strict-mode Xray compile blockers from xray-config-kit plus core-kit checks on permissive JSON
  * (inbound clients noise filtered out). Warnings and info-level issues do not block save.

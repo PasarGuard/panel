@@ -125,7 +125,6 @@ export const adminFormSchema = z
   })
 
 export type AdminFormValuesInput = z.input<typeof adminFormSchema>
-export type AdminFormValues = z.infer<typeof adminFormSchema>
 
 export const adminPermissionOverridesDefaultValues = {
   max_users: null,

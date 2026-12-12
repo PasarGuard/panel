@@ -18,8 +18,6 @@ import { DATE_PICKER_PREFERENCE_KEY, getDatePickerPreference, type DatePickerPre
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useIsMobile } from '@/hooks/use-mobile'
 
-export type DatePickerMode = 'single' | 'range'
-
 export type DatePickerAlign = 'start' | 'center' | 'end'
 
 export type DatePickerSide = 'top' | 'right' | 'bottom' | 'left'

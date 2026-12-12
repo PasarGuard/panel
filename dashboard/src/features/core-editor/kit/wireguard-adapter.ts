@@ -67,20 +67,6 @@ function draftGenerationIssue(error: unknown): WireGuardValidationIssue {
   }
 }
 
-export function validateWireGuardDraftForSave(draft: WireGuardCoreDraft) {
-  const issues = [...validateWireGuardCoreDraft(draft), ...validateWireGuardMtu(draft.extra)]
-  if (issues.length > 0) {
-    return { ok: false as const, issues }
-  }
-  let config: Record<string, unknown>
-  try {
-    config = draftToPersistedConfig(draft)
-  } catch (error) {
-    return { ok: false as const, issues: [draftGenerationIssue(error)] }
-  }
-  return validateCoreConfig('wg', config)
-}
-
 /** Draft issues + core-kit validation in one step for saves. */
 export function getWireGuardPersistConfig(draft: WireGuardCoreDraft) {
   const issues = [...validateWireGuardCoreDraft(draft), ...validateWireGuardMtu(draft.extra)]
