@@ -1,4 +1,3 @@
-import { CodeEditorPanel } from '@/components/common/code-editor-panel'
 import PageHeader from '@/components/layout/page-header'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -8,13 +7,20 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { MtprotoSettingsForm } from '@/features/core-editor/components/mtproto/mtproto-settings-section'
+import { MtprotoUpstreamsEditor } from '@/features/core-editor/components/mtproto/mtproto-upstreams-editor'
+import { ConfigDiffPanel } from '@/features/core-editor/components/shared/config-diff-panel'
+import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { CoreEditorLayout } from '@/features/core-editor/components/shell/core-editor-layout'
+import { SectionTabStrip, type SectionTabItem } from '@/features/core-editor/components/shell/core-section-sidebar'
 import { carriedCoreName } from '@/features/core-editor/kit/core-kind'
+import { hasMtprotoSettingsIssues, mtprotoSettingsIssues } from '@/features/core-editor/kit/mtproto-settings'
 import {
   applyMtprotoFields,
   emptyMtprotoWebVhost,
   isValidWebBasePath,
-  mtprotoConfigIssues,
+  mtprotoIssueText,
+  mtprotoIssues,
   mtprotoWebDefaults,
   readMtprotoFields,
   type MtprotoConfigIssue,
@@ -28,15 +34,33 @@ import { DEFAULT_MTPROTO_CORE_CONFIG_JSON } from '@/lib/default-mtproto-core-con
 import { cn } from '@/lib/utils'
 import { getGetCoreConfigQueryKey, useCreateCoreConfig, useGetCoreConfig, useModifyCoreConfig } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
-import { ArrowLeft, ExternalLink, Plus, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, ArrowLeft, Braces, ExternalLink, Plus, Send, Settings2, Trash2, Waypoints } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
+import type { JsonValue } from '@pasarguard/xray-config-kit'
 
 type EditorSnapshot = { name: string; text: string }
 
-const WEB_GUIDE_URL = 'https://github.com/PasarGuard/node#web-mode'
+const WEB_GUIDE_URL = 'https://github.com/telemt/telemt/blob/main/docs/WEB/WEB_PROXY.en.md'
+
+type MtprotoTab = 'proxy' | 'settings' | 'upstreams' | 'advanced'
+
+const MTPROTO_TABS: readonly SectionTabItem<MtprotoTab>[] = [
+  { id: 'proxy', labelKey: 'coreEditor.mtproto.tab.proxy', defaultLabel: 'Proxy', icon: Send },
+  { id: 'settings', labelKey: 'coreEditor.mtproto.tab.settings', defaultLabel: 'Settings', icon: Settings2 },
+  { id: 'upstreams', labelKey: 'coreEditor.mtproto.tab.upstreams', defaultLabel: 'Upstreams', icon: Waypoints },
+  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced', icon: Braces },
+]
+
+/** The page header of each tab, as the other core editors show their section's name and purpose. */
+const MTPROTO_TAB_HEADERS: Record<MtprotoTab, { title: string; description: string }> = {
+  proxy: { title: 'coreEditor.section.mtproto', description: 'coreEditor.sectionDesc.mtproto' },
+  settings: { title: 'coreEditor.mtproto.tab.settings', description: 'coreEditor.mtproto.sectionDesc.settings' },
+  upstreams: { title: 'coreEditor.mtproto.tab.upstreams', description: 'coreEditor.mtproto.sectionDesc.upstreams' },
+  advanced: { title: 'coreEditor.section.advanced', description: 'coreEditor.sectionDesc.advanced' },
+}
 
 /** A whole number from a number input, `null` for an empty one, `undefined` while it is not a whole number. */
 function parsePortInput(value: string): number | null | undefined {
@@ -87,6 +111,9 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
   const [restartNodes, setRestartNodes] = useState(true)
   const [saving, setSaving] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
+  const [pendingKind, setPendingKind] = useState<string | null>(null)
+  const [disableWebOpen, setDisableWebOpen] = useState(false)
+  const [showDiff, setShowDiff] = useState(false)
   const [nameSubmitAttempted, setNameSubmitAttempted] = useState(false)
   /** The server snapshot last loaded into the editor (the store page's `serverHydratedConfigJson`). */
   const hydratedFromRef = useRef<EditorSnapshot | null>(serverSnapshot)
@@ -120,12 +147,28 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
 
   const parsedConfig = useMemo(() => parseConfigText(text), [text])
   const fields = useMemo(() => readMtprotoFields(lastValidConfig), [lastValidConfig])
-  const issues = useMemo(() => new Set<MtprotoConfigIssue>(parsedConfig ? mtprotoConfigIssues(parsedConfig) : []), [parsedConfig])
+  const allIssues = useMemo(() => (parsedConfig ? mtprotoIssues(parsedConfig) : []), [parsedConfig])
+  const issues = useMemo(() => new Set<MtprotoConfigIssue>(allIssues.flatMap(issue => (issue.field ? [issue.field] : []))), [allIssues])
+  /** Problems no form field shows, such as keys the node manages; they show above every tab. */
+  const otherIssues = useMemo(() => allIssues.filter(issue => issue.field === null), [allIssues])
+  const settingsIssues = useMemo(() => mtprotoSettingsIssues(parsedConfig ?? {}), [parsedConfig])
   const fieldsDisabled = parsedConfig === null
+  const [activeTab, setActiveTab] = useState<MtprotoTab>('proxy')
+
+  const tabHasIssue = (tab: MtprotoTab): boolean => {
+    if (tab === 'proxy') return issues.size > 0
+    if (tab === 'upstreams') return settingsIssues.upstreams.length > 0
+    if (tab === 'advanced') return fieldsDisabled || otherIssues.length > 0
+    return settingsIssues.settings.length > 0 || settingsIssues.listeners.length > 0
+  }
 
   const changeFields = (patch: Partial<MtprotoFields>) => {
     if (!parsedConfig) return
     updateText(formatConfig(applyMtprotoFields(parsedConfig, { ...readMtprotoFields(parsedConfig), ...patch })))
+  }
+
+  const changeConfig = (next: Record<string, unknown>) => {
+    if (parsedConfig) updateText(formatConfig(next))
   }
 
   const issueText = (issue: MtprotoConfigIssue) => t(`coreEditor.mtproto.issue.${issue}`)
@@ -171,6 +214,14 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
 
   const switchNewCoreKind = (value: string) => {
     if (!isNew || value === 'mtproto') return
+    if (dirty) {
+      setPendingKind(value)
+      return
+    }
+    changeCoreKind(value)
+  }
+
+  const changeCoreKind = (value: string) => {
     setSearchParams(
       prev => {
         const p = new URLSearchParams(prev)
@@ -195,12 +246,24 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
       toast.error(t('coreEditor.mtproto.invalidJson', { defaultValue: 'The config is not valid JSON.' }))
       return
     }
-    const [firstIssue] = mtprotoConfigIssues(config)
+    const [firstIssue] = mtprotoIssues(config)
     if (firstIssue) {
-      toast.error(t(`coreEditor.mtproto.issue.${firstIssue}`))
+      toast.error(mtprotoIssueText(firstIssue, t))
+      setActiveTab(firstIssue.field ? 'proxy' : 'advanced')
       return
     }
-    const data = { name: trimmedName, type: 'mtproto' as const, config, exclude_inbound_tags: [], fallbacks_inbound_tags: [] }
+    const configSettingsIssues = mtprotoSettingsIssues(config)
+    if (hasMtprotoSettingsIssues(configSettingsIssues)) {
+      const tab: MtprotoTab = configSettingsIssues.settings.length > 0 || configSettingsIssues.listeners.length > 0 ? 'settings' : 'upstreams'
+      toast.error(t('coreEditor.mtproto.fixSettings', { defaultValue: 'Fix the highlighted settings before saving.' }))
+      setActiveTab(tab)
+      return
+    }
+    const data = {
+      name: trimmedName,
+      type: 'mtproto' as const,
+      config,
+    }
     setSaving(true)
     try {
       if (coreId === null) {
@@ -228,7 +291,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
     }
   }, [name, text, coreId, restartNodes, createMutation, modifyMutation, navigate, t])
 
-  if (!isNew && (isError || (!isLoading && !coreData))) {
+  if (!isNew && !coreData && (isError || !isLoading)) {
     return (
       <div className="space-y-4 py-8">
         <p className="text-destructive text-sm">{t('coreEditor.loadFailed', { defaultValue: 'Could not load this core.' })}</p>
@@ -258,6 +321,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           type="button"
           variant="ghost"
           size="icon"
+          disabled={saving}
           className={cn('mt-0.5 h-11 w-11 shrink-0 sm:mt-0', dir === 'rtl' && 'rotate-180')}
           onClick={handleBack}
           aria-label={t('back', { defaultValue: 'Back' })}
@@ -268,6 +332,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           <div className="grid max-w-2xl grid-cols-[1fr_auto] items-center gap-2 sm:gap-3">
             <Input
               value={name}
+              disabled={saving}
               onChange={e => {
                 const nextName = e.target.value
                 setName(nextName)
@@ -278,7 +343,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
               placeholder={showNameRequired ? nameRequiredMessage : t('coreConfigModal.namePlaceholder', { defaultValue: 'Core name' })}
               aria-invalid={showNameRequired}
             />
-            <Select value="mtproto" onValueChange={switchNewCoreKind} disabled={!isNew}>
+            <Select value="mtproto" onValueChange={switchNewCoreKind} disabled={!isNew || saving}>
               <SelectTrigger className="h-10 w-28 shrink-0 px-2 sm:w-[180px] sm:px-3" aria-label={t('coreConfigModal.backendType', { defaultValue: 'Backend type' })}>
                 <SelectValue placeholder={t('coreConfigModal.backendType', { defaultValue: 'Type' })} />
               </SelectTrigger>
@@ -296,18 +361,14 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
 
   const issueMessage = (issue: MtprotoConfigIssue) => (issues.has(issue) ? <p className="text-destructive text-xs">{issueText(issue)}</p> : null)
 
-  const main = (
-    <div className="space-y-6">
-      {fieldsDisabled && (
-        <Alert variant="destructive">
-          <AlertDescription>{t('coreEditor.mtproto.invalidJson', { defaultValue: 'The config is not valid JSON.' })}</AlertDescription>
-        </Alert>
-      )}
-      <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2">
-        <div className="space-y-2">
+  const proxyTab = (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 items-start gap-x-4 gap-y-5 sm:grid-cols-2">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="mtproto-inbound-tag">{t('coreEditor.mtproto.inboundTag', { defaultValue: 'Inbound tag' })}</Label>
           <Input
             id="mtproto-inbound-tag"
+            className="h-10"
             dir="ltr"
             disabled={fieldsDisabled}
             value={fields.inboundTag}
@@ -317,10 +378,11 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           <p className="text-muted-foreground text-xs">{t('coreEditor.mtproto.inboundTagHint', { defaultValue: 'Unique across all cores. Hosts and groups refer to it.' })}</p>
           {issueMessage('inboundTag')}
         </div>
-        <div className="space-y-2">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="mtproto-port">{t('coreEditor.mtproto.port', { defaultValue: 'Port' })}</Label>
           <Input
             id="mtproto-port"
+            className="h-10"
             dir="ltr"
             type="number"
             inputMode="numeric"
@@ -338,19 +400,31 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           {issueMessage('port')}
           {issueMessage('listenerPort')}
         </div>
-        <div className="space-y-2 sm:col-span-2">
+        <div className="grid min-w-0 content-start gap-1.5 sm:col-span-2">
           <Label htmlFor="mtproto-tls-domain">{t('coreEditor.mtproto.tlsDomain', { defaultValue: 'TLS domain' })}</Label>
-          <Input id="mtproto-tls-domain" dir="ltr" disabled={fieldsDisabled} value={fields.tlsDomain} isError={issues.has('tlsDomain')} onChange={e => changeFields({ tlsDomain: e.target.value })} />
+          <Input
+            id="mtproto-tls-domain"
+            className="h-10"
+            dir="ltr"
+            disabled={fieldsDisabled}
+            value={fields.tlsDomain}
+            isError={issues.has('tlsDomain')}
+            onChange={e => changeFields({ tlsDomain: e.target.value })}
+          />
           <p className="text-muted-foreground text-xs">
             {t('coreEditor.mtproto.tlsDomainHint', { defaultValue: 'The site fake TLS imitates. Changing it later breaks every ee link already shared.' })}
           </p>
           {issueMessage('tlsDomain')}
         </div>
-        <div className="space-y-2 sm:col-span-2">
+        <div className="grid min-w-0 content-start gap-1.5 sm:col-span-2">
           <Label>{t('coreEditor.mtproto.tlsDomains', { defaultValue: 'Extra fake TLS domains' })}</Label>
+          <p className="text-muted-foreground text-xs">
+            {t('coreEditor.mtproto.tlsDomainsHint', { defaultValue: 'Optional. More sites fake TLS clients can present, next to the TLS domain above.' })}
+          </p>
           {fields.tlsDomains.map((domain, index) => (
             <div key={index} className="flex items-center gap-2">
               <Input
+                className="h-10"
                 dir="ltr"
                 disabled={fieldsDisabled}
                 value={domain}
@@ -370,16 +444,13 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
               </Button>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" disabled={fieldsDisabled} onClick={() => changeTlsDomains([...fields.tlsDomains, ''])}>
+          <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={fieldsDisabled} onClick={() => changeTlsDomains([...fields.tlsDomains, ''])}>
             <Plus className="h-4 w-4" />
             {t('coreEditor.mtproto.tlsDomainsAdd', { defaultValue: 'Add domain' })}
           </Button>
-          <p className="text-muted-foreground text-xs">
-            {t('coreEditor.mtproto.tlsDomainsHint', { defaultValue: 'Optional. More sites fake TLS clients can present, next to the TLS domain above.' })}
-          </p>
           {issueMessage('tlsDomains')}
         </div>
-        <div className="space-y-2 sm:col-span-2">
+        <div className="grid min-w-0 content-start gap-1.5 sm:col-span-2">
           <Label>{t('coreEditor.mtproto.modes', { defaultValue: 'Modes' })}</Label>
           <div className="grid gap-2 sm:grid-cols-3">
             {MODE_SWITCHES.map(mode => (
@@ -407,28 +478,43 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
             checked={fields.web !== null}
             disabled={fieldsDisabled}
             onCheckedChange={checked => {
-              if (parsedConfig) changeFields({ web: checked ? mtprotoWebDefaults(parsedConfig) : null })
+              if (!parsedConfig) return
+              if (checked) changeFields({ web: mtprotoWebDefaults(parsedConfig) })
+              else setDisableWebOpen(true)
             }}
           />
         </div>
-        <div className="text-muted-foreground space-y-1 text-xs">
-          <p>
-            {t('coreEditor.mtproto.webHint', {
-              defaultValue: 'WEB carries MTProto over HTTPS. It needs an HTTPS front (Caddy or nginx) on the server that holds the certificate and forwards to the WEB listener.',
-            })}
-          </p>
-          <p>{t('coreEditor.mtproto.webOneServer', { defaultValue: 'WEB settings are for one server; with several MTProto nodes, use one core per node.' })}</p>
-          <a href={WEB_GUIDE_URL} target="_blank" rel="noreferrer" className="text-primary inline-flex items-center gap-1 hover:underline">
-            {t('coreEditor.mtproto.webGuide', { defaultValue: 'How to set up WEB' })}
-            <ExternalLink className="h-3 w-3" />
-          </a>
+        <div className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <p className="font-medium">{t('coreEditor.mtproto.webSetupWarning', { defaultValue: 'WEB mode requires a public domain and an HTTPS reverse proxy.' })}</p>
+          </div>
+          <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
+            <p>
+              {t('coreEditor.mtproto.webHint', {
+                defaultValue: 'WEB carries MTProto over HTTPS. It needs an HTTPS front (Caddy or nginx) on the server that holds the certificate and forwards to the WEB listener.',
+              })}
+            </p>
+            <p>{t('coreEditor.mtproto.webOneServer', { defaultValue: 'WEB settings are for one server; with several MTProto nodes, use one core per node.' })}</p>
+            <p>
+              {t('coreEditor.mtproto.webDomainExample', {
+                defaultValue:
+                  'Example: point proxy.example.com to your server, then configure its TLS certificate and forward HTTPS traffic to the WEB listener. Replace the example with your own domain.',
+              })}
+            </p>
+            <a href={WEB_GUIDE_URL} target="_blank" rel="noreferrer" className="text-primary inline-flex items-center gap-1 hover:underline">
+              {t('coreEditor.mtproto.webGuide', { defaultValue: 'How to set up WEB' })}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
         </div>
         {fields.web && (
           <>
-            <div className="space-y-2 sm:max-w-xs">
+            <div className="grid min-w-0 content-start gap-1.5 sm:max-w-xs">
               <Label htmlFor="mtproto-web-port">{t('coreEditor.mtproto.webListenerPort', { defaultValue: 'WEB listener port' })}</Label>
               <Input
                 id="mtproto-web-port"
+                className="h-10"
                 dir="ltr"
                 type="number"
                 inputMode="numeric"
@@ -447,16 +533,15 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
               </p>
               {issueMessage('webListener')}
             </div>
-            <div className="space-y-3">
+            <div className="grid content-start gap-3">
               <Label>{t('coreEditor.mtproto.webVhosts', { defaultValue: 'Domains' })}</Label>
               {fields.web.vhosts.map((vhost, index) => (
                 <div key={index} className="grid grid-cols-1 gap-3 rounded-md border p-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <Label htmlFor={`mtproto-web-host-${index}`} className="text-xs font-normal">
-                      {t('coreEditor.mtproto.webHost', { defaultValue: 'Domain' })}
-                    </Label>
+                  <div className="grid min-w-0 content-start gap-1.5">
+                    <Label htmlFor={`mtproto-web-host-${index}`}>{t('coreEditor.mtproto.webHost', { defaultValue: 'Domain' })}</Label>
                     <Input
                       id={`mtproto-web-host-${index}`}
+                      className="h-10"
                       dir="ltr"
                       placeholder="proxy.example.com"
                       disabled={fieldsDisabled}
@@ -464,12 +549,11 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                       onChange={e => changeVhost(index, { host: e.target.value })}
                     />
                   </div>
-                  <div className="space-y-1">
-                    <Label htmlFor={`mtproto-web-path-${index}`} className="text-xs font-normal">
-                      {t('coreEditor.mtproto.webBasePath', { defaultValue: 'Path (optional)' })}
-                    </Label>
+                  <div className="grid min-w-0 content-start gap-1.5">
+                    <Label htmlFor={`mtproto-web-path-${index}`}>{t('coreEditor.mtproto.webBasePath', { defaultValue: 'Path (optional)' })}</Label>
                     <Input
                       id={`mtproto-web-path-${index}`}
+                      className="h-10"
                       dir="ltr"
                       disabled={fieldsDisabled}
                       value={vhost.basePath}
@@ -477,12 +561,11 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                       onChange={e => changeVhost(index, { basePath: e.target.value })}
                     />
                   </div>
-                  <div className="space-y-1">
-                    <Label htmlFor={`mtproto-web-public-${index}`} className="text-xs font-normal">
-                      {t('coreEditor.mtproto.webPublicAddr', { defaultValue: 'Public address' })}
-                    </Label>
+                  <div className="grid min-w-0 content-start gap-1.5">
+                    <Label htmlFor={`mtproto-web-public-${index}`}>{t('coreEditor.mtproto.webPublicAddr', { defaultValue: 'Public address' })}</Label>
                     <Input
                       id={`mtproto-web-public-${index}`}
+                      className="h-10"
                       dir="ltr"
                       placeholder="203.0.113.10:443"
                       disabled={fieldsDisabled}
@@ -491,12 +574,11 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                     />
                     <p className="text-muted-foreground text-xs">{t('coreEditor.mtproto.webPublicAddrHint', { defaultValue: "The server's public IP and port 443." })}</p>
                   </div>
-                  <div className="space-y-1">
-                    <Label htmlFor={`mtproto-web-decoy-${index}`} className="text-xs font-normal">
-                      {t('coreEditor.mtproto.webDecoyUpstream', { defaultValue: 'Decoy site URL' })}
-                    </Label>
+                  <div className="grid min-w-0 content-start gap-1.5">
+                    <Label htmlFor={`mtproto-web-decoy-${index}`}>{t('coreEditor.mtproto.webDecoyUpstream', { defaultValue: 'Decoy site URL' })}</Label>
                     <Input
                       id={`mtproto-web-decoy-${index}`}
+                      className="h-10"
                       dir="ltr"
                       placeholder="http://127.0.0.1:8080"
                       disabled={fieldsDisabled}
@@ -508,10 +590,10 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                     </p>
                   </div>
                   <div className="flex items-end justify-between gap-2 sm:col-span-2">
-                    <div className="w-full max-w-[200px] space-y-1">
-                      <Label className="text-xs font-normal">{t('coreEditor.mtproto.webSecretMode', { defaultValue: 'Secret mode' })}</Label>
+                    <div className="grid w-full max-w-[200px] content-start gap-1.5">
+                      <Label htmlFor={`mtproto-web-secret-${index}`}>{t('coreEditor.mtproto.webSecretMode', { defaultValue: 'Secret mode' })}</Label>
                       <Select value={vhost.secretMode} disabled={fieldsDisabled} onValueChange={value => changeVhost(index, { secretMode: value === 'plain' ? 'plain' : 'dd' })}>
-                        <SelectTrigger aria-label={t('coreEditor.mtproto.webSecretMode', { defaultValue: 'Secret mode' })}>
+                        <SelectTrigger id={`mtproto-web-secret-${index}`} className="h-10 w-full">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -534,7 +616,7 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
                   </div>
                 </div>
               ))}
-              <Button type="button" variant="outline" size="sm" disabled={fieldsDisabled} onClick={addVhost}>
+              <Button type="button" variant="outline" size="sm" className="justify-self-start" disabled={fieldsDisabled} onClick={addVhost}>
                 <Plus className="h-4 w-4" />
                 {t('coreEditor.mtproto.webVhostAdd', { defaultValue: 'Add domain' })}
               </Button>
@@ -544,10 +626,70 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           </>
         )}
       </div>
-      <div className="space-y-2">
-        <Label>{t('coreEditor.mtproto.config', { defaultValue: 'Config (JSON)' })}</Label>
-        <CodeEditorPanel value={text} onChange={updateText} language="json" enableFullscreen />
+    </div>
+  )
+
+  // While the JSON does not parse, the tabs show the last valid config, read-only.
+  const shownConfig = parsedConfig ?? lastValidConfig
+  const tabContent: Record<MtprotoTab, () => ReactNode> = {
+    proxy: () => proxyTab,
+    settings: () => <MtprotoSettingsForm config={shownConfig} issues={settingsIssues} onChange={changeConfig} disabled={fieldsDisabled || saving} />,
+    upstreams: () => <MtprotoUpstreamsEditor config={shownConfig} disabled={fieldsDisabled} issues={settingsIssues.upstreams} onChange={changeConfig} />,
+    advanced: () => (
+      <div className="space-y-4">
+        <div className="border-border bg-muted/15 rounded-lg border p-4 shadow-sm">
+          <div className="flex gap-3 sm:gap-4">
+            <Switch
+              id="mtproto-show-diff"
+              className="mt-0.5 shrink-0"
+              checked={showDiff}
+              onCheckedChange={setShowDiff}
+              disabled={saving || (!parsedConfig && !showDiff)}
+              aria-describedby="mtproto-diff-hint"
+            />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Label htmlFor="mtproto-show-diff" className="block cursor-pointer text-sm leading-snug font-medium">
+                {isNew ? t('coreEditor.mtproto.diffNew', { defaultValue: 'Compare with starting configuration' }) : t('coreEditor.advanced.showDiff', { defaultValue: 'Show diff vs last saved' })}
+              </Label>
+              <p id="mtproto-diff-hint" className="text-muted-foreground text-xs leading-relaxed">
+                {!parsedConfig
+                  ? t('coreEditor.mtproto.diffInvalid', { defaultValue: 'Fix the JSON to compare configurations.' })
+                  : showDiff
+                    ? t('coreEditor.mtproto.diffHint', { defaultValue: 'Green and red lines show additions and removals.' })
+                    : t('coreEditor.mtproto.advancedHint', { defaultValue: 'JSON changes update the form when the configuration is valid.' })}
+              </p>
+            </div>
+          </div>
+        </div>
+        {showDiff && parsedConfig ? (
+          <ConfigDiffPanel before={(baseline ? (parseConfigText(baseline.text) ?? {}) : {}) as JsonValue} after={parsedConfig as JsonValue} />
+        ) : (
+          <JsonCodeEditorPanel value={text} onChange={updateText} readOnly={saving} />
+        )}
       </div>
+    ),
+  }
+
+  const main = (
+    <div className="space-y-6">
+      {fieldsDisabled && (
+        <Alert variant="destructive">
+          <AlertDescription>{t('coreEditor.mtproto.invalidJsonReadOnly', { defaultValue: 'The JSON is invalid. Fix it in Advanced to edit the form.' })}</AlertDescription>
+        </Alert>
+      )}
+      {otherIssues.length > 0 && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p className="font-medium">{t('coreEditor.mtproto.otherIssues', { defaultValue: 'Fix these in the JSON before saving:' })}</p>
+            <ul className="mt-1 list-disc space-y-0.5 ps-5" dir="ltr">
+              {otherIssues.map(issue => (
+                <li key={`${issue.path}:${issue.code}`}>{mtprotoIssueText(issue, t)}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {tabContent[activeTab]()}
     </div>
   )
 
@@ -555,9 +697,18 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <CoreEditorLayout
         header={header}
-        sectionHeader={<PageHeader title="coreEditor.section.mtproto" description="coreEditor.sectionDesc.mtproto" className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />}
+        sectionHeader={
+          <>
+            <PageHeader title={MTPROTO_TAB_HEADERS[activeTab].title} description={MTPROTO_TAB_HEADERS[activeTab].description} className="flex-wrap gap-x-3 gap-y-2 py-2.5 sm:gap-4 sm:py-4 md:pt-6" />
+            <SectionTabStrip items={MTPROTO_TABS.map(tab => ({ ...tab, hasIssue: tabHasIssue(tab.id) }))} active={activeTab} onSelect={setActiveTab} />
+          </>
+        }
         showSectionTabs={false}
-        main={main}
+        main={
+          <fieldset disabled={saving} className="w-full min-w-0">
+            {main}
+          </fieldset>
+        }
         dirty={dirty}
         canSave={isNew || dirty}
         saveLabel={isNew ? t('create', { defaultValue: 'Create' }) : undefined}
@@ -578,6 +729,46 @@ export function MtprotoCoreEditorPage({ coreId }: { coreId: number | null }) {
           <AlertDialogFooter>
             <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDiscardAndLeave}>{t('coreEditor.leave', { defaultValue: 'Leave' })}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog
+        open={pendingKind !== null}
+        onOpenChange={open => {
+          if (!open) setPendingKind(null)
+        }}
+      >
+        <AlertDialogContent dir={dir}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('coreEditor.mtproto.switchKindTitle', { defaultValue: 'Change core type?' })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('coreEditor.mtproto.switchKindDescription', { defaultValue: 'Your MTProto configuration changes will be discarded. The core name will be kept.' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (pendingKind) changeCoreKind(pendingKind)
+                setPendingKind(null)
+              }}
+            >
+              {t('coreEditor.mtproto.switchKindConfirm', { defaultValue: 'Discard and change type' })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={disableWebOpen} onOpenChange={setDisableWebOpen}>
+        <AlertDialogContent dir={dir}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('coreEditor.mtproto.disableWebTitle', { defaultValue: 'Turn off WEB mode?' })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('coreEditor.mtproto.disableWebDescription', { defaultValue: 'This removes the WEB configuration and listeners from this draft. Turning WEB back on will use new defaults.' })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => changeFields({ web: null })}>{t('coreEditor.mtproto.disableWebConfirm', { defaultValue: 'Remove WEB settings' })}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

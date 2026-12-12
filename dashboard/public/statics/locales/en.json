@@ -2210,6 +2210,14 @@
     "proxySettings.generateMtprotoSecret": "Generate MTProto secret",
     "proxySettings.mtprotoGenerated": "MTProto secret generated",
     "proxySettings.mtprotoSecretInvalid": "Must be 32 hex characters",
+    "proxySettings.mtprotoAdTag": "MTProto ad tag",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 hex characters, or empty for the core's ad tag",
+    "proxySettings.mtprotoAdTagInvalid": "Must be empty or 32 hex characters",
+    "proxySettings.mtprotoMaxTcpConns": "MTProto max connections",
+    "proxySettings.mtprotoMaxUniqueIps": "MTProto max IPs",
+    "proxySettings.mtprotoLimitPlaceholder": "Core's default",
+    "proxySettings.mtprotoLimitInvalid": "Must be a whole number from 0 to 4294967295",
+    "proxySettings.mtprotoLimitsHint": "Empty uses the MTProto core's settings. Limits apply on each node separately.",
     "proxySettings.desc": "Configure protocol-specific settings for this user.",
     "selectNode": "Select Node",
     "allNodes": "All Nodes",
@@ -2844,6 +2852,8 @@
       "webHint": "WEB carries MTProto over HTTPS. It needs an HTTPS front (Caddy or nginx) on the server that holds the certificate and forwards to the WEB listener.",
       "webOneServer": "WEB settings are for one server; with several MTProto nodes, use one core per node.",
       "webGuide": "How to set up WEB",
+      "webSetupWarning": "WEB mode requires a public domain and an HTTPS reverse proxy.",
+      "webDomainExample": "Example: point proxy.example.com to your server, then configure its TLS certificate and forward HTTPS traffic to the WEB listener. Replace the example with your own domain.",
       "webListenerPort": "WEB listener port",
       "webListenerPortHint": "The local port the front forwards to. It must differ from the MTProto port.",
       "webVhosts": "Domains",
@@ -2857,6 +2867,21 @@
       "webSecretMode": "Secret mode",
       "webSecretModeDd": "dd (recommended)",
       "webSecretModePlain": "Plain",
+      "adTagTemplateHint": "Use a 32-character tag or a custom variable such as {AD_TAG}. Each admin’s value must resolve to a 32-character hexadecimal tag. A user’s tag takes priority.",
+      "adTagTemplateInvalid": "Enter 32 hexadecimal characters or an uppercase custom variable such as {AD_TAG}.",
+      "settingsGroups": { "connection": "Connection", "traffic": "Traffic and identity", "limits": "User limits" },
+      "advancedHint": "JSON changes update the form when the configuration is valid.",
+      "diffInvalid": "Fix the JSON to compare configurations.",
+      "diffNew": "Compare with starting configuration",
+      "diffHint": "Green and red lines show additions and removals.",
+      "switchKindTitle": "Change core type?",
+      "switchKindDescription": "Your MTProto configuration changes will be discarded. The core name will be kept.",
+      "switchKindConfirm": "Discard and change type",
+      "disableWebTitle": "Turn off WEB mode?",
+      "disableWebDescription": "This removes the WEB configuration and listeners from this draft. Turning WEB back on will use new defaults.",
+      "disableWebConfirm": "Remove WEB settings",
+      "invalidJsonReadOnly": "The JSON is invalid. Fix it in Advanced to edit the form.",
+      "sniActions": { "drop": "Drop", "mask": "Mask", "accept": "Accept", "reject_handshake": "Reject handshake" },
       "config": "Config (JSON)",
       "invalidJson": "The config is not valid JSON.",
       "issue": {
@@ -2869,6 +2894,81 @@
         "webListener": "WEB needs web.enabled and one listener with transport \"web\" on a loopback or private IP, with its own port that differs from the server port.",
         "webBasePath": "Each domain path must be empty or up to 128 characters of Latin letters, digits, \"-\" and \"_\" in parts separated by \"/\", each part starting with a letter or digit, with no \"/\" at the start or end (for example tg or my-app/web).",
         "webVhost": "WEB needs at least one domain, each with a domain name and a decoy URL on a loopback or private IP."
+      },
+      "otherIssues": "Fix these in the JSON before saving:",
+      "tabHasIssues": "Has problems",
+      "fixSettings": "Fix the highlighted settings before saving.",
+      "addEntry": "Add",
+      "listeners": "Listen addresses",
+      "listenersEmpty": "Remove empty addresses or fill them in.",
+      "tab": {
+        "proxy": "Proxy",
+        "settings": "Settings",
+        "upstreams": "Upstreams"
+      },
+      "sectionDesc": {
+        "settings": "telemt settings for every user of this core. The rest are in the JSON.",
+        "upstreams": "How the node reaches Telegram"
+      },
+      "settingIssue": {
+        "type": "This value has the wrong type. Fix it in the JSON.",
+        "range": "Must be a whole number from {{min}} to {{max}}.",
+        "option": "Not one of the allowed values. Pick one from the list.",
+        "pattern": "Must be 32 hex characters."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "Use middle proxy",
+          "ad_tag": "Ad tag"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "Mask non-proxy traffic",
+          "unknown_sni_action": "Unknown SNI action"
+        },
+        "server": {
+          "proxy_protocol": "Accept PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "Max connections per user",
+          "user_max_unique_ips_global_each": "Max IPs per user"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "32 hex characters from @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "No limit",
+          "user_max_unique_ips_global_each": "No limit"
+        }
+      },
+      "upstreams": {
+        "empty": "No upstreams: the node connects to Telegram directly.",
+        "type": "Type",
+        "types": {
+          "direct": "Direct",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "Enabled",
+        "address": "Address (host:port)",
+        "userId": "User ID (optional)",
+        "username": "Username (optional)",
+        "password": "Password (optional)",
+        "url": "Shadowsocks URL",
+        "weight": "Weight",
+        "add": "Add upstream",
+        "issue": {
+          "list": "upstreams must be a list of objects. Fix it in the JSON.",
+          "type": "Pick a type: direct, socks4, socks5 or shadowsocks.",
+          "address": "SOCKS needs an address as host:port.",
+          "url": "Shadowsocks needs a URL starting with ss://.",
+          "weight": "The weight must be a whole number from 0 to 65535."
+        }
       }
     },
     "geodata": {

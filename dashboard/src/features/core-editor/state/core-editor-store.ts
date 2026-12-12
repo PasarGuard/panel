@@ -1,4 +1,4 @@
-import type { CoreKind } from '@pasarguard/core-kit'
+import type { EditorStoreCoreKind } from '@/features/core-editor/kit/core-kind'
 import type { Profile } from '@pasarguard/xray-config-kit'
 import type { WireGuardCoreDraft } from '@pasarguard/wireguard-config-kit'
 import { create } from 'zustand'
@@ -20,7 +20,7 @@ function cloneWg(d: WireGuardCoreDraft): WireGuardCoreDraft {
 }
 
 export interface PersistedSnapshot {
-  kind: CoreKind
+  kind: EditorStoreCoreKind
   coreName: string
   fallbacksInboundTags: string[]
   excludeInboundTags: string[]
@@ -103,7 +103,7 @@ export interface CoreEditorStoreState {
   isNew: boolean
   coreId: number | null
   coreName: string
-  kind: CoreKind
+  kind: EditorStoreCoreKind
   restartNodes: boolean
   fallbacksInboundTags: string[]
   excludeInboundTags: string[]
@@ -121,7 +121,7 @@ export interface CoreEditorStoreState {
   persistedSnapshot: PersistedSnapshot | null
 
   initFromCore: (core: CoreResponse, options?: { preserveNavigation?: boolean }) => void
-  initNew: (kind: CoreKind, name?: string) => void
+  initNew: (kind: EditorStoreCoreKind, name?: string) => void
   reset: () => void
   setCoreName: (name: string) => void
   setActiveSection: (s: XrayCoreSection | WgCoreSection) => void
@@ -134,13 +134,13 @@ export interface CoreEditorStoreState {
   updateWgDraft: (updater: (d: WireGuardCoreDraft) => WireGuardCoreDraft) => void
   markClean: () => void
   discardDraft: () => void
-  switchKind: (nextKind: CoreKind) => void
+  switchKind: (nextKind: EditorStoreCoreKind) => void
   setMonacoJson: (json: string, opts?: { dirty?: boolean }) => void
   syncMonacoFromDraft: () => void
   applyMonacoJson: () => { ok: true } | { ok: false; error: string }
 }
 
-const defaultSection = (kind: CoreKind): XrayCoreSection | WgCoreSection => (kind === 'wg' ? 'interface' : 'inbounds')
+const defaultSection = (kind: EditorStoreCoreKind): XrayCoreSection | WgCoreSection => (kind === 'wg' ? 'interface' : 'inbounds')
 
 export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
   hydrated: false,
