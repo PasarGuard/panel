@@ -2,8 +2,7 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime as dt
 from typing import Literal
 
-from sqlalchemy import and_, case, cast, delete, func, insert, or_, select, text, true, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import and_, case, delete, func, insert, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
@@ -18,7 +17,7 @@ from app.db.models import (
     users_groups_association,
 )
 from app.models.group import BulkGroup
-from app.models.user import BulkUser, BulkUserFilter, BulkUsersProxy
+from app.models.user import BulkUser, BulkUserFilter
 
 from .general import get_datetime_add_expression
 from .user import _build_user_select_stmt, _explicit_ids
@@ -333,11 +332,6 @@ async def count_bulk_datalimit_targets(db: AsyncSession, bulk_model: BulkUser) -
     ).scalar_one_or_none() or 0
 
 
-async def count_bulk_proxy_targets(db: AsyncSession, bulk_model: BulkUsersProxy) -> int:
-    final_filter = _create_final_filter(bulk_model)
-    return (await db.execute(select(func.count(User.id)).where(final_filter))).scalar_one_or_none() or 0
-
-
 async def count_bulk_group_scope(db: AsyncSession, bulk_model: BulkGroup, scope_admin_id: int | None = None) -> int:
     final_filter = _create_group_filter(bulk_model, scope_admin_id)
     return (await db.execute(select(func.count(User.id)).where(final_filter))).scalar_one_or_none() or 0
@@ -472,52 +466,3 @@ async def update_users_datalimit(
         users = await _reload_group_users(db, status_changed_user_ids)
         return users, count_effctive_users
     return [], count_effctive_users
-
-
-async def update_users_proxy_settings(
-    db: AsyncSession, bulk_model: BulkUsersProxy
-) -> tuple[list, int] | tuple[list[User], int]:
-    """
-    Bulk update the `proxy_settings` JSON field for users and return updated rows.
-    """
-    final_filter = _create_final_filter(bulk_model)
-
-    # Capture target IDs without materializing users before the update.
-    select_stmt = select(User.id).where(final_filter)
-    result = await db.execute(select_stmt)
-    updated_user_ids = result.scalars().all()
-    count_effctive_users = len(updated_user_ids)
-
-    if not updated_user_ids:
-        return [], count_effctive_users
-
-    dialect = db.bind.dialect.name
-
-    # Prepare the update statement
-    if dialect == "postgresql":
-        proxy_settings_expr = cast(User.proxy_settings, JSONB)
-        if bulk_model.method is not None:
-            proxy_settings_expr = func.jsonb_set(
-                proxy_settings_expr,
-                text("'{shadowsocks,method}'"),
-                cast(f"{bulk_model.method.value}", JSONB),
-                True,
-            )
-    else:
-        proxy_settings_expr = User.proxy_settings
-        if bulk_model.method is not None:
-            proxy_settings_expr = func.json_set(
-                proxy_settings_expr, "$.shadowsocks.method", f"{bulk_model.method.value}"
-            )
-
-    # Perform the update
-    update_stmt = update(User).where(final_filter).values(proxy_settings=proxy_settings_expr)
-    await db.execute(update_stmt)
-    await db.commit()
-
-    # Reload the captured targets and preserve their original selection order.
-    refreshed_users = await _reload_group_users(db, updated_user_ids)
-    refreshed_users_map = {user.id: user for user in refreshed_users}
-    ordered_refreshed_users = [refreshed_users_map[uid] for uid in updated_user_ids if uid in refreshed_users_map]
-
-    return ordered_refreshed_users, count_effctive_users

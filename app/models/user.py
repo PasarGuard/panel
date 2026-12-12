@@ -6,7 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, UserStatus
 from app.models.admin import AdminBase, AdminContactInfo
-from app.models.proxy import ProxyTable, ShadowsocksMethods
+from app.models.proxy import ProxyTable
 from app.models.stats import Period, PeriodStartStat, StatList
 from app.utils.helpers import fix_datetime_timezone
 
@@ -461,10 +461,6 @@ class BulkUserFilter(BaseModel):
 
 class BulkUser(BulkUserFilter):
     amount: int
-
-
-class BulkUsersProxy(BulkUserFilter):
-    method: ShadowsocksMethods | None = Field(default=None)
 
 
 class BulkOperationDryRunResponse(BaseModel):

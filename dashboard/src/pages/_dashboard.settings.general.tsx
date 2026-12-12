@@ -7,8 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { DEFAULT_SHADOWSOCKS_METHOD } from '@/constants/Proxies'
-import { type General as GeneralSettingsResponse, OnHoldTimeoutAction, ShadowsocksMethods, useGetGeneralSettings, useReconnectAllNode } from '@/service/api'
+import { type General as GeneralSettingsResponse, OnHoldTimeoutAction, useGetGeneralSettings, useReconnectAllNode } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2, RefreshCcw } from 'lucide-react'
@@ -21,7 +20,6 @@ import { useSettingsContext } from './_dashboard.settings'
 
 // general settings validation schema
 const generalSettingsSchema = z.object({
-  default_method: z.string().default(''),
   on_hold_timeout_action: z.nativeEnum(OnHoldTimeoutAction).default(OnHoldTimeoutAction.activate),
   usage: z.object({
     record_node_usage: z.boolean(),
@@ -41,7 +39,6 @@ const generalSettingsSchema = z.object({
 type GeneralSettingsFormInput = z.input<typeof generalSettingsSchema>
 
 const DEFAULT_GENERAL_FORM_VALUES: GeneralSettingsFormInput = {
-  default_method: '',
   on_hold_timeout_action: OnHoldTimeoutAction.activate,
   usage: {
     record_node_usage: true,
@@ -61,7 +58,6 @@ const DEFAULT_GENERAL_FORM_VALUES: GeneralSettingsFormInput = {
 function toGeneralFormValues(settings?: GeneralSettingsResponse): GeneralSettingsFormInput {
   if (!settings) return DEFAULT_GENERAL_FORM_VALUES
   return {
-    default_method: settings.default_method || DEFAULT_SHADOWSOCKS_METHOD,
     on_hold_timeout_action: settings.on_hold_timeout_action || OnHoldTimeoutAction.activate,
     usage: { ...DEFAULT_GENERAL_FORM_VALUES.usage, ...settings.usage },
     node_health: { ...DEFAULT_GENERAL_FORM_VALUES.node_health, ...settings.node_health },
@@ -91,7 +87,6 @@ export default function General() {
       // Filter out empty values and prepare the payload
       const filteredData: any = {
         general: {
-          default_method: data.default_method || DEFAULT_SHADOWSOCKS_METHOD,
           on_hold_timeout_action: data.on_hold_timeout_action || OnHoldTimeoutAction.activate,
           usage: data.usage,
           node_health: data.node_health,
@@ -241,35 +236,6 @@ export default function General() {
           <div className="mb-4 sm:mb-6 lg:mb-8">
             {/* General Settings */}
             <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
-              <FormField
-                control={form.control}
-                name="default_method"
-                render={({ field }) => (
-                  <FormItem className="space-y-2">
-                    <FormLabel className="flex items-center gap-2 text-xs font-medium sm:text-sm">{t('settings.general.defaultMethod.title')}</FormLabel>
-                    <FormControl>
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger className="text-xs sm:text-sm">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Object.values(ShadowsocksMethods)
-                            .filter(Boolean)
-                            .map(flow => {
-                              return (
-                                <SelectItem value={flow} key={flow} className="text-xs sm:text-sm">
-                                  {flow}
-                                </SelectItem>
-                              )
-                            })}
-                        </SelectContent>
-                      </Select>
-                    </FormControl>
-                    <FormDescription className="text-muted-foreground text-xs sm:text-sm">{t('settings.general.defaultMethod.description')}</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
               <FormField
                 control={form.control}
                 name="on_hold_timeout_action"

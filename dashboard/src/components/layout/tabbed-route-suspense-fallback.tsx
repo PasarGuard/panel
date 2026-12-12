@@ -15,7 +15,6 @@ import {
   FileUser,
   Group,
   ListTodo,
-  Lock,
   Logs,
   LucideIcon,
   Network,
@@ -55,7 +54,6 @@ const BULK_SUDO_TABS: TabDef[] = [
   { id: 'groups', labelKey: 'bulk.groups', icon: Group, url: '/bulk/groups' },
   { id: 'expire', labelKey: 'bulk.expireDate', icon: Calendar, url: '/bulk/expire' },
   { id: 'data', labelKey: 'bulk.dataLimit', icon: ArrowUpDown, url: '/bulk/data' },
-  { id: 'proxy', labelKey: 'bulk.proxySettings', icon: Lock, url: '/bulk/proxy' },
 ]
 
 const BULK_NON_SUDO_TABS: TabDef[] = [{ id: 'create', labelKey: 'bulk.createUsers', icon: UserPlus, url: '/bulk' }]
@@ -105,7 +103,6 @@ function bulkHeader(pathname: string): { title: string; description: string } {
     '/bulk/groups': { title: 'bulk.groups', description: 'bulk.groupsDesc' },
     '/bulk/expire': { title: 'bulk.expireDate', description: 'bulk.expireDateDesc' },
     '/bulk/data': { title: 'bulk.dataLimit', description: 'bulk.dataLimitDesc' },
-    '/bulk/proxy': { title: 'bulk.proxySettings', description: 'bulk.proxySettingsDesc' },
   }
   return pathToHeader[pathname] ?? pathToHeader['/bulk']!
 }

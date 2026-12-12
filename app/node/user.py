@@ -122,9 +122,7 @@ def _serialize_user_for_node(
     if ProxyProtocol.trojan in allowed_protocols:
         proxy_kwargs["trojan_password"] = user_settings.get("trojan", {}).get("password")
     if ProxyProtocol.shadowsocks in allowed_protocols:
-        shadowsocks_settings = user_settings.get("shadowsocks", {})
-        proxy_kwargs["shadowsocks_password"] = shadowsocks_settings.get("password")
-        proxy_kwargs["shadowsocks_method"] = shadowsocks_settings.get("method")
+        proxy_kwargs["shadowsocks_password"] = user_settings.get("shadowsocks", {}).get("password")
     if ProxyProtocol.wireguard in allowed_protocols:
         wireguard_settings = user_settings.get("wireguard", {})
         proxy_kwargs["wireguard_public_key"] = wireguard_settings.get("public_key")

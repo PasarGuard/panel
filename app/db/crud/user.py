@@ -1,6 +1,5 @@
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -1480,9 +1479,6 @@ async def bulk_reset_user_data_usage(
 
 def build_revoked_proxy_settings(db_user: User) -> dict:
     proxy_settings = ProxyTable()
-    proxy_settings.shadowsocks.method = db_user.proxy_settings.get("shadowsocks", {}).get(
-        "method", "chacha20-ietf-poly1305"
-    )
     proxy_settings.wireguard.peer_ips = db_user.proxy_settings.get("wireguard", {}).get("peer_ips", []) or []
     # Revoke rotates only the MTProto secret (left None here, assigned on the write path); keep the policy fields.
     mtproto = db_user.proxy_settings.get("mtproto")
@@ -1541,14 +1537,6 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
                 else None
             )
 
-        if db_user.next_plan.user_template.extra_settings:
-            proxy_settings = deepcopy(db_user.proxy_settings)
-            proxy_settings["shadowsocks"]["method"] = (
-                db_user.next_plan.user_template.extra_settings["method"]
-                if db_user.next_plan.user_template.extra_settings["method"]
-                else "chacha20-ietf-poly1305"
-            )
-            db_user.proxy_settings = proxy_settings
         db_user.data_limit_reset_strategy = db_user.next_plan.user_template.data_limit_reset_strategy
 
     await _reset_users_traffic_and_log(db, [db_user.id], clean_chart_data=clean_chart_data)
