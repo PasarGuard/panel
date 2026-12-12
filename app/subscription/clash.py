@@ -587,7 +587,7 @@ class ClashConfiguration(BaseSubscription):
             "network": inbound.network,
             "udp": True,
             "password": settings["password"],
-            "cipher": settings["method"],
+            "cipher": inbound.method,
         }
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
             node["plugin"] = "obfs"
@@ -736,13 +736,7 @@ class ClashMetaConfiguration(ClashConfiguration):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks node with 2022 support"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            inbound.password,
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         node = {
             "name": remark,

@@ -98,7 +98,7 @@ def parse_share_link(link: str) -> tuple[str, SubscriptionInboundData, dict, dic
                 method, _, password = (unquote(part) for part in userinfo.partition(":"))
             else:
                 method, _, password = _b64decode_text(unquote(userinfo)).partition(":")
-            settings = {"method": method, "password": password}
+            settings = {"password": password}
         else:
             settings = {"id" if scheme == "vless" else "password": unquote(userinfo)}
     else:
@@ -170,6 +170,7 @@ def parse_share_link(link: str) -> tuple[str, SubscriptionInboundData, dict, dic
         transport_config=transport,
         encryption=params.get("encryption") or "none",
         inbound_flow=params.get("flow", ""),
+        method=method if protocol == "shadowsocks" else "",
         fragment_settings=_fragment_settings(params.get("fragment", "")),
         finalmask=_finalmask(params.get("fm", "")),
         finalmask_link=params.get("fm") or None,

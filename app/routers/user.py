@@ -18,7 +18,6 @@ from app.models.user import (
     BulkUsersApplyTemplate,
     BulkUsersCreateResponse,
     BulkUsersFromTemplate,
-    BulkUsersProxy,
     BulkUsersSelection,
     BulkUsersSetOwner,
     CreateUserFromTemplate,
@@ -837,14 +836,3 @@ async def bulk_modify_users_datalimit(
     - **expire_before**: Optional UTC datetime to filter users whose expire date is on or before this date
     """
     return await user_operator.bulk_modify_datalimit(db, bulk_model, admin)
-
-
-@router.post(
-    "s/bulk/proxy_settings", summary="Bulk modify users proxy settings", response_description="Success confirmation"
-)
-async def bulk_modify_users_proxy_settings(
-    bulk_model: BulkUsersProxy,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_scope_all("users", "update")),
-):
-    return await user_operator.bulk_modify_proxy_settings(db, bulk_model)

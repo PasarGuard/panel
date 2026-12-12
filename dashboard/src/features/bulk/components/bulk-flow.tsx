@@ -5,12 +5,10 @@ import {
   useGetGroupsSimple,
   useGetUsersSimple,
   useGetAdminsSimple,
-  useBulkModifyUsersProxySettings,
   useBulkModifyUsersDatalimit,
   useBulkModifyUsersExpire,
   useBulkAddGroupsToUsers,
   useBulkRemoveUsersFromGroups,
-  ShadowsocksMethods,
   UserStatus,
 } from '@/service/api'
 import { Button } from '@/components/ui/button'
@@ -41,7 +39,7 @@ import { endOfDay, startOfDay } from 'date-fns'
 
 const PAGE_SIZE = 50
 
-type BulkOperationType = 'proxy' | 'data' | 'expire' | 'groups'
+type BulkOperationType = 'data' | 'expire' | 'groups'
 type ExpiryUnit = TimeUnit
 
 interface BulkFlowProps {
@@ -57,7 +55,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
 
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1)
 
-  const [selectedMethod, setSelectedMethod] = useState<ShadowsocksMethods | undefined>(undefined)
 
   const [dataLimit, setDataLimit] = useState<number | undefined>(undefined)
   const [dataOperation, setDataOperation] = useState<'add' | 'subtract'>('add')
@@ -129,7 +126,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
       return group.name.toLowerCase().includes(debouncedHasGroupSearch.toLowerCase())
     }) || []
 
-  const proxyMutation = useBulkModifyUsersProxySettings()
   const dataMutation = useBulkModifyUsersDatalimit()
   const expireMutation = useBulkModifyUsersExpire()
   const addGroupsMutation = useBulkAddGroupsToUsers()
@@ -146,9 +142,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
   const canProceedToNext = () => {
     switch (currentStep) {
       case 1:
-        if (operationType === 'proxy') {
-          return selectedMethod
-        }
         if (operationType === 'groups') {
           return selectedGroups.length > 0
         }
@@ -161,8 +154,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
         return true
       case 2:
         switch (operationType) {
-          case 'proxy':
-            return selectedMethod
           case 'data':
             return dataLimit !== undefined
           case 'expire':
@@ -196,7 +187,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
   const [pendingBulkAction, setPendingBulkAction] = useState<'preview' | 'apply' | null>(null)
 
   const isCurrentBulkMutationPending =
-    (operationType === 'proxy' && proxyMutation.isPending) ||
     (operationType === 'data' && dataMutation.isPending) ||
     (operationType === 'expire' && expireMutation.isPending) ||
     (operationType === 'groups' && (groupsOperation === 'add' ? addGroupsMutation.isPending : removeGroupsMutation.isPending))
@@ -212,192 +202,66 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
     })
   }
 
-  const confirmApply = () => {
-    const basePayload = {
-      group_ids: selectedGroups.length ? selectedGroups : [],
-      users: selectedUsers.length ? selectedUsers : [],
-      admins: selectedAdmins.length ? selectedAdmins : [],
+  const runBulkOperation = (preview: boolean) => {
+    const targets = { group_ids: selectedGroups, users: selectedUsers, admins: selectedAdmins, dry_run: preview }
+    if (operationType === 'groups') {
+      const mutation = groupsOperation === 'add' ? addGroupsMutation : removeGroupsMutation
+      return mutation.mutateAsync({ data: { ...targets, has_group_ids: selectedHasGroups, has_no_group: hasNoGroup } })
     }
-    const statusPayload = selectedStatuses.length ? { status: selectedStatuses } : {}
 
-    const payload = (() => {
-      switch (operationType) {
-        case 'proxy':
-          return {
-            ...basePayload,
-            method: selectedMethod,
-            dry_run: false,
-          }
-        case 'data':
-          const dataLimitBytes = gbToBytes(dataLimit!)
-          return {
-            ...basePayload,
-            ...statusPayload,
-            ...expireDatePayload,
-            amount: dataOperation === 'subtract' ? -dataLimitBytes! : dataLimitBytes,
-            dry_run: false,
-          }
-        case 'expire':
-          return {
-            ...basePayload,
-            ...statusPayload,
-            ...expireDatePayload,
-            amount: expireOperation === 'subtract' ? -expireSeconds! : expireSeconds,
-            dry_run: false,
-          }
-        case 'groups':
-          return {
-            group_ids: selectedGroups,
-            has_group_ids: selectedHasGroups.length > 0 ? selectedHasGroups : [],
-            has_no_group: hasNoGroup,
-            users: selectedUsers.length ? selectedUsers : [],
-            admins: selectedAdmins.length ? selectedAdmins : [],
-            dry_run: false,
-          }
-        default:
-          return basePayload
-      }
-    })()
-
-    const mutation = (() => {
-      switch (operationType) {
-        case 'proxy':
-          return proxyMutation
-        case 'data':
-          return dataMutation
-        case 'expire':
-          return expireMutation
-        case 'groups':
-          return groupsOperation === 'add' ? addGroupsMutation : removeGroupsMutation
-        default:
-          return proxyMutation
-      }
-    })()
-
-    setPendingBulkAction('apply')
-
-    mutation.mutate(
-      { data: payload as any },
-      {
-        onSuccess: response => {
-          const detail = typeof response === 'object' && response && 'detail' in response ? response.detail : undefined
-          let description = ''
-          if (detail) {
-            description = typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)
-          } else if (typeof response === 'string') {
-            description = response
-          } else if (response && Object.keys(response).length > 0) {
-            description = JSON.stringify(response, null, 2)
-          } else {
-            description = 'Operation completed successfully'
-          }
-          toast.success(t('operationSuccess', { defaultValue: 'Operation successful!' }), { description })
-
-          setCurrentStep(1)
-          setSelectedMethod(undefined)
-          setDataLimit(undefined)
-          setExpireSeconds(undefined)
-          setExpireAmount(undefined)
-          setSelectedGroups([])
-          setSelectedUsers([])
-          setSelectedAdmins([])
-          setSelectedHasGroups([])
-          setHasNoGroup(false)
-          setSelectedStatuses([])
-          setExpiredAfter(undefined)
-          setExpiredBefore(undefined)
-          setShowConfirmDialog(false)
-        },
-        onError: error => {
-          toast.error(t('operationFailed', { defaultValue: 'Operation failed!' }), {
-            description: error?.message || JSON.stringify(error, null, 2),
-          })
-          setShowConfirmDialog(false)
-        },
-        onSettled: () => setPendingBulkAction(null),
-      },
-    )
+    const filters = { ...targets, ...expireDatePayload, status: selectedStatuses.length ? selectedStatuses : undefined }
+    if (operationType === 'data') {
+      const bytes = gbToBytes(dataLimit!)!
+      return dataMutation.mutateAsync({ data: { ...filters, amount: dataOperation === 'subtract' ? -bytes : bytes } })
+    }
+    return expireMutation.mutateAsync({ data: { ...filters, amount: expireOperation === 'subtract' ? -expireSeconds! : expireSeconds! } })
   }
 
-  const handlePreview = () => {
-    const basePayload = {
-      group_ids: selectedGroups.length ? selectedGroups : [],
-      users: selectedUsers.length ? selectedUsers : [],
-      admins: selectedAdmins.length ? selectedAdmins : [],
+  const submitBulkOperation = async (action: 'preview' | 'apply') => {
+    setPendingBulkAction(action)
+    try {
+      const response = await runBulkOperation(action === 'preview')
+      if (action === 'preview') {
+        toast.success(t('bulk.previewTitle', { defaultValue: 'Preview' }), {
+          description: bulkPreviewDescription(response) || t('bulk.previewNoCount', { defaultValue: 'Dry run completed.' }),
+        })
+        return
+      }
+
+      const detail = typeof response === 'object' && response && 'detail' in response ? response.detail : undefined
+      let description = ''
+      if (detail) {
+        description = typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)
+      } else if (typeof response === 'string') {
+        description = response
+      } else if (response && Object.keys(response).length > 0) {
+        description = JSON.stringify(response, null, 2)
+      } else {
+        description = 'Operation completed successfully'
+      }
+      toast.success(t('operationSuccess', { defaultValue: 'Operation successful!' }), { description })
+
+      setCurrentStep(1)
+      setDataLimit(undefined)
+      setExpireSeconds(undefined)
+      setExpireAmount(undefined)
+      setSelectedGroups([])
+      setSelectedUsers([])
+      setSelectedAdmins([])
+      setSelectedHasGroups([])
+      setHasNoGroup(false)
+      setSelectedStatuses([])
+      setExpiredAfter(undefined)
+      setExpiredBefore(undefined)
+      setShowConfirmDialog(false)
+    } catch (error) {
+      toast.error(t('operationFailed', { defaultValue: 'Operation failed!' }), {
+        description: error instanceof Error ? error.message : JSON.stringify(error, null, 2),
+      })
+      if (action === 'apply') setShowConfirmDialog(false)
+    } finally {
+      setPendingBulkAction(null)
     }
-    const statusPayload = selectedStatuses.length ? { status: selectedStatuses } : {}
-
-    const payload = (() => {
-      switch (operationType) {
-        case 'proxy':
-          return {
-            ...basePayload,
-            method: selectedMethod,
-            dry_run: true,
-          }
-        case 'data': {
-          const dataLimitBytes = gbToBytes(dataLimit!)
-          return {
-            ...basePayload,
-            ...statusPayload,
-            ...expireDatePayload,
-            amount: dataOperation === 'subtract' ? -dataLimitBytes! : dataLimitBytes,
-            dry_run: true,
-          }
-        }
-        case 'expire':
-          return {
-            ...basePayload,
-            ...statusPayload,
-            ...expireDatePayload,
-            amount: expireOperation === 'subtract' ? -expireSeconds! : expireSeconds,
-            dry_run: true,
-          }
-        case 'groups':
-          return {
-            group_ids: selectedGroups,
-            has_group_ids: selectedHasGroups.length > 0 ? selectedHasGroups : [],
-            has_no_group: hasNoGroup,
-            users: selectedUsers.length ? selectedUsers : [],
-            admins: selectedAdmins.length ? selectedAdmins : [],
-            dry_run: true,
-          }
-      }
-    })()
-
-    const mutation = (() => {
-      switch (operationType) {
-        case 'proxy':
-          return proxyMutation
-        case 'data':
-          return dataMutation
-        case 'expire':
-          return expireMutation
-        case 'groups':
-          return groupsOperation === 'add' ? addGroupsMutation : removeGroupsMutation
-        default:
-          return proxyMutation
-      }
-    })()
-
-    setPendingBulkAction('preview')
-    mutation.mutate(
-      { data: payload as any },
-      {
-        onSuccess: response => {
-          const description = bulkPreviewDescription(response)
-          toast.success(t('bulk.previewTitle', { defaultValue: 'Preview' }), {
-            description: description || t('bulk.previewNoCount', { defaultValue: 'Dry run completed.' }),
-          })
-        },
-        onError: error => {
-          toast.error(t('operationFailed', { defaultValue: 'Operation failed!' }), {
-            description: error?.message || JSON.stringify(error, null, 2),
-          })
-        },
-        onSettled: () => setPendingBulkAction(null),
-      },
-    )
   }
 
   // For groups operation, groups are the operation target, not user targets
@@ -476,31 +340,6 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
         <CardContent className="p-3 sm:p-4 md:p-6">
           {currentStep === 1 && (
             <div className="space-y-3 sm:space-y-4">
-              {operationType === 'proxy' && (
-                <div className="space-y-3 sm:space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="method" className="flex items-center gap-1.5 text-sm font-medium">
-                        <Settings className="text-muted-foreground h-3.5 w-3.5" />
-                        {t('bulk.methodLabel', { defaultValue: 'Method' })}
-                      </Label>
-                      <Select value={selectedMethod || ''} onValueChange={value => setSelectedMethod(value as ShadowsocksMethods)}>
-                        <SelectTrigger>
-                          <SelectValue placeholder={t('bulk.selectMethodPlaceholder', { defaultValue: 'Select method' })} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Object.values(ShadowsocksMethods).map(method => (
-                            <SelectItem key={method} value={method}>
-                              {method}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                </div>
-              )}
-
               {operationType === 'data' && (
                 <div className="space-y-3 sm:space-y-4">
                   <div className="space-y-2">
@@ -918,19 +757,11 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">{t('bulk.operationType', { defaultValue: 'Operation Type' })}:</span>
                     <Badge variant="secondary">
-                      {operationType === 'proxy' && t('bulk.proxySettings')}
                       {operationType === 'data' && t('bulk.dataLimit')}
                       {operationType === 'expire' && t('bulk.expireDate')}
                       {operationType === 'groups' && t('bulk.groups')}
                     </Badge>
                   </div>
-
-                  {operationType === 'proxy' && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">{t('bulk.settings', { defaultValue: 'Settings' })}:</span>
-                      <span>{selectedMethod || t('none')}</span>
-                    </div>
-                  )}
 
                   {operationType === 'data' && dataLimit && (
                     <div className="flex items-center justify-between">
@@ -1052,7 +883,7 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
             <LoaderButton
               type="button"
               variant="outline"
-              onClick={handlePreview}
+              onClick={() => submitBulkOperation('preview')}
               disabled={!canProceedToNext() || isCurrentBulkMutationPending}
               isLoading={pendingBulkAction === 'preview'}
               loadingText={t('bulk.previewing', { defaultValue: 'Previewing…' })}
@@ -1097,10 +928,10 @@ export default function BulkFlow({ operationType }: BulkFlowProps) {
           <AlertDialogFooter>
             <AlertDialogCancel>{t('cancel', { defaultValue: 'Cancel' })}</AlertDialogCancel>
             <AlertDialogAction
-              onClick={confirmApply}
-              disabled={proxyMutation.isPending || dataMutation.isPending || expireMutation.isPending || addGroupsMutation.isPending || removeGroupsMutation.isPending}
+              onClick={() => submitBulkOperation('apply')}
+              disabled={dataMutation.isPending || expireMutation.isPending || addGroupsMutation.isPending || removeGroupsMutation.isPending}
             >
-              {proxyMutation.isPending || dataMutation.isPending || expireMutation.isPending || addGroupsMutation.isPending || removeGroupsMutation.isPending
+              {dataMutation.isPending || expireMutation.isPending || addGroupsMutation.isPending || removeGroupsMutation.isPending
                 ? t('applying', { defaultValue: 'Applying...' })
                 : t('confirm', { defaultValue: 'Confirm' })}
             </AlertDialogAction>

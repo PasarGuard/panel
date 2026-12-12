@@ -25,8 +25,6 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
 import {
-  getGeneralSettings,
-  getGetGeneralSettingsQueryKey,
   getGetGroupsSimpleQueryKey,
   modifyUserById,
   setUserDisabledById,
@@ -48,7 +46,7 @@ import { invalidateUserMetricsQueries, upsertUserInUsersCache } from '@/utils/us
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarClock,
   CalendarPlus,
@@ -542,13 +540,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       },
     },
   )
-
-  const { data: generalSettings } = useQuery({
-    queryKey: getGetGeneralSettingsQueryKey(),
-    queryFn: () => getGeneralSettings(),
-    enabled: isDialogOpen,
-    refetchOnMount: true,
-  })
 
   const syncUserCacheFromApiResponse = (user: UserResponse, options?: { allowInsert?: boolean; notifySuccessCallback?: boolean }) => {
     upsertUserInUsersCache(queryClient, user, { allowInsert: options?.allowInsert ?? false })
@@ -1324,9 +1315,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
             {} as Record<string, unknown>,
           )
 
-          if (protocol === 'shadowsocks' && !cleanedProtocolSettings.method) {
-            delete cleanedProtocolSettings.method
-          }
 
           if (Object.keys(cleanedProtocolSettings).length > 0) {
             acc[protocol] = cleanedProtocolSettings
@@ -1452,16 +1440,9 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       if (!editingUser) {
         form.setValue('proxy_settings', undefined)
         form.setValue('data_limit', 0)
-        if (generalSettings) {
-          const validMethods = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-poly1305'] as const
-          const method = validMethods.find(m => m === generalSettings.default_method)
-          if (method) {
-            form.setValue('proxy_settings.shadowsocks.method', method)
-          }
-        }
       }
     }
-  }, [isDialogOpen, editingUser, generalSettings, form])
+  }, [isDialogOpen, editingUser, form])
 
   const actionsMenu = editingUser && (
     <DropdownMenu modal={false} open={isActionsMenuOpen} onOpenChange={setActionsMenuOpen}>
@@ -2090,38 +2071,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                                       <RefreshCcw className="h-3 w-3" />
                                     </Button>
                                   </div>
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                          <FormField
-                            control={form.control}
-                            name="proxy_settings.shadowsocks.method"
-                            render={({ field }) => (
-                              <FormItem className="mb-2">
-                                <FormLabel>
-                                  {t('userDialog.proxySettings.shadowsocks')} {t('userDialog.proxySettings.method')}
-                                </FormLabel>
-                                <FormControl>
-                                  <Select
-                                    value={field.value ?? ''}
-                                    onValueChange={val => {
-                                      const methodValue = val || undefined
-                                      field.onChange(methodValue)
-                                      handleFieldChange('proxy_settings.shadowsocks.method', methodValue)
-                                    }}
-                                  >
-                                    <SelectTrigger>
-                                      <SelectValue placeholder={t('userDialog.proxySettings.method')} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="aes-128-gcm">aes-128-gcm</SelectItem>
-                                      <SelectItem value="aes-256-gcm">aes-256-gcm</SelectItem>
-                                      <SelectItem value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</SelectItem>
-                                      <SelectItem value="xchacha20-poly1305">xchacha20-poly1305</SelectItem>
-                                    </SelectContent>
-                                  </Select>
                                 </FormControl>
                                 <FormMessage />
                               </FormItem>

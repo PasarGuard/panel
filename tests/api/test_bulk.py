@@ -279,33 +279,6 @@ def test_update_users_expire(access_token):
         cleanup(access_token, core, groups, users)
 
 
-def test_update_users_proxy_settings(access_token):
-    """Test bulk updating user proxy settings."""
-    core, groups = setup_groups(access_token, 1)
-    users = [
-        create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("user_proxy1")}),
-        create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("user_proxy2")}),
-    ]
-    try:
-        response = client.post(
-            "/api/users/bulk/proxy_settings",
-            headers={"Authorization": f"Bearer {access_token}"},
-            json={"method": "xchacha20-poly1305"},
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        response = client.get("/api/users", headers={"Authorization": f"Bearer {access_token}"})
-        listed = {
-            u["username"]: u
-            for u in response.json()["users"]
-            if u["username"] in {users[0]["username"], users[1]["username"]}
-        }
-        assert listed[users[0]["username"]]["proxy_settings"]["shadowsocks"]["method"] == "xchacha20-poly1305"
-        assert listed[users[1]["username"]]["proxy_settings"]["shadowsocks"]["method"] == "xchacha20-poly1305"
-    finally:
-        cleanup(access_token, core, groups, users)
-
-
 def test_bulk_expire_with_range(access_token):
     # Setup
     core = create_core(access_token)

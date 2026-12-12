@@ -500,7 +500,29 @@ class XRayConfig(dict):
 
     def _handle_shadowsocks_settings(self, inbound_settings: dict, settings: dict):
         """Handle shadowsocks special settings."""
-        settings["method"] = inbound_settings.get("method", "")
+        method = inbound_settings.get("method")
+        if method is not None and not isinstance(method, str):
+            raise ValueError("Shadowsocks method must be a string")
+        method = method or "chacha20-ietf-poly1305"
+        if not method.startswith("2022-blake3"):
+            method = method.lower()
+            aliases = {
+                "aead_aes_128_gcm": "aes-128-gcm",
+                "aead_aes_256_gcm": "aes-256-gcm",
+                "aead_chacha20_poly1305": "chacha20-ietf-poly1305",
+                "aead_xchacha20_poly1305": "xchacha20-poly1305",
+            }
+            method = aliases.get(method, method)
+            if method not in {
+                "aes-128-gcm",
+                "aes-256-gcm",
+                "chacha20-poly1305",
+                "chacha20-ietf-poly1305",
+                "xchacha20-poly1305",
+                "xchacha20-ietf-poly1305",
+            }:
+                raise ValueError(f"Unsupported Shadowsocks method: {method}")
+        settings["method"] = method
         if settings["method"] == "2022-blake3-chacha20-poly1305":
             raise ValueError("only 2022-blake3-aes-*-gcm methods are supported")
         if settings["method"].startswith("2022-blake3"):
