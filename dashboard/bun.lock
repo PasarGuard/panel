@@ -11,7 +11,7 @@
         "@hookform/resolvers": "^5.9.0",
         "@monaco-editor/react": "^4.7.0",
         "@noble/post-quantum": "^0.5.4",
-        "@pasarguard/core-kit": "0.3.0",
+        "@pasarguard/core-kit": "0.4.0",
         "@radix-ui/react-accordion": "^1.2.20",
         "@radix-ui/react-alert-dialog": "^1.1.23",
         "@radix-ui/react-avatar": "^1.2.6",
@@ -473,7 +473,9 @@
 
     "@oxc-project/types": ["@oxc-project/types@0.144.0", "", {}, "sha512-nuhZIOLuI6TFQ32I/WnUx+SCPY7SdSKwgnFHydAuoS1+Z4BRcaP+RRJmGzl9lw+0OFF7UmaESf7KQRXaNLHypg=="],
 
-    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.3.0", "", { "dependencies": { "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.4.2" } }, "sha512-fZPLUjhe41B6ZhtBESguYbSjxtPzZnJI20kZD5HxADim1oG67X4uDyvEkJBkex/NSIiWiI3YY677A6KSrd9fjw=="],
+    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.4.0", "", { "dependencies": { "@pasarguard/telemt-config-kit": "0.1.0", "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.4.2" } }, "sha512-q7S+qEhPmBW/TxsY4qWW+ov9XYcte3PJUP1dHohRjtMDQw68F7F2fHem0+n8NvbvkgpopSZqGjtp+DCnscRNFA=="],
+
+    "@pasarguard/telemt-config-kit": ["@pasarguard/telemt-config-kit@0.1.0", "", {}, "sha512-zqJpJvRwjXQ75FZsdQckRpSWxZNRhMG5yu4+dScCVUnPr7Dv2vmfE7jEj5OQO0EbRoKSy4lFCMrTJQ66sqLxJQ=="],
 
     "@pasarguard/wireguard-config-kit": ["@pasarguard/wireguard-config-kit@0.1.0", "", { "dependencies": { "@stablelib/x25519": "^2.0.1", "zod": "^3.25.76" } }, "sha512-vC4ULRfrgsN+W9mFLHFkr74G+6yPmMtxj1/1ZjIwulHPeQ5qHVGA0ed1vSMxL9f722rmV3jj/eMeRQCasGJsrw=="],
 

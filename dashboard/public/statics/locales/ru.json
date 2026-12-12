@@ -2731,6 +2731,23 @@
       "webSecretMode": "Режим секрета",
       "webSecretModeDd": "dd (рекомендуется)",
       "webSecretModePlain": "Обычный",
+      "adTagTemplateHint": "Укажите 32-символьный тег или переменную, например {AD_TAG}. Значение каждого администратора должно давать 32 шестнадцатеричных символа. Тег пользователя имеет приоритет.",
+      "adTagTemplateInvalid": "Введите 32 шестнадцатеричных символа или переменную в верхнем регистре, например {AD_TAG}.",
+      "settingsGroups": { "connection": "Подключение", "traffic": "Трафик и идентификация", "limits": "Ограничения пользователей" },
+      "advancedHint": "При корректной конфигурации изменения JSON обновляют форму.",
+      "diffInvalid": "Исправьте JSON, чтобы сравнить конфигурации.",
+      "diffNew": "Сравнить с исходной конфигурацией",
+      "diffHint": "Зелёные и красные строки показывают добавления и удаления.",
+      "webSetupWarning": "Для режима WEB нужны публичный домен и обратный HTTPS-прокси.",
+      "webDomainExample": "Пример: направьте proxy.example.com на свой сервер, настройте сертификат TLS и перенаправление HTTPS-трафика на слушатель WEB. Замените пример своим доменом.",
+      "switchKindTitle": "Изменить тип ядра?",
+      "switchKindDescription": "Изменения конфигурации MTProto будут потеряны. Имя ядра сохранится.",
+      "switchKindConfirm": "Отменить изменения и сменить тип",
+      "disableWebTitle": "Выключить режим WEB?",
+      "disableWebDescription": "Конфигурация и слушатели WEB будут удалены из черновика. При повторном включении будут использованы новые значения по умолчанию.",
+      "disableWebConfirm": "Удалить настройки WEB",
+      "invalidJsonReadOnly": "JSON содержит ошибки. Исправьте их во вкладке «Дополнительно», чтобы изменить форму.",
+      "sniActions": { "drop": "Отбросить", "mask": "Маскировать", "accept": "Принять", "reject_handshake": "Отклонить рукопожатие" },
       "config": "Конфигурация (JSON)",
       "invalidJson": "Конфигурация не является корректным JSON.",
       "issue": {
@@ -2743,6 +2760,81 @@
         "webListener": "Для WEB нужны web.enabled и один слушатель с transport \"web\" на loopback или частном IP, со своим портом, отличным от порта сервера.",
         "webBasePath": "Путь домена должен быть пустым или содержать до 128 символов: латинские буквы, цифры, \"-\" и \"_\" в частях, разделённых \"/\". Каждая часть начинается с буквы или цифры, \"/\" в начале и в конце не допускается (например, tg или my-app/web).",
         "webVhost": "Для WEB нужен хотя бы один домен, у каждого должно быть доменное имя и URL сайта-приманки на loopback или частном IP."
+      },
+      "otherIssues": "Перед сохранением исправьте это в JSON:",
+      "tabHasIssues": "Есть ошибки",
+      "fixSettings": "Перед сохранением исправьте отмеченные настройки.",
+      "addEntry": "Добавить",
+      "listeners": "Адреса прослушивания",
+      "listenersEmpty": "Удалите пустые адреса или заполните их.",
+      "tab": {
+        "proxy": "Прокси",
+        "settings": "Настройки",
+        "upstreams": "Апстримы"
+      },
+      "sectionDesc": {
+        "settings": "Настройки telemt для всех пользователей этого ядра. Остальное в JSON.",
+        "upstreams": "Как нода подключается к Telegram"
+      },
+      "settingIssue": {
+        "type": "У значения неверный тип. Исправьте его в JSON.",
+        "range": "Должно быть целым числом от {{min}} до {{max}}.",
+        "option": "Недопустимое значение. Выберите из списка.",
+        "pattern": "Должно быть 32 шестнадцатеричных символа."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "Использовать middle proxy",
+          "ad_tag": "Рекламный тег"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "Маскировать не-прокси трафик",
+          "unknown_sni_action": "Действие при неизвестном SNI"
+        },
+        "server": {
+          "proxy_protocol": "Принимать PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "Макс. подключений на пользователя",
+          "user_max_unique_ips_global_each": "Макс. IP на пользователя"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "32 шестнадцатеричных символа от @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "Без ограничения",
+          "user_max_unique_ips_global_each": "Без ограничения"
+        }
+      },
+      "upstreams": {
+        "empty": "Апстримов нет: нода подключается к Telegram напрямую.",
+        "type": "Тип",
+        "types": {
+          "direct": "Напрямую",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "Включён",
+        "address": "Адрес (host:port)",
+        "userId": "ID пользователя (необязательно)",
+        "username": "Имя пользователя (необязательно)",
+        "password": "Пароль (необязательно)",
+        "url": "URL Shadowsocks",
+        "weight": "Вес",
+        "add": "Добавить апстрим",
+        "issue": {
+          "list": "upstreams должен быть списком объектов. Исправьте это в JSON.",
+          "type": "Выберите тип: direct, socks4, socks5 или shadowsocks.",
+          "address": "Для SOCKS нужен адрес вида host:port.",
+          "url": "Для Shadowsocks нужен URL, начинающийся с ss://.",
+          "weight": "Вес должен быть целым числом от 0 до 65535."
+        }
       }
     },
     "geodata": {
@@ -3808,6 +3900,14 @@
     "proxySettings.generateMtprotoSecret": "Сгенерировать секрет MTProto",
     "proxySettings.mtprotoGenerated": "Секрет MTProto сгенерирован",
     "proxySettings.mtprotoSecretInvalid": "Нужно ровно 32 шестнадцатеричных символа",
+    "proxySettings.mtprotoAdTag": "Рекламный тег MTProto",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 шестнадцатеричных символа или пусто для тега ядра",
+    "proxySettings.mtprotoAdTagInvalid": "Должно быть пустым или 32 шестнадцатеричных символа",
+    "proxySettings.mtprotoMaxTcpConns": "Макс. подключений MTProto",
+    "proxySettings.mtprotoMaxUniqueIps": "Макс. IP MTProto",
+    "proxySettings.mtprotoLimitPlaceholder": "Как в ядре",
+    "proxySettings.mtprotoLimitInvalid": "Должно быть целым числом от 0 до 4294967295",
+    "proxySettings.mtprotoLimitsHint": "Если пусто, действуют настройки ядра MTProto. Лимиты применяются на каждой ноде отдельно.",
     "proxySettings.desc": "Настройте параметры протокола для этого пользователя.",
     "selectNode": "Выберите узел",
     "allNodes": "Все узлы",

@@ -1,7 +1,10 @@
 import type { CoreKind } from '@pasarguard/core-kit'
 import type { CoreResponse } from '@/service/api'
 
-export function apiCoreTypeToKind(type: CoreResponse['type'] | undefined): CoreKind {
+/** The kinds the store-backed editor handles; an MTProto core has its own page (MtprotoCoreEditorPage). */
+export type EditorStoreCoreKind = Exclude<CoreKind, 'mtproto'>
+
+export function apiCoreTypeToKind(type: CoreResponse['type'] | undefined): EditorStoreCoreKind {
   if (type === 'wg') return 'wg'
   return 'xray'
 }

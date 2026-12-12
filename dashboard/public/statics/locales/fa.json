@@ -2762,6 +2762,23 @@
       "webSecretMode": "حالت کلید مخفی",
       "webSecretModeDd": "dd (پیشنهادی)",
       "webSecretModePlain": "ساده",
+      "adTagTemplateHint": "یک تگ ۳۲ کاراکتری یا متغیری مانند {AD_TAG} وارد کنید. مقدار هر ادمین باید به یک تگ هگزادسیمال ۳۲ کاراکتری تبدیل شود. تگ کاربر اولویت دارد.",
+      "adTagTemplateInvalid": "۳۲ کاراکتر هگزادسیمال یا متغیری با حروف بزرگ مانند {AD_TAG} وارد کنید.",
+      "settingsGroups": { "connection": "اتصال", "traffic": "ترافیک و هویت", "limits": "محدودیت‌های کاربران" },
+      "advancedHint": "وقتی پیکربندی معتبر باشد، تغییرات JSON فرم را به‌روزرسانی می‌کنند.",
+      "diffInvalid": "برای مقایسه پیکربندی‌ها، JSON را اصلاح کنید.",
+      "diffNew": "مقایسه با پیکربندی اولیه",
+      "diffHint": "خطوط سبز و قرمز موارد اضافه‌شده و حذف‌شده را نشان می‌دهند.",
+      "webSetupWarning": "حالت WEB به یک دامنه عمومی و یک پراکسی معکوس HTTPS نیاز دارد.",
+      "webDomainExample": "مثال: دامنه proxy.example.com را به سرور خود متصل کنید، گواهی TLS آن را تنظیم کنید و ترافیک HTTPS را به شنونده WEB بفرستید. به جای دامنه نمونه از دامنه خود استفاده کنید.",
+      "switchKindTitle": "نوع هسته تغییر کند؟",
+      "switchKindDescription": "تغییرات پیکربندی MTProto حذف می‌شوند. نام هسته حفظ می‌شود.",
+      "switchKindConfirm": "حذف تغییرات و تغییر نوع",
+      "disableWebTitle": "حالت WEB خاموش شود؟",
+      "disableWebDescription": "پیکربندی و شنونده‌های WEB از این پیش‌نویس حذف می‌شوند. با روشن کردن دوباره، مقادیر پیش‌فرض جدید استفاده می‌شوند.",
+      "disableWebConfirm": "حذف تنظیمات WEB",
+      "invalidJsonReadOnly": "JSON نامعتبر است. برای ویرایش فرم آن را در بخش پیشرفته اصلاح کنید.",
+      "sniActions": { "drop": "حذف", "mask": "استتار", "accept": "پذیرش", "reject_handshake": "رد دست‌دهی" },
       "config": "پیکربندی (JSON)",
       "invalidJson": "پیکربندی یک JSON معتبر نیست.",
       "issue": {
@@ -2774,6 +2791,81 @@
         "webListener": "WEB به web.enabled و یک شنونده با transport \"web\" روی یک IP از نوع loopback یا خصوصی نیاز دارد که پورت مخصوص خودش را داشته باشد و با پورت سرور متفاوت باشد.",
         "webBasePath": "مسیر هر دامنه باید خالی باشد یا حداکثر ۱۲۸ نویسه از حروف انگلیسی، رقم، \"-\" و \"_\" در بخش‌هایی که با \"/\" جدا می‌شوند داشته باشد؛ هر بخش با حرف یا رقم شروع شود و \"/\" در ابتدا یا انتها نباشد (مثلاً tg یا my-app/web).",
         "webVhost": "WEB دست‌کم به یک دامنه نیاز دارد که هر کدام یک نام دامنه و یک URL استتار روی یک IP از نوع loopback یا خصوصی داشته باشد."
+      },
+      "otherIssues": "پیش از ذخیره، این موارد را در JSON اصلاح کنید:",
+      "tabHasIssues": "مشکل دارد",
+      "fixSettings": "پیش از ذخیره، تنظیمات مشخص‌شده را اصلاح کنید.",
+      "addEntry": "افزودن",
+      "listeners": "آدرس‌های شنود",
+      "listenersEmpty": "آدرس‌های خالی را حذف یا پر کنید.",
+      "tab": {
+        "proxy": "پروکسی",
+        "settings": "تنظیمات",
+        "upstreams": "مسیرهای خروجی"
+      },
+      "sectionDesc": {
+        "settings": "تنظیمات telemt برای همه کاربران این هسته. بقیه در JSON هستند.",
+        "upstreams": "نحوه اتصال نود به تلگرام"
+      },
+      "settingIssue": {
+        "type": "نوع این مقدار نادرست است. آن را در JSON اصلاح کنید.",
+        "range": "باید عدد صحیحی از {{min}} تا {{max}} باشد.",
+        "option": "جزو مقادیر مجاز نیست. یکی را از فهرست انتخاب کنید.",
+        "pattern": "باید ۳۲ کاراکتر هگز باشد."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "استفاده از پروکسی میانی",
+          "ad_tag": "تگ تبلیغ"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "پوشاندن ترافیک غیرپروکسی",
+          "unknown_sni_action": "رفتار با SNI ناشناخته"
+        },
+        "server": {
+          "proxy_protocol": "پذیرش PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "حداکثر اتصال هر کاربر",
+          "user_max_unique_ips_global_each": "حداکثر IP هر کاربر"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "۳۲ کاراکتر هگز از @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "بدون محدودیت",
+          "user_max_unique_ips_global_each": "بدون محدودیت"
+        }
+      },
+      "upstreams": {
+        "empty": "مسیر خروجی ندارد: نود مستقیم به تلگرام وصل می‌شود.",
+        "type": "نوع",
+        "types": {
+          "direct": "مستقیم",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "فعال",
+        "address": "آدرس (host:port)",
+        "userId": "شناسه کاربر (اختیاری)",
+        "username": "نام کاربری (اختیاری)",
+        "password": "رمز عبور (اختیاری)",
+        "url": "آدرس Shadowsocks",
+        "weight": "وزن",
+        "add": "افزودن مسیر خروجی",
+        "issue": {
+          "list": "upstreams باید فهرستی از آبجکت‌ها باشد. آن را در JSON اصلاح کنید.",
+          "type": "یک نوع انتخاب کنید: direct، socks4، socks5 یا shadowsocks.",
+          "address": "SOCKS به آدرسی به شکل host:port نیاز دارد.",
+          "url": "Shadowsocks به آدرسی نیاز دارد که با ss:// شروع شود.",
+          "weight": "وزن باید عدد صحیحی از ۰ تا 65535 باشد."
+        }
       }
     },
     "geodata": {
@@ -3855,7 +3947,15 @@
     "editError": "خطا در ویرایش کاربر «{{name}}»",
     "createError": "خطا در ایجاد کاربر «{{name}}»",
     "selectStatus": "انتخاب وضعیت",
-    "selectedTemplates": "{{count}} قالب انتخاب شده"
+    "selectedTemplates": "{{count}} قالب انتخاب شده",
+    "proxySettings.mtprotoAdTag": "تگ تبلیغ MTProto",
+    "proxySettings.mtprotoAdTagPlaceholder": "۳۲ کاراکتر هگز، یا خالی برای تگ تبلیغ هسته",
+    "proxySettings.mtprotoAdTagInvalid": "باید خالی یا ۳۲ کاراکتر هگز باشد",
+    "proxySettings.mtprotoMaxTcpConns": "حداکثر اتصال MTProto",
+    "proxySettings.mtprotoMaxUniqueIps": "حداکثر IP در MTProto",
+    "proxySettings.mtprotoLimitPlaceholder": "پیش‌فرض هسته",
+    "proxySettings.mtprotoLimitInvalid": "باید عدد صحیحی از 0 تا 4294967295 باشد",
+    "proxySettings.mtprotoLimitsHint": "اگر خالی باشد، تنظیمات هسته MTProto اعمال می‌شود. محدودیت‌ها روی هر نود جداگانه اعمال می‌شوند."
   },
   "userSettings": {
     "subscriptionUrlCopied": "لینک اشتراک در کلیپ‌بورد کپی شد"
