@@ -202,6 +202,7 @@ class HostOperation(BaseOperation):
 
         await host_manager.add_hosts(db, await get_hosts(db=db))
         logger.info('Host priorities updated by admin "%s"', admin.username)
+        asyncio.create_task(notification.modify_hosts(admin.username))
 
     async def modify_hosts(
         self, db: AsyncSession, modified_hosts: list[CreateHost], admin: AdminDetails

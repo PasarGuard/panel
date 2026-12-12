@@ -1,3 +1,4 @@
+import asyncio
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -25,6 +26,8 @@ async def test_reordering_preserves_stored_fragment_settings(monkeypatch):
     }
     original = deepcopy(fragment)
     monkeypatch.setattr(module.host_manager, "add_hosts", AsyncMock())
+    notify = AsyncMock()
+    monkeypatch.setattr(module.notification, "modify_hosts", notify)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             hosts = [
@@ -47,6 +50,8 @@ async def test_reordering_preserves_stored_fragment_settings(monkeypatch):
                 [HostPriorityUpdate(id=host.id, priority=1 - index) for index, host in enumerate(hosts)],
                 SimpleNamespace(username="test"),
             )
+            await asyncio.sleep(0)
+            notify.assert_awaited_once_with("test")
             db.expire_all()
             stored = (await db.execute(select(ProxyHost).order_by(ProxyHost.id))).scalars().all()
             assert [host.priority for host in stored] == [1, 0]
