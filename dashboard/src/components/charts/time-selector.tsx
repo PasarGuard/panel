@@ -5,7 +5,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next'
 
-export type TimePeriod = string
 export type TimeSelectorShortcut = {
   value: string
   label: string

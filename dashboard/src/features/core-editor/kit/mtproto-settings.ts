@@ -189,10 +189,6 @@ export function readMtprotoUpstreams(config: Record<string, unknown>): MtprotoUp
   })
 }
 
-export function emptyMtprotoUpstream(): MtprotoUpstreamFields {
-  return { type: 'direct', address: '', userId: '', username: '', password: '', url: '', weight: null, enabled: true }
-}
-
 /** The upstream at `index` with the patch written over it; other keys stay, empty strings remove their key. */
 export function writeMtprotoUpstream(config: Record<string, unknown>, index: number, patch: Partial<MtprotoUpstreamFields>): Record<string, unknown> {
   const upstreams = Array.isArray(config.upstreams) ? [...config.upstreams] : []

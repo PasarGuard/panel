@@ -43,12 +43,6 @@ export const canReadResourcePage = (admin: AdminDetails | null | undefined, reso
   return hasPermission(admin, resource, 'read')
 }
 
-export const canManageResource = (admin: AdminDetails | null | undefined, resource: string, mutationActions: readonly string[] = ['create', 'update', 'delete']) => {
-  if (isOwner(admin)) return true
-  if (!hasPermission(admin, resource, 'read')) return false
-  return mutationActions.some(action => hasPermission(admin, resource, action))
-}
-
 export const roleLabel = (admin: AdminDetails | null | undefined) => admin?.role?.name || 'operator'
 
 export const firstAllowedRoute = (admin: AdminDetails | null | undefined) => {

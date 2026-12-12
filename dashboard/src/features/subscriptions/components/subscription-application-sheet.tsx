@@ -83,11 +83,6 @@ export function SubscriptionApplicationSheet(props: SubscriptionApplicationSheet
   return <SubscriptionApplicationSheetEdit {...props} />
 }
 
-/** @deprecated Use `<SubscriptionApplicationSheet variant="create" ... />` */
-export function SubscriptionAddApplicationDialog(props: Pick<Extract<SubscriptionApplicationSheetProps, { variant: 'create' }>, 'open' | 'onOpenChange' | 'onConfirm' | 'isSaving'>) {
-  return <SubscriptionApplicationSheet variant="create" {...props} />
-}
-
 function SubscriptionApplicationSheetCreate({ open, onOpenChange, onConfirm, isSaving }: Extract<SubscriptionApplicationSheetProps, { variant: 'create' }>) {
   const { t } = useTranslation()
   const isRtl = useDirDetection() === 'rtl'

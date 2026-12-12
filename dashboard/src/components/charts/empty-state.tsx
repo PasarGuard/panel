@@ -1,4 +1,3 @@
-import { CardContent } from '@/components/ui/card'
 import { TrendingUp, Database, Wifi, Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,13 +59,5 @@ export function EmptyState({ type, title, description, icon, className = 'max-h-
         </div>
       </div>
     </div>
-  )
-}
-
-export function ChartEmptyState({ type, title, description, icon, className = 'max-h-[300px] min-h-[200px]' }: EmptyStateProps) {
-  return (
-    <CardContent className="pt-6">
-      <EmptyState type={type} title={title} description={description} icon={icon} className={className} />
-    </CardContent>
   )
 }

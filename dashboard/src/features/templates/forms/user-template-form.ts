@@ -47,7 +47,6 @@ function refineUserTemplateOnHold(data: z.infer<typeof userTemplateFormObjectSch
 export const userTemplateFormSchema = userTemplateFormObjectSchema.superRefine(refineUserTemplateOnHold)
 
 export type UserTemplatesFromValueInput = z.input<typeof userTemplateFormSchema>
-export type UserTemplatesFromValue = z.infer<typeof userTemplateFormSchema>
 
 export const userTemplateFormDefaultValues: Partial<UserTemplatesFromValueInput> = {
   name: '',
