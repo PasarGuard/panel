@@ -1,13 +1,14 @@
+import { fetcher } from '@/service/http'
 import { Card, CardContent } from '@/components/ui/card'
 import { type HostAdvanceSearchFormValues, hostAdvanceSearchFormSchema } from '@/features/hosts/forms/host-advance-search-form'
-import { HostFormSchema, hostFormDefaultValues, mapHostFragmentSettingsForForm, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
+import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
 import HostAdvanceSearchModal from '@/features/hosts/dialogs/host-advance-search-modal'
 import { type HostListFilters, HostFilters } from '@/features/hosts/components/host-filters'
 import { ListGenerator } from '@/components/common/list-generator'
 import { ListGeneratorGrid } from '@/components/common/list-generator-grid'
 import { useHostsListColumns } from '@/features/hosts/components/use-hosts-list-columns'
 import { usePersistedViewMode } from '@/hooks/use-persisted-view-mode'
-import { BaseHost, CreateHost, type XMuxSettings, createHost, getGetHostsQueryKey, modifyHosts, useBulkDeleteHosts, useBulkDisableHosts, useBulkEnableHosts, useGetInboundDetails } from '@/service/api'
+import { BaseHost, CreateHost, createHost, getGetHostsQueryKey, useBulkDeleteHosts, useBulkDisableHosts, useBulkEnableHosts, useGetInboundDetails } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, UniqueIdentifier, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
@@ -23,9 +24,7 @@ import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 
-function mapHostMuxSettings<MissingFlag extends null | undefined>(settings: BaseHost['mux_settings'], missingFlag: MissingFlag) {
-  const flag = (value: boolean | null | undefined): boolean | MissingFlag => value == null ? missingFlag : value
-
+function mapHostMuxSettings(settings: BaseHost['mux_settings']) {
   return settings
     ? {
         xray: settings.xray
@@ -43,7 +42,7 @@ function mapHostMuxSettings<MissingFlag extends null | undefined>(settings: Base
               max_connections: settings.sing_box.max_connections ?? null,
               max_streams: settings.sing_box.max_streams ?? null,
               min_streams: settings.sing_box.min_streams ?? null,
-              padding: flag(settings.sing_box.padding),
+              padding: settings.sing_box.padding ?? null,
               brutal: settings.sing_box.brutal ?? null,
             }
           : undefined,
@@ -54,31 +53,28 @@ function mapHostMuxSettings<MissingFlag extends null | undefined>(settings: Base
               max_connections: settings.clash.max_connections ?? null,
               max_streams: settings.clash.max_streams ?? null,
               min_streams: settings.clash.min_streams ?? null,
-              padding: flag(settings.clash.padding),
+              padding: settings.clash.padding ?? null,
               brutal: settings.clash.brutal ?? null,
-              statistic: flag(settings.clash.statistic),
-              only_tcp: flag(settings.clash.only_tcp),
+              statistic: settings.clash.statistic ?? null,
+              only_tcp: settings.clash.only_tcp ?? null,
             }
           : undefined,
       }
     : undefined
 }
 
-function mapHostTransportSettings<Xmux>(
-  settings: BaseHost['transport_settings'],
-  mapXmux: (xmux: XMuxSettings | null | undefined) => Xmux,
-) {
+function mapHostTransportSettings(settings: BaseHost['transport_settings']) {
   return settings
     ? {
         masque_settings: settings.masque_settings
           ? {
               remote_dns: settings.masque_settings.remote_dns ?? [],
-              xmux: mapXmux(settings.masque_settings.xmux),
+              xmux: mapXmuxForForm(settings.masque_settings.xmux),
             }
           : undefined,
         xdrive_settings: settings.xdrive_settings
           ? {
-              xmux: mapXmux(settings.xdrive_settings.xmux),
+              xmux: mapXmuxForForm(settings.xdrive_settings.xmux),
             }
           : undefined,
         xhttp_settings: settings.xhttp_settings
@@ -104,7 +100,7 @@ function mapHostTransportSettings<Xmux>(
               sc_max_each_post_bytes: settings.xhttp_settings.sc_max_each_post_bytes ?? undefined,
               sc_min_posts_interval_ms: settings.xhttp_settings.sc_min_posts_interval_ms ?? undefined,
               download_settings: settings.xhttp_settings.download_settings ?? undefined,
-              xmux: mapXmux(settings.xhttp_settings.xmux),
+              xmux: mapXmuxForForm(settings.xhttp_settings.xmux),
             }
           : undefined,
         grpc_settings: settings.grpc_settings
@@ -354,20 +350,9 @@ export default function HostsList({
             xray: host.subscription_templates.xray ?? undefined,
           }
         : undefined,
-      fragment_settings: mapHostFragmentSettingsForForm(host.fragment_settings),
-      noise_settings: host.noise_settings
-        ? {
-            xray:
-              host.noise_settings.xray?.map(noise => ({
-                type: noise.type,
-                packet: noise.packet ?? '',
-                delay: noise.delay ?? '',
-                apply_to: (noise.apply_to as 'ip' | 'ipv4' | 'ipv6') || 'ip',
-              })) ?? undefined,
-          }
-        : undefined,
-      mux_settings: mapHostMuxSettings(host.mux_settings, null),
-      transport_settings: mapHostTransportSettings(host.transport_settings, mapXmuxForForm),
+      fragment_settings: host.fragment_settings ? { sing_box: host.fragment_settings.sing_box ?? undefined } : undefined,
+      mux_settings: mapHostMuxSettings(host.mux_settings),
+      transport_settings: mapHostTransportSettings(host.transport_settings),
       wireguard_overrides: host.wireguard_overrides
         ? {
             allowed_ips: host.wireguard_overrides.allowed_ips ?? [],
@@ -413,7 +398,6 @@ export default function HostsList({
         pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
         verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
         fragment_settings: host.fragment_settings,
-        noise_settings: host.noise_settings,
         mux_settings: host.mux_settings,
         transport_settings: host.transport_settings as any, // Type cast needed due to Output/Input mismatch
         http_headers: host.http_headers || {},
@@ -435,25 +419,6 @@ export default function HostsList({
       toast.error(t('host.duplicateFailed', { name: host.remark || '' }))
     }
   }
-  const cleanEmptyValues = (obj: any) => {
-    if (!obj) return undefined
-    const cleaned: any = {}
-    for (const [key, value] of Object.entries(obj)) {
-      if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && Object.keys(value).length === 0)) {
-        continue
-      }
-      if (typeof value === 'object') {
-        const cleanedValue = cleanEmptyValues(value)
-        if (cleanedValue !== undefined) {
-          cleaned[key] = cleanedValue
-        }
-      } else {
-        cleaned[key] = value
-      }
-    }
-    return Object.keys(cleaned).length > 0 ? cleaned : undefined
-  }
-
   const handleSubmit = async (data: HostFormValues): Promise<{ status: number }> => {
     try {
       if (editingHost?.id && !canUpdate) return { status: 403 }
@@ -565,7 +530,7 @@ export default function HostsList({
   )
 
   /**
-   * Persist an unfiltered drag reorder as zero-based host priorities, retaining MASQUE DNS settings.
+   * Persist an unfiltered drag reorder as zero-based host priorities, preserving stored host settings.
    * Ignore drops when updates are disallowed or the source or target is invalid.
    * On failure, restore the previous local order and show an error without rejecting the promise.
    */
@@ -598,29 +563,10 @@ export default function HostsList({
     setIsUpdatingPriorities(true)
 
     try {
-      // Prepare the hosts data for the API call with proper data transformation
-      const hostsToUpdate: CreateHost[] = updatedHosts.map(host => ({
-        ...mapHostCommonFields(host),
-        id: host.id,
-        address: host.address || [],
-        port: host.port,
-        host: host.host || [],
-        sni: host.sni || [],
-        alpn: host.alpn || [],
-        vless_route: host.vless_route || undefined,
-        priority: host.priority,
-        ech: host.ech,
-        verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
-        subscription_templates: host.subscription_templates ?? undefined,
-        fragment_settings: host.fragment_settings,
-        noise_settings: host.noise_settings,
-        mux_settings: mapHostMuxSettings(host.mux_settings, undefined),
-        transport_settings: mapHostTransportSettings(host.transport_settings, xmux => xmux ?? undefined),
-        wireguard_overrides: host.wireguard_overrides ?? undefined,
-      }))
-
-      // Make the API call to update priorities
-      await modifyHosts(hostsToUpdate)
+      await fetcher<void>('/api/hosts/priorities', {
+        method: 'PUT',
+        body: updatedHosts.map(host => ({ id: host.id, priority: host.priority })),
+      })
 
       // Update local state with the response data
       setHosts(updatedHosts)
