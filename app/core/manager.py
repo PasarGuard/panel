@@ -26,7 +26,8 @@ from app.utils.logger import get_logger
 
 
 class CoreManager:
-    STATE_CACHE_KEY = "state"
+    # Rebuild inbound metadata with the default method for classic Shadowsocks.
+    STATE_CACHE_KEY = "state_v2"
     KV_BUCKET_NAME = "core_manager_state"
     CORE_CLASSES: ClassVar[dict] = {
         CoreType.xray: XRayConfig,

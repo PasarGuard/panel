@@ -613,7 +613,8 @@ class HostManager:
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
-    STATE_CACHE_KEY = "state_v8"
+    # v9: rebuild prepared hosts with the default method for classic Shadowsocks.
+    STATE_CACHE_KEY = "state_v9"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):

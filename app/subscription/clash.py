@@ -15,6 +15,7 @@ from app.models.subscription import (
 from app.templates import render_template_string
 
 from . import BaseSubscription
+from .base import SHADOWSOCKS_IETF_METHODS
 
 
 class ClashConfiguration(BaseSubscription):
@@ -587,7 +588,7 @@ class ClashConfiguration(BaseSubscription):
             "network": inbound.network,
             "udp": True,
             "password": settings["password"],
-            "cipher": inbound.method,
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(inbound.method, inbound.method),
         }
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
             node["plugin"] = "obfs"
@@ -746,7 +747,7 @@ class ClashMetaConfiguration(ClashConfiguration):
             "network": inbound.network,
             "udp": True,
             "method": method,
-            "cipher": method,
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:

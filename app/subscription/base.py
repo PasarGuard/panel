@@ -12,6 +12,11 @@ from app.models.subscription import SubscriptionInboundData, XHTTPTransportConfi
 
 from .share_links import SHARE_LINK_ERRORS, parse_share_link
 
+SHADOWSOCKS_IETF_METHODS = {
+    "chacha20-poly1305": "chacha20-ietf-poly1305",
+    "xchacha20-poly1305": "xchacha20-ietf-poly1305",
+}
+
 
 def normalize_and_remove_none_values(data: dict) -> dict:
     """

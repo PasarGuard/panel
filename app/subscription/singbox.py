@@ -11,7 +11,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact
+from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact
 
 
 class SingBoxConfiguration(BaseSubscription):
@@ -49,12 +49,6 @@ class SingBoxConfiguration(BaseSubscription):
             "shadowsocks": self._build_shadowsocks,
             "hysteria": self._build_hysteria,
             "wireguard": self._build_wireguard,
-        }
-
-        # Xray accepts short chacha names; sing-box knows only the -ietf- ones
-        self.shadowsocks_methods = {
-            "chacha20-poly1305": "chacha20-ietf-poly1305",
-            "xchacha20-poly1305": "xchacha20-ietf-poly1305",
         }
 
     def add_outbound(self, outbound_data):
@@ -327,7 +321,7 @@ class SingBoxConfiguration(BaseSubscription):
             "tag": remark,
             "server": address,
             "server_port": self._select_port(inbound.port),
-            "method": self.shadowsocks_methods.get(method, method),
+            "method": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
 
