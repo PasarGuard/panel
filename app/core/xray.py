@@ -717,12 +717,6 @@ class XRayConfig(dict):
             if inbound["tag"] == tag:
                 return inbound
 
-    def get_outbound(self, tag) -> dict:
-        """Get an outbound by tag."""
-        for outbound in self["outbounds"]:
-            if outbound["tag"] == tag:
-                return outbound
-
     def to_str(self, **json_kwargs) -> str:
         """Convert the config to a JSON string."""
         return json.dumps(self, **json_kwargs)

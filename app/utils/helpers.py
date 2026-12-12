@@ -10,24 +10,6 @@ def yml_uuid_representer(dumper, data):
     return dumper.represent_scalar("tag:yaml.org,2002:str", str(data))
 
 
-def readable_datetime(date_time: dt | int | None, include_date: bool = True, include_time: bool = True):
-    def get_datetime_format():
-        dt_format = ""
-        if include_date:
-            dt_format += "%d %B %Y"
-        if include_time:
-            if dt_format:
-                dt_format += ", "
-            dt_format += "%H:%M:%S"
-
-        return dt_format
-
-    if isinstance(date_time, int):
-        date_time = dt.fromtimestamp(date_time, tz=UTC)
-
-    return date_time.strftime(get_datetime_format()) if date_time else "-"
-
-
 def fix_datetime_timezone(value: dt | int | str):
     if isinstance(value, dt):
         # If datetime is naive (no timezone), assume it's UTC
@@ -78,76 +60,6 @@ def ensure_datetime_timezone(value: dt | int | str, default_tz: tz = UTC) -> dt:
         return parsed
 
     raise ValueError("input can be datetime, timestamp, or ISO string")
-
-
-def get_timezone_offset_string(dt_value: dt) -> str | None:
-    """
-    Extract timezone offset string from a datetime object.
-
-    Args:
-        dt_value: Datetime object with timezone info
-
-    Returns:
-        Timezone offset string in format '+HH:MM' or '-HH:MM', or None if no timezone
-
-    Examples:
-        >>> from datetime import datetime, timezone, timedelta
-        >>> dt_tehran = datetime(2024, 1, 1, tzinfo=timezone(timedelta(hours=3, minutes=30)))
-        >>> get_timezone_offset_string(dt_tehran)
-        '+03:30'
-    """
-    if dt_value is None or dt_value.tzinfo is None:
-        return None
-
-    offset = dt_value.utcoffset()
-    if offset is None:
-        return None
-
-    total_seconds = int(offset.total_seconds())
-    hours, remainder = divmod(abs(total_seconds), 3600)
-    minutes = remainder // 60
-    sign = "+" if total_seconds >= 0 else "-"
-    return f"{sign}{hours:02d}:{minutes:02d}"
-
-
-def convert_to_utc_for_filtering(dt_value: dt | None) -> dt | None:
-    """
-    Convert datetime to UTC for database filtering.
-
-    Database timestamps are stored in UTC. This function ensures filter
-    parameters are converted to UTC for correct WHERE clause comparisons.
-    Without this conversion, SQLAlchemy would compare timezone-aware datetimes
-    directly, causing incorrect results.
-
-    Args:
-        dt_value: Datetime object (timezone-aware or naive, or None)
-
-    Returns:
-        - UTC datetime if input had timezone
-        - Unchanged if naive (backward compatibility)
-        - None if input was None
-
-    Examples:
-        >>> # Tehran timezone +03:30
-        >>> tehran_tz = tz(timedelta(hours=3, minutes=30))
-        >>> dt = dt(2026, 2, 4, 0, 0, 0, tzinfo=tehran_tz)
-        >>> convert_to_utc_for_filtering(dt)
-        datetime(2026, 2, 3, 20, 30, 0, tzinfo=timezone.utc)
-
-        >>> # Naive datetime (no conversion)
-        >>> dt_naive = dt(2026, 2, 4, 0, 0, 0)
-        >>> convert_to_utc_for_filtering(dt_naive)
-        datetime(2026, 2, 4, 0, 0, 0)
-
-        >>> # None input
-        >>> convert_to_utc_for_filtering(None)
-        None
-    """
-    if dt_value is None:
-        return None
-    if dt_value.tzinfo is not None:
-        return dt_value.astimezone(UTC)
-    return dt_value
 
 
 def format_validation_error(error: ValidationError) -> str:

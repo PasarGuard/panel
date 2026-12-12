@@ -129,13 +129,6 @@ class SubscriptionOperation(BaseOperation):
         return user
 
     @staticmethod
-    async def detect_client_type(user_agent: str, rules: list[SubRule]) -> ConfigFormat | None:
-        """Detect the appropriate client configuration based on the user agent."""
-        for rule in rules:
-            if re.match(rule.pattern, user_agent):
-                return rule.target
-
-    @staticmethod
     def detect_client_rule(user_agent: str, rules: list[SubRule]) -> SubRule | None:
         """Return the first matching subscription rule for the provided user agent."""
         for rule in rules:

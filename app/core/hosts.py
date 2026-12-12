@@ -864,14 +864,6 @@ class HostManager:
         await self._publish({"action": "remove", "host_id": id})
         await self._remove_host_local(id)
 
-    async def get_host(self, id: int) -> dict | None:
-        async with self._lock:
-            host_data = self._hosts.get(id)
-            if host_data is None:
-                return None
-            # Convert model to dict for API compatibility
-            return host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data
-
     @cached(ttl=10)
     async def get_hosts(self) -> dict[int, SubscriptionInboundData]:
         async with self._lock:

@@ -16,10 +16,8 @@ u = html_decoration.underline
 ln = html_decoration.link
 p = html_decoration.pre
 pl = html_decoration.pre_language
-sp = html_decoration.spoiler
 st = html_decoration.strikethrough
 bl = html_decoration.blockquote
-ebl = html_decoration.expandable_blockquote
 
 
 class Button:

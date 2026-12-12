@@ -214,16 +214,6 @@ class AdminCreate(AdminModify):
     role_id: int
 
 
-class AdminInDB(AdminDetails):
-    hashed_password: str
-
-    def verify_password(self, plain_password):
-        return _verify_password_sync(plain_password, self.hashed_password)
-
-    async def verify_password_async(self, plain_password):
-        return await verify_password(plain_password, self.hashed_password)
-
-
 class AdminValidationResult(BaseModel):
     id: int | None = None
     username: str

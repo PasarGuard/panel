@@ -1,4 +1,3 @@
-import os
 import re
 from datetime import UTC, datetime
 from io import StringIO
@@ -108,10 +107,6 @@ def datetimeformat(dt):
         dt = datetime.fromtimestamp(dt, tz=UTC)
     formatted_datetime = dt.strftime("%Y-%m-%d %H:%M:%S")
     return formatted_datetime
-
-
-def env_override(value, key):
-    return os.getenv(key, value)
 
 
 CUSTOM_FILTERS = {
