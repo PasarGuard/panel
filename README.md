@@ -195,7 +195,19 @@ pasarguard cli generate-temp-key
 pasarguard --help
 ```
 
+<!-- coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated-section:v1:41260c3e8ec703bd6ab8f07bb7eaae8749f0830de18e3cf326f5d8fc8f160081 -->
+
+
+
+## User modification API migration
+
+`PUT /api/user/{id}` identifies a user by numeric ID. Update integrations that previously sent a username to `PUT /api/user/{username}` to use `PUT /api/user/by-username/{username}` with the same request body and permissions. Non-numeric usernames sent to the ID route are rejected; numeric usernames can instead select a different user whose ID matches the number. Use the explicit username route for all usernames, including numeric ones.
+
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 # 📚 Documentation
 
