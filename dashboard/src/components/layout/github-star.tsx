@@ -10,7 +10,6 @@ export const GithubStar = () => {
       href={REPO_URL}
       data-color-scheme={`no-preference: ${gBtnColor}; light: ${gBtnColor}; dark: ${gBtnColor};`}
       data-size="large"
-      data-show-count="true"
       aria-label="Star PasarGuard on GitHub"
     >
       Star

@@ -5,6 +5,8 @@ export type ThemeSurface = 'flat' | 'subtle' | 'elevated'
 export type ThemeNeutral = 'default' | 'cool' | 'warm' | 'true'
 export type ThemeBaseColor = 'default' | 'zinc' | 'slate' | 'stone' | 'gray' | 'mauve' | 'olive' | 'mist'
 export type ThemeStyleName = 'vega' | 'nova' | 'maia' | 'lyra'
+export const navigationStyles = ['classic', 'liquid', 'underline'] as const
+export type NavigationStyle = (typeof navigationStyles)[number]
 
 export type ThemeCustomization = {
   density: ThemeDensity
@@ -12,6 +14,7 @@ export type ThemeCustomization = {
   neutral: ThemeNeutral
   baseColor: ThemeBaseColor
   style: ThemeStyleName
+  navigation: NavigationStyle
 }
 
 export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
@@ -20,6 +23,7 @@ export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
   neutral: 'default',
   baseColor: 'default',
   style: 'vega',
+  navigation: 'classic',
 }
 
 const BACKGROUND_TOKENS = new Set([
@@ -141,6 +145,7 @@ export function parseThemeCustomization(raw: string | null): ThemeCustomization 
       neutral: parsed.neutral === 'cool' || parsed.neutral === 'warm' || parsed.neutral === 'true' ? parsed.neutral : 'default',
       baseColor: baseColors.includes(parsed.baseColor as ThemeBaseColor) ? (parsed.baseColor as ThemeBaseColor) : 'default',
       style: styles.includes(parsed.style as ThemeStyleName) ? (parsed.style as ThemeStyleName) : 'vega',
+      navigation: navigationStyles.find(style => style === parsed.navigation) ?? DEFAULT_THEME_CUSTOMIZATION.navigation,
     }
   } catch {
     return { ...DEFAULT_THEME_CUSTOMIZATION }

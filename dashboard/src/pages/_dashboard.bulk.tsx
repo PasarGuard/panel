@@ -3,10 +3,10 @@ import { useAdmin } from '@/hooks/use-admin'
 import PageTransition from '@/components/layout/page-transition'
 import { getDocsUrl } from '@/utils/docs-url'
 import { ArrowUpDown, Calendar, Lock, Group, UserPlus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Outlet, useLocation, useNavigate } from 'react-router'
-import { canReadResourcePage, hasPermission, hasScopeAll } from '@/utils/rbac'
+import { canAccessRoute } from '@/utils/rbac'
 
 const allTabs = [
   { id: 'create', label: 'bulk.createUsers', icon: UserPlus, url: '/bulk' },
@@ -19,10 +19,7 @@ const allTabs = [
 const BulkPage = () => {
   const { t } = useTranslation()
   const { admin } = useAdmin()
-  const canCreateUsers = hasPermission(admin, 'users', 'create')
-  const canReadUserTemplates = canReadResourcePage(admin, 'templates')
-  const canBulkUpdate = hasScopeAll(admin, 'users', 'update')
-  const tabs = allTabs.filter(tab => (tab.id === 'create' ? canCreateUsers && canReadUserTemplates : canBulkUpdate))
+  const tabs = useMemo(() => allTabs.filter(tab => canAccessRoute(admin, tab.url)), [admin])
   const navigate = useNavigate()
   const location = useLocation()
   const [activeTab, setActiveTab] = useState(allTabs[0].id)
