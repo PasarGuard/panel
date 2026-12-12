@@ -434,7 +434,8 @@ def _is_retriable_db_error(err) -> bool:
     if errno in (1213, 1205):
         return True
     orig = getattr(err, "orig", err)
-    if getattr(orig, "code", None) == "40P01":
+    # The asyncpg and psycopg adapters expose the SQLSTATE as `sqlstate`, psycopg2 as `pgcode`
+    if "40P01" in (getattr(orig, "sqlstate", None), getattr(orig, "pgcode", None)):
         return True
     message = str(err).lower()
     return "deadlock" in message or "lock wait timeout" in message or "database is locked" in message

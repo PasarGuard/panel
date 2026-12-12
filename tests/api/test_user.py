@@ -225,8 +225,11 @@ def test_update_users_status_does_not_refresh_users_individually():
 
     statements = asyncio.run(_update_status())
 
-    assert len(statements) == 1
-    assert statements[0].lstrip().upper().startswith("UPDATE")
+    # PostgreSQL first locks the rows in id order with one SELECT ... FOR UPDATE
+    writes = [statement for statement in statements if "FOR UPDATE" not in statement.upper()]
+    assert len(statements) - len(writes) <= 1
+    assert len(writes) == 1
+    assert writes[0].lstrip().upper().startswith("UPDATE")
 
 
 def test_get_user_uses_two_selects_and_preserves_lifetime_traffic():

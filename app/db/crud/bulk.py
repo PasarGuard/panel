@@ -21,6 +21,7 @@ from app.models.group import BulkGroup
 from app.models.user import BulkUser, BulkUserFilter, BulkUsersProxy
 
 from .general import get_datetime_add_expression
+from .locking import lock_rows_in_id_order
 from .user import _build_user_select_stmt, _explicit_ids
 
 
@@ -48,7 +49,8 @@ async def get_bulk_user_limit_targets(
     column = User.expire if field == "expire" else User.data_limit
     stmt = select(User.id, column).where(_bulk_user_target_filter(bulk_model, field))
     if lock:
-        stmt = stmt.with_for_update(of=User)
+        # In id order, like the other user writers, so a concurrent one cannot deadlock with this write
+        stmt = stmt.order_by(User.id).with_for_update(of=User)
     result = await db.execute(stmt)
     return result.all()
 
@@ -131,6 +133,7 @@ async def reset_all_users_data_usage(
     reset_users = update(User).values(used_traffic=0, status=reset_status)
     if admin:
         reset_users = reset_users.where(User.admin_id == admin.id)
+    await lock_rows_in_id_order(db, User, *([User.admin_id == admin.id] if admin else []))
     await db.execute(reset_users)
 
     await db.execute(delete(UserUsageResetLogs).where(UserUsageResetLogs.user_id.in_(user_ids)))
@@ -149,10 +152,12 @@ async def disable_all_active_users(db: AsyncSession, admin: Admin | None = None)
         db (AsyncSession): Database session.
         admin (Optional[Admin]): Admin to filter users by, if any.
     """
-    query = update(User).where(User.status.in_((UserStatus.active, UserStatus.on_hold)))
+    conditions = [User.status.in_((UserStatus.active, UserStatus.on_hold))]
     if admin:
-        query = query.filter(User.admin_id == admin.id)
+        conditions.append(User.admin_id == admin.id)
+    query = update(User).where(*conditions)
 
+    await lock_rows_in_id_order(db, User, *conditions)
     await db.execute(
         query.values(
             {User.status: UserStatus.disabled, User.last_status_change: dt.now(UTC)},
@@ -182,6 +187,11 @@ async def activate_all_disabled_users(db: AsyncSession, admin: Admin | None = No
     if admin:
         query_for_active_users = query_for_active_users.where(User.admin_id == admin.id)
         query_for_on_hold_users = query_for_on_hold_users.where(User.admin_id == admin.id)
+
+    # Both updates below only touch disabled users
+    await lock_rows_in_id_order(
+        db, User, User.status == UserStatus.disabled, *([User.admin_id == admin.id] if admin else [])
+    )
 
     # Back on hold: like an edit, it makes earlier traffic not count as coming online.
     now = dt.now(UTC)
@@ -482,6 +492,7 @@ async def update_users_proxy_settings(
     """
     final_filter = _create_final_filter(bulk_model)
 
+    await lock_rows_in_id_order(db, User, final_filter)
     # Capture target IDs without materializing users before the update.
     select_stmt = select(User.id).where(final_filter)
     result = await db.execute(select_stmt)
