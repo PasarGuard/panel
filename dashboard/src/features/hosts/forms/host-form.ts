@@ -529,7 +529,7 @@ export const HostFormSchema = z.object({
   mihomo_ech_query_server_name: z.string().max(255).optional(),
   sing_box_ech_config: z.string().optional(),
   sing_box_ech_query_server_name: z.string().max(255).optional(),
-  pinned_peer_cert_sha256: z.string().max(128, 'Pinned peer cert SHA256 must be at most 128 characters').optional(),
+  pinned_peer_cert_sha256: z.string().optional(),
   verify_peer_cert_by_name: z.array(z.string()).default([]),
   fragment_settings: z
     .object({
