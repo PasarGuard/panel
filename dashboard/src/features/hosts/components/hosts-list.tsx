@@ -419,25 +419,6 @@ export default function HostsList({
       toast.error(t('host.duplicateFailed', { name: host.remark || '' }))
     }
   }
-  const cleanEmptyValues = (obj: any) => {
-    if (!obj) return undefined
-    const cleaned: any = {}
-    for (const [key, value] of Object.entries(obj)) {
-      if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && Object.keys(value).length === 0)) {
-        continue
-      }
-      if (typeof value === 'object') {
-        const cleanedValue = cleanEmptyValues(value)
-        if (cleanedValue !== undefined) {
-          cleaned[key] = cleanedValue
-        }
-      } else {
-        cleaned[key] = value
-      }
-    }
-    return Object.keys(cleaned).length > 0 ? cleaned : undefined
-  }
-
   const handleSubmit = async (data: HostFormValues): Promise<{ status: number }> => {
     try {
       if (editingHost?.id && !canUpdate) return { status: 403 }
