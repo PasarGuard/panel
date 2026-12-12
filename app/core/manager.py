@@ -68,6 +68,8 @@ class CoreManager:
         try:
             state_bytes = json.dumps(state).encode("utf-8")
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
+            # Force older versions to load from the database after a rollback.
+            await self._kv.delete("state")
         except Exception as exc:
             self._logger.warning(f"Failed to persist core state to NATS KV: {exc}")
 
