@@ -1,6 +1,6 @@
 import { Cell, Pie, PieChart, TooltipProps } from 'recharts'
 import { useTranslation } from 'react-i18next'
-import { Activity, Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Activity, Calendar, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 
 import useDirDetection from '@/hooks/use-dir-detection'
 import { Period } from '@/service/api'
@@ -10,29 +10,28 @@ import { Button } from '@/components/ui/button'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
-export type UserCountStatsModalData = {
+type StatsDistributionDialogData = {
   time: string
   _period_start: string
   [key: string]: string | number
 }
 
-export type UserCountStatsModalSeries = {
+type StatsDistributionDialogSeries = {
   key: string
   label: string
   color: string
 }
 
-type UserCountStatsModalProps = {
+type StatsDistributionDialogProps = {
   open: boolean
   onClose: () => void
-  data: UserCountStatsModalData | null
+  data: StatsDistributionDialogData | null
   period: Period
-  metricLabel: string
-  series: UserCountStatsModalSeries[]
-  allChartData?: UserCountStatsModalData[]
+  series: StatsDistributionDialogSeries[]
+  allChartData?: StatsDistributionDialogData[]
   currentIndex?: number
   onNavigate?: (index: number) => void
-}
+} & ({ variant: 'user-count'; metricLabel: string } | { variant: 'subscription-clients' })
 
 type PieDataPoint = {
   name: string
@@ -41,7 +40,7 @@ type PieDataPoint = {
   fill: string
 }
 
-function CountDistributionTooltip({ active, payload }: TooltipProps<number, string>) {
+function DistributionTooltip({ active, payload, totalLabel }: TooltipProps<number, string> & { totalLabel: string }) {
   const { t } = useTranslation()
 
   if (!active || !payload || !payload.length) return null
@@ -55,7 +54,7 @@ function CountDistributionTooltip({ active, payload }: TooltipProps<number, stri
         <span className="text-foreground font-medium">{data.name}</span>
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-muted-foreground">{t('statistics.totalUsers', { defaultValue: 'Total' })}</span>
+        <span className="text-muted-foreground">{totalLabel}</span>
         <span dir="ltr" className="text-foreground font-mono font-semibold">
           {data.count.toLocaleString()}
         </span>
@@ -68,12 +67,20 @@ function CountDistributionTooltip({ active, payload }: TooltipProps<number, stri
   )
 }
 
-export default function UserCountStatsModal({ open, onClose, data, period, metricLabel, series, allChartData = [], currentIndex = 0, onNavigate }: UserCountStatsModalProps) {
+export default function StatsDistributionDialog(props: StatsDistributionDialogProps) {
+  const { open, onClose, data, period, series, allChartData = [], currentIndex = 0, onNavigate } = props
   const { t, i18n } = useTranslation()
   const dir = useDirDetection()
 
   if (!data) return null
 
+  const isUserCount = props.variant === 'user-count'
+  const Icon = isUserCount ? Activity : Users
+  const title = isUserCount
+    ? t('statistics.userCountDetails', { defaultValue: 'User Count Details' })
+    : t('statistics.subscriptionDistributionDetails', { defaultValue: 'Subscription Client Details' })
+  const metricLabel = isUserCount ? props.metricLabel : t('statistics.subscriptionDistribution', { defaultValue: 'Subscription Client Distribution' })
+  const totalLabel = isUserCount ? t('statistics.totalUsers', { defaultValue: 'Total' }) : t('statistics.subscriptions', { defaultValue: 'Subscriptions' })
   const isRTL = dir === 'rtl'
   const formattedDate = data._period_start ? formatTooltipDate(data._period_start, period, i18n.language) : data.time
   const rows = series
@@ -119,8 +126,8 @@ export default function UserCountStatsModal({ open, onClose, data, period, metri
         <DialogHeader>
           <div className="flex flex-col items-start gap-3">
             <DialogTitle className="flex items-center gap-2">
-              <Activity className="h-4 w-4 sm:h-5 sm:w-5" />
-              {t('statistics.userCountDetails', { defaultValue: 'User Count Details' })}
+              <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
+              {title}
             </DialogTitle>
             {hasNavigation && (
               <div className="flex w-full items-center justify-center gap-1">
@@ -158,7 +165,7 @@ export default function UserCountStatsModal({ open, onClose, data, period, metri
               <div className="flex justify-center md:w-[200px] md:flex-shrink-0">
                 <ChartContainer config={pieChartConfig} className="h-[132px] w-[132px] sm:h-[160px] sm:w-[160px] md:h-[180px] md:w-[180px] [&_.recharts-text]:fill-transparent">
                   <PieChart>
-                    <ChartTooltip content={<CountDistributionTooltip />} />
+                    <ChartTooltip content={<DistributionTooltip totalLabel={totalLabel} />} />
                     <Pie data={pieData} dataKey="count" nameKey="name" innerRadius="58%" outerRadius="96%" paddingAngle={piePaddingAngle} strokeWidth={1.5}>
                       {pieData.map(item => (
                         <Cell key={item.name} fill={item.fill} />

@@ -33,7 +33,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Layers, Link2Off, Power, PowerOff, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import UserModal from '../dialogs/user-modal.lazy'
-import { PaginationControls } from './filters'
+import { PaginationControls } from '@/components/common/pagination-controls'
 import AdvanceSearchModal from '@/features/users/dialogs/advance-search-modal'
 import type { AdvanceSearchFormValue } from '@/features/users/forms/advance-search-form'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
@@ -1254,11 +1254,9 @@ const UsersTable = memo(() => {
       <PaginationControls
         currentPage={currentPage}
         totalPages={totalPages}
-        itemsPerPage={itemsPerPage}
-        totalUsers={totalUsers}
         isLoading={isPageLoading}
         onPageChange={handlePageChange}
-        onItemsPerPageChange={handleItemsPerPageChange}
+        pageSize={{ value: itemsPerPage, onChange: handleItemsPerPageChange }}
       />
       {canUpdateUsers && selectedUser && (
         <UserModal

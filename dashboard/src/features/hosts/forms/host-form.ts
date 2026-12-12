@@ -247,7 +247,7 @@ export function mapHostTransportSettingsForApi(settings: HostFormValues['transpo
   }
 }
 
-export function mapMasqueXmuxForForm(xmux: XMuxSettings | null | undefined): (MasqueXMuxFormValues & { h_max_request_times?: string }) | undefined {
+export function mapMasqueXmuxForForm(xmux: XMuxSettings | null | undefined) {
   if (!xmux) return undefined
   return {
     max_concurrency: xmux.maxConcurrency ?? undefined,
