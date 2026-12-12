@@ -21,10 +21,6 @@ async def get_role(db: AsyncSession, role_id: int) -> AdminRole | None:
     return (await db.execute(select(AdminRole).where(AdminRole.id == role_id))).scalar_one_or_none()
 
 
-async def get_role_by_name(db: AsyncSession, name: str) -> AdminRole | None:
-    return (await db.execute(select(AdminRole).where(AdminRole.name == name))).scalar_one_or_none()
-
-
 async def get_roles(db: AsyncSession, query: AdminRoleListQuery) -> tuple[list[AdminRole], int]:
     stmt = select(AdminRole)
     if query.search:

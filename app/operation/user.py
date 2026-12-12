@@ -193,10 +193,6 @@ def _resolve_enabled_user_status(user: User) -> UserStatus:
 
 class UserOperation(BaseOperation):
     @staticmethod
-    def _is_non_blocking_sync_operator(operator_type: OperatorType) -> bool:
-        return operator_type in (OperatorType.API, OperatorType.WEB)
-
-    @staticmethod
     def _apply_explicit_null_hwid_limit(db_user: User, modified_user: UserModify) -> None:
         if "hwid_limit" in modified_user.model_fields_set and modified_user.hwid_limit is None:
             db_user.hwid_limit = None
@@ -305,16 +301,6 @@ class UserOperation(BaseOperation):
                 users.append(user_model)
 
         return users
-
-    async def _filter_existing_usernames(self, db: AsyncSession, new_users: list[UserCreate]) -> list[UserCreate]:
-        if not new_users:
-            return []
-
-        existing_usernames = await get_existing_usernames(db, [user.username for user in new_users])
-        if not existing_usernames:
-            return new_users
-
-        return [user for user in new_users if user.username not in existing_usernames]
 
     async def _enforce_bulk_create_quota(
         self, db: AsyncSession, admin: AdminDetails, users_to_create_count: int
@@ -1222,61 +1208,6 @@ class UserOperation(BaseOperation):
             logger.info(f'User "{user.username}" subscription was revoked by admin "{admin.username}"')
 
         return self._build_bulk_action_response(users)
-
-    async def _bulk_set_user_status(
-        self, db: AsyncSession, db_users: list[User], status: UserStatus, admin: AdminDetails
-    ) -> list[UserNotificationResponse]:
-        if not db_users:
-            return []
-
-        prepared_updates = []
-        previous = self._notification_snapshots(db_users)
-        for db_user in db_users:
-            original_status = db_user.status
-            modified_user = UserModify(status=status)
-            validated_groups = await self._prepare_modified_user(db, db_user, modified_user, admin)
-            prepared_updates.append((db_user, modified_user, validated_groups, original_status))
-
-        modified_user_ids: list[int] = []
-        try:
-            for db_user, modified_user, validated_groups, _ in prepared_updates:
-                await crud_modify_user(
-                    db,
-                    db_user,
-                    modified_user,
-                    groups=validated_groups,
-                    commit=False,
-                )
-                if db_user.id is not None:
-                    modified_user_ids.append(db_user.id)
-
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
-
-        modified_db_users = await self._load_users_by_ids(db, modified_user_ids)
-        await sync_users(modified_db_users)
-
-        users = [await self.validate_user(db_user) for db_user in modified_db_users]
-        users_by_id = {user.id: user for user in users}
-        modified: list[UserNotificationResponse] = []
-        status_changed: list[UserNotificationResponse] = []
-        for db_user, _, _, original_status in prepared_updates:
-            user = users_by_id.get(db_user.id)
-            if user is None:
-                continue
-            modified.append(user)
-            logger.info(f'User "{user.username}" with id "{user.id}" modified by admin "{admin.username}"')
-            if user.status != original_status:
-                status_changed.append(user)
-                old_status_value = getattr(original_status, "value", original_status)
-                new_status_value = getattr(user.status, "value", user.status)
-                logger.info(f'User "{user.username}" status changed from "{old_status_value}" to "{new_status_value}"')
-        asyncio.create_task(notification.bulk_modify_users(modified, admin, previous))
-        asyncio.create_task(notification.bulk_user_status_change(status_changed, admin))
-
-        return users
 
     async def _bulk_set_users_disabled(
         self, db: AsyncSession, db_users: list[User], disabled: bool, admin: AdminDetails

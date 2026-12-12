@@ -462,30 +462,6 @@ async def get_admins_simple(
     )
 
 
-async def get_active_admins_with_data_limit(
-    db: AsyncSession,
-    *,
-    threshold: int | None = None,
-    admin_ids: list[int] | None = None,
-) -> list[Admin]:
-    """Return active admins with a finite data_limit, used by warning-threshold checks."""
-    stmt = select(Admin).where(
-        Admin.status == AdminStatus.active,
-        Admin.data_limit.isnot(None),
-        Admin.data_limit > 0,
-    )
-
-    if threshold is not None:
-        stmt = stmt.where(Admin.used_traffic >= (Admin.data_limit * (threshold / 100)))
-
-    if admin_ids is not None:
-        if not admin_ids:
-            return []
-        stmt = stmt.where(Admin.id.in_(admin_ids))
-
-    return list((await db.execute(stmt)).scalars().all())
-
-
 async def get_usage_percentage_reached_admins(
     db: AsyncSession,
     percentage: int,
@@ -566,30 +542,6 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
     return inserted_data
 
 
-async def create_admin_notification_reminder_if_absent(
-    db: AsyncSession,
-    admin_id: int,
-    reminder_type: ReminderType,
-    threshold: int = 0,
-) -> bool:
-    """Create an admin reminder row and return whether this call claimed it."""
-    existing_reminder_id = await db.scalar(
-        select(AdminNotificationReminder.id)
-        .where(
-            AdminNotificationReminder.admin_id == admin_id,
-            AdminNotificationReminder.type == reminder_type,
-            AdminNotificationReminder.threshold == threshold,
-        )
-        .limit(1)
-    )
-    if existing_reminder_id is not None:
-        return False
-
-    db.add(AdminNotificationReminder(admin_id=admin_id, type=reminder_type, threshold=threshold))
-    await db.commit()
-    return True
-
-
 async def delete_admin_notification_reminders(
     db: AsyncSession,
     admin_id: int,
@@ -619,21 +571,6 @@ async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
         )
     )
     return list((await db.execute(stmt)).scalars().all())
-
-
-async def get_limited_admin_ids_with_user_sync(db: AsyncSession) -> set[int]:
-    """Return IDs of currently limited admins that have disconnect_users_when_limited=True.
-    Used to exclude their users from node sync — avoids loading relationships."""
-    stmt = (
-        select(Admin.id)
-        .join(AdminRole, Admin.role_id == AdminRole.id)
-        .where(
-            Admin.status == AdminStatus.limited,
-            AdminRole.disconnect_users_when_limited.is_(True),
-        )
-    )
-    result = await db.execute(stmt)
-    return set(result.scalars().all())
 
 
 async def update_admin_status(db: AsyncSession, db_admin: Admin, new_status: AdminStatus) -> Admin:

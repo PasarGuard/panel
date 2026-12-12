@@ -61,10 +61,6 @@ def register_refresh_handler(handler: RefreshHandler | None) -> None:
     _refresh_handler = handler
 
 
-def get_refresh_handler() -> RefreshHandler | None:
-    return _refresh_handler
-
-
 def _has_wireguard_identity(user: User) -> bool:
     wireguard = user.proxies.wireguard
     return bool(wireguard.public_key and wireguard.peer_ips)

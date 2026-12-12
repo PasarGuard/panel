@@ -1,5 +1,3 @@
-from functools import wraps
-
 from app.models.admin import AdminDetails
 from app.models.admin_role import PermissionScope, RoleLimits, RolePermissions
 
@@ -194,20 +192,3 @@ def apply_group_access(admin: AdminDetails, ids: list[int] | None) -> list[int] 
 def apply_template_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_template_ids."""
     return _intersect_ids(ids, get_allowed_template_ids(admin))
-
-
-def check_permission(resource: str, action: str):
-    """
-    Decorator for operation-layer methods.
-    Signature: async def method(self, db, *args, admin: AdminDetails, **kwargs)
-    """
-
-    def decorator(func):
-        @wraps(func)
-        async def wrapper(self, db, *args, admin: AdminDetails, **kwargs):
-            enforce_permission(admin, resource, action)
-            return await func(self, db, *args, admin=admin, **kwargs)
-
-        return wrapper
-
-    return decorator

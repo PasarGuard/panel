@@ -348,21 +348,6 @@ async def get_wireguard_subscription_user(
     return user
 
 
-async def get_user_lifetime_used_traffic(db: AsyncSession, user_id: int) -> int:
-    stmt = (
-        select(
-            func.coalesce(func.sum(UserUsageResetLogs.used_traffic_at_reset), 0) + func.coalesce(User.used_traffic, 0)
-        )
-        .select_from(User)
-        .outerjoin(UserUsageResetLogs, UserUsageResetLogs.user_id == User.id)
-        .where(User.id == user_id)
-        .group_by(User.id)
-    )
-    result = await db.execute(stmt)
-    value = result.scalar_one_or_none()
-    return int(value or 0)
-
-
 async def get_existing_usernames(db: AsyncSession, usernames: Sequence[str]) -> set[str]:
     """
     Returns the set of usernames that already exist in the database.
@@ -373,22 +358,6 @@ async def get_existing_usernames(db: AsyncSession, usernames: Sequence[str]) -> 
     stmt = select(User.username).where(User.username.in_(usernames))
     result = await db.execute(stmt)
     return set(result.scalars().all())
-
-
-async def get_users_with_proxy_settings(
-    db: AsyncSession,
-    *,
-    exclude_user_id: int | None = None,
-) -> list[User]:
-    """
-    Retrieve users for proxy-settings related operations without eager-loading relations.
-    """
-    stmt = select(User)
-    if exclude_user_id is not None:
-        stmt = stmt.where(User.id != exclude_user_id)
-
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
 
 
 def _user_hwid_count_subquery():
@@ -1037,32 +1006,6 @@ async def get_users_by_ids(
     return [users_by_id[user_id] for user_id in user_ids if user_id in users_by_id]
 
 
-async def get_users_count(db: AsyncSession, status: UserStatus = None, admin_id: int | None = None) -> int:
-    """
-    Gets the total count of users with optional filters.
-
-    Args:
-        db (AsyncSession): Database session.
-        status (UserStatus, optional): Filter by user status.
-        admin_id (int, optional): Filter by admin.
-    Returns:
-        int: Total count of users.
-    """
-    stmt = select(func.count(User.id))
-
-    filters = []
-    if status:
-        filters.append(User.status == status)
-    if admin_id:
-        filters.append(User.admin_id == admin_id)
-
-    if filters:
-        stmt = stmt.where(and_(*filters))
-
-    result = await db.execute(stmt)
-    return result.scalar()
-
-
 def _build_user_count_metrics_query(
     statuses: list[UserStatus], online_since: datetime, admin_id: int | None = None
 ) -> Select:
@@ -1413,13 +1356,6 @@ async def _reset_users_traffic_and_log(
     )
     if clean_chart_data:
         await db.execute(delete(NodeUserUsage).where(_explicit_ids(NodeUserUsage.user_id, user_ids)))
-
-
-async def clear_user_node_usages(db: AsyncSession, user_id: int, *, before: datetime | None = None) -> None:
-    stmt = delete(NodeUserUsage).where(NodeUserUsage.user_id == user_id)
-    if before is not None:
-        stmt = stmt.where(NodeUserUsage.created_at <= before)
-    await db.execute(stmt)
 
 
 async def reset_user_data_usage(
@@ -2279,30 +2215,6 @@ async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
     await db.commit()
     _restore_reseted_usage(users, reseted_usage)
     return users
-
-
-async def create_notification_reminder(
-    db: AsyncSession, reminder_type: ReminderType, expires_at: datetime, user_id: int, threshold: int | None = None
-) -> NotificationReminder:
-    """
-    Creates a new notification reminder.
-
-    Args:
-        db (AsyncSession): The database session.
-        reminder_type (ReminderType): The type of reminder.
-        expires_at (datetime): The expiration time of the reminder.
-        user_id (int): The ID of the user associated with the reminder.
-        threshold (Optional[int]): The threshold value to check for (e.g., days left or usage percent).
-
-    Returns:
-        NotificationReminder: The newly created NotificationReminder object.
-    """
-    reminder = NotificationReminder(type=reminder_type, expires_at=expires_at, user_id=user_id)
-    if threshold is not None:
-        reminder.threshold = threshold
-    db.add(reminder)
-    await db.commit()
-    return reminder
 
 
 async def bulk_create_notification_reminders(db: AsyncSession, reminder_data: list[dict]) -> None:
