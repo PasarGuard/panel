@@ -99,3 +99,75 @@ async def test_global_status_subset_includes_unowned_and_online_outside_subset(s
     )
     await db.flush()
     assert await get_users_count_metrics(db, statuses, window) == ({"active": 1, "total": 1}, 1)
+
+
+async def test_broad_ranked_pages_and_deep_sorts_match_unpaged_results(search_db):
+    db = search_db
+    owner = Admin(username="scope", hashed_password="test")
+    db.add(owner)
+    await db.flush()
+    await db.execute(
+        text("""
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<1100)
+            INSERT INTO users (username, admin_id, created_at, status, used_traffic, data_limit_reset_strategy, note)
+            SELECT printf('term_%04d', i), :owner, datetime('2026-01-01'), 'active', i%3, 'no_reset', NULL FROM seq
+        """),
+        {"owner": owner.id},
+    )
+    db.add_all(
+        [
+            User(username="tErM", admin_id=owner.id),
+            User(username="TERM", admin_id=owner.id),
+            User(username="term", admin_id=owner.id),
+            User(username="other", note="Term", admin_id=owner.id),
+            User(username="Term"),
+        ]
+    )
+    await db.flush()
+    await _install(db)
+    await db.execute(text("CREATE INDEX ix_users_lower_username ON users (lower(username))"))
+    for search, sort in [
+        ("Term", []),
+        ("Term", ["-created_at"]),
+        ("term", ["username"]),
+        ("Term", ["-hwid_count", "online_at", "used_traffic"]),
+        ("", ["created_at"]),
+        ("", ["-used_traffic"]),
+    ]:
+        query = UserListQuery(search=search, admin=[owner.username], sort=sort)
+        expected = await get_users(db, query, load_usage_logs=False)
+        assert len(expected) == 1104
+        if search == "term":
+            assert expected[0].username == "term"
+        for offset in (0, 1, 2, 3, 1000, 1103, 1104, 1500):
+            page = query.model_copy(update={"offset": offset, "limit": 2})
+            users, total = await get_users(
+                db,
+                page,
+                return_with_count=True,
+                load_usage_logs=False,
+                load_hwid_count=True,
+                load_lifetime_used_traffic=True,
+            )
+            assert total == len(expected)
+            assert [u.id for u in users] == [u.id for u in expected[offset : offset + 2]]
+            assert all(u.hwid_count == u.reseted_usage == 0 for u in users)
+
+    simple = UserSimpleListQuery(search="term", sort=["-id"])
+    all_rows, count = await get_users_simple(db, simple, admin=owner)
+    assert count == 1103
+    for offset in (0, 1, 3, 1000, 1102, 1103):
+        page, total = await get_users_simple(db, simple.model_copy(update={"offset": offset, "limit": 2}), admin=owner)
+        assert total == count
+        assert page == all_rows[offset : offset + 2]
+
+
+@pytest.mark.parametrize("case_sensitive", [False, True])
+async def test_sqlite_search_preserves_literal_matching_and_case(search_db, case_sensitive):
+    db = search_db
+    db.add_all([User(username="Ab_C"), User(username="AbXC"), User(username="other", note="ab_c/100%")])
+    await db.flush()
+    if case_sensitive:
+        await db.execute(text("PRAGMA case_sensitive_like=ON"))
+    assert (await _results(db, "aB_c"))[1::2] == (2, 1)
+    assert (await _results(db, "/100%"))[1::2] == (1, 0)

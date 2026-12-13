@@ -91,7 +91,7 @@ def _include_object(obj, name, type_, reflected, compare_to):
             "users_search_fts_idx", "users_search_fts_docsize",
         }:
             return False
-        if type_ == "index" and name in {"ix_users_username_trgm", "ix_users_note_trgm"}:
+        if type_ == "index" and name in {"ix_users_username_trgm", "ix_users_note_trgm", "ix_users_lower_username"}:
             return False
     return True
 
