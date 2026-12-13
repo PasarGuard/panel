@@ -49,8 +49,9 @@ async def get_bulk_user_limit_targets(
     column = User.expire if field == "expire" else User.data_limit
     stmt = select(User.id, column).where(_bulk_user_target_filter(bulk_model, field))
     if lock:
-        # In id order, like the other user writers, so a concurrent one cannot deadlock with this write
-        stmt = stmt.order_by(User.id).with_for_update(of=User)
+        # In id order, like the other user writers, so a concurrent one cannot deadlock with this write.
+        # NO KEY UPDATE (key_share) is what the UPDATE takes and does not wait for foreign key inserts.
+        stmt = stmt.order_by(User.id).with_for_update(of=User, key_share=True)
     result = await db.execute(stmt)
     return result.all()
 

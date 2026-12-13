@@ -7,11 +7,12 @@ from operator import attrgetter
 
 from PasarGuardNodeBridge import NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common.service_pb2 import StatType
-from sqlalchemy import BigInteger, DateTime, and_, bindparam, case, func, insert, or_, select, union_all, update
+from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, union_all, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DatabaseError, DataError, IntegrityError, OperationalError
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Insert
 
 from app import on_shutdown, scheduler
@@ -227,6 +228,27 @@ def build_node_outbound_usage_upsert(dialect: str, upsert_params: list[dict]):
     return [(stmt, upsert_params)]
 
 
+def _pg_users_locked_in_id_order(ids_param: str, *conditions, name: str):
+    """A CTE that locks the users an UPDATE ... FROM unnest(...) is about to change, in id order.
+
+    The UPDATE alone locks rows in plan order: with a hash join that probes `users` with a sequential scan,
+    that is heap order. The usage reset and the bulk writers lock users in id order, so the two could
+    deadlock. The UPDATE joins this CTE, which takes the same FOR NO KEY UPDATE locks sorted by id first.
+    `ids_param` names the UPDATE's id array parameter; `= ANY(...)` lets the lock use the primary key.
+    `conditions` get the CTE's `users` alias, so the lock covers the same rows as the UPDATE.
+    """
+    users = aliased(User, name=f"{name}_users")
+    ids = bindparam(ids_param, type_=ARRAY(BigInteger()))
+    return (
+        select(users.id)
+        .where(users.id == any_(ids), *(condition(users) for condition in conditions))
+        .order_by(users.id)
+        .with_for_update(of=users, key_share=True)
+        .cte(name)
+        .prefix_with("MATERIALIZED")
+    )
+
+
 def build_user_traffic_update(dialect: str, usage_params: list[dict]):
     """Build a set-based user traffic update on PostgreSQL and MySQL, an executemany one on SQLite."""
     if dialect in ("postgresql", "mysql"):
@@ -256,9 +278,10 @@ def build_user_traffic_update(dialect: str, usage_params: list[dict]):
             .table_valued("uid", "value")
             .render_derived(name="usage_source")
         )
+        locked = _pg_users_locked_in_id_order("uids", name="locked_usage_users")
         stmt = (
             update(User)
-            .where(User.id == source.c.uid)
+            .where(User.id == locked.c.id, User.id == source.c.uid)
             .values(used_traffic=User.used_traffic + source.c.value)
             .execution_options(synchronize_session=False)
         )
@@ -285,7 +308,11 @@ def build_online_at_updates(dialect: str, user_ids: list[int], now: dt):
         return []
 
     cutoff = now - ONLINE_AT_WRITE_INTERVAL
-    stale_online_at = or_(User.online_at.is_(None), User.online_at <= cutoff)
+
+    def stale(users):
+        return or_(users.online_at.is_(None), users.online_at <= cutoff)
+
+    stale_online_at = stale(User)
 
     if dialect == "postgresql":
         source = (
@@ -293,9 +320,10 @@ def build_online_at_updates(dialect: str, user_ids: list[int], now: dt):
             .table_valued("uid")
             .render_derived(name="online_users")
         )
+        locked = _pg_users_locked_in_id_order("online_user_ids", stale, name="locked_online_users")
         stmt = (
             update(User)
-            .where(User.id == source.c.uid, stale_online_at)
+            .where(User.id == locked.c.id, User.id == source.c.uid, stale_online_at)
             .values(online_at=now)
             .execution_options(synchronize_session=False)
         )

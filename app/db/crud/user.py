@@ -1388,7 +1388,7 @@ async def _reset_users_traffic_and_log(
     if not user_ids:
         return
     selected = _explicit_ids(User.id, user_ids)
-    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update())
+    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
 
     reset_at = bindparam("reset_at", datetime.now(UTC), type_=UserUsageResetLogs.reset_at.type)
     await db.execute(
