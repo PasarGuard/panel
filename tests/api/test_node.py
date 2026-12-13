@@ -11,7 +11,7 @@ from sqlalchemy import event, func, inspect, select, update
 from sqlalchemy.orm import selectinload
 
 from app.db.crud.core import create_core_config, remove_core_config
-from app.db.crud.node import create_node as db_create_node, remove_node as db_remove_node
+from app.db.crud.node import create_node as db_create_node, get_nodes, remove_node as db_remove_node
 from app.db.models import (
     Admin,
     AdminRole,
@@ -33,7 +33,7 @@ from app.db.models import (
 )
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.core import CoreCreate
-from app.models.node import NodeCreate, NodeModify, NodeResponse, NodeSettings, NodesResponse
+from app.models.node import NodeCreate, NodeListQuery, NodeModify, NodeResponse, NodeSettings, NodesResponse
 from app.models.proxy import ProxyTable
 from app.models.stats import (
     NodeOutboundUsageStat,
@@ -832,6 +832,28 @@ def test_get_nodes_forwards_query_params(access_token, node_operator_mock):
     assert query.ids == [1, 2]
     assert query.search == "test"
     assert query.status == [NodeStatus.connected, NodeStatus.error]
+
+
+@pytest.mark.asyncio
+async def test_get_nodes_searches_address_before_pagination():
+    domain = f"{uuid4().hex}.example.com"
+    node_ids = []
+    async with TestSession() as session:
+        core = await create_core_config(session, core_create_model(unique_name("core_node_address_search")))
+        core_id = core.id
+        try:
+            for address in ("192.0.2.1", f"east.{domain}", f"west.{domain}"):
+                node = NodeCreate(
+                    **node_create_payload(name=unique_name("node"), address=address, core_config_id=core_id)
+                )
+                node_ids.append((await db_create_node(session, node)).id)
+
+            nodes, total = await get_nodes(session, NodeListQuery(search=f" {domain.upper()} ", limit=1))
+
+            assert total == 2
+            assert [node.id for node in nodes] == [node_ids[1]]
+        finally:
+            await cleanup_nodes_simple(core_id, node_ids)
 
 
 def test_reconnect_all_nodes_triggers_restart(access_token, node_operator_mock):

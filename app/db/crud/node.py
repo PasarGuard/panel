@@ -156,7 +156,13 @@ async def get_nodes(
         search_value = params.search.strip()
         if search_value:
             like_expression = f"%{search_value}%"
-            stmt = stmt.where(or_(Node.name.ilike(like_expression), Node.api_key.ilike(like_expression)))
+            stmt = stmt.where(
+                or_(
+                    Node.name.ilike(like_expression),
+                    Node.address.ilike(like_expression),
+                    Node.api_key.ilike(like_expression),
+                )
+            )
 
     # Get count before applying offset/limit
     count_query = select(func.count()).select_from(stmt.subquery())
