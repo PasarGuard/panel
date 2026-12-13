@@ -2,7 +2,7 @@ from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime as dt
 from typing import Literal
 
-from sqlalchemy import and_, case, cast, delete, func, insert, or_, select, text, true, update
+from sqlalchemy import and_, case, cast, delete, func, insert, literal, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
@@ -21,7 +21,7 @@ from app.models.group import BulkGroup
 from app.models.user import BulkUser, BulkUserFilter, BulkUsersProxy
 
 from .general import get_datetime_add_expression
-from .locking import lock_rows_in_id_order
+from .locking import locked_in_id_order
 from .user import _build_user_select_stmt, _explicit_ids
 
 
@@ -131,10 +131,11 @@ async def reset_all_users_data_usage(
     user_ids = select(User.id).where(User.admin_id == admin.id) if admin else select(User.id)
 
     reset_status = case((User.status == UserStatus.limited, UserStatus.active), else_=User.status)
-    reset_users = update(User).values(used_traffic=0, status=reset_status)
-    if admin:
-        reset_users = reset_users.where(User.admin_id == admin.id)
-    await lock_rows_in_id_order(db, User, *([User.admin_id == admin.id] if admin else []))
+    reset_users = (
+        update(User)
+        .where(locked_in_id_order(db, User, *([User.admin_id == admin.id] if admin else [])))
+        .values(used_traffic=0, status=reset_status)
+    )
     await db.execute(reset_users)
 
     await db.execute(delete(UserUsageResetLogs).where(UserUsageResetLogs.user_id.in_(user_ids)))
@@ -156,9 +157,8 @@ async def disable_all_active_users(db: AsyncSession, admin: Admin | None = None)
     conditions = [User.status.in_((UserStatus.active, UserStatus.on_hold))]
     if admin:
         conditions.append(User.admin_id == admin.id)
-    query = update(User).where(*conditions)
+    query = update(User).where(locked_in_id_order(db, User, *conditions))
 
-    await lock_rows_in_id_order(db, User, *conditions)
     await db.execute(
         query.values(
             {User.status: UserStatus.disabled, User.last_status_change: dt.now(UTC)},
@@ -177,33 +177,28 @@ async def activate_all_disabled_users(db: AsyncSession, admin: Admin | None = No
         db (AsyncSession): Database session.
         admin (Optional[Admin]): Admin to filter users by, if any.
     """
-    query_for_active_users = update(User).where(User.status == UserStatus.disabled)
-    query_for_on_hold_users = update(User).where(
-        and_(
-            User.status == UserStatus.disabled,
-            User.expire.is_(None),
-            User.on_hold_expire_duration.isnot(None),
-        )
-    )
+    conditions = [User.status == UserStatus.disabled]
     if admin:
-        query_for_active_users = query_for_active_users.where(User.admin_id == admin.id)
-        query_for_on_hold_users = query_for_on_hold_users.where(User.admin_id == admin.id)
+        conditions.append(User.admin_id == admin.id)
+    # Users that never started their plan go back on hold, the rest become active. One statement, so the rows
+    # are locked once, in id order.
+    back_on_hold = and_(User.expire.is_(None), User.on_hold_expire_duration.isnot(None))
 
-    # Both updates below only touch disabled users
-    await lock_rows_in_id_order(
-        db, User, User.status == UserStatus.disabled, *([User.admin_id == admin.id] if admin else [])
-    )
-
-    # Back on hold: like an edit, it makes earlier traffic not count as coming online.
     now = dt.now(UTC)
     await db.execute(
-        query_for_on_hold_users.values(
-            {User.status: UserStatus.on_hold, User.last_status_change: now, User.edit_at: now},
-        )
-    )
-    await db.execute(
-        query_for_active_users.values(
-            {User.status: UserStatus.active, User.last_status_change: dt.now(UTC)},
+        update(User)
+        .where(locked_in_id_order(db, User, *conditions))
+        .values(
+            {
+                # Typed literals: with only literal branches PostgreSQL would type the CASE as text
+                User.status: case(
+                    (back_on_hold, literal(UserStatus.on_hold, User.status.type)),
+                    else_=literal(UserStatus.active, User.status.type),
+                ),
+                User.last_status_change: now,
+                # Back on hold: like an edit, it makes earlier traffic not count as coming online.
+                User.edit_at: case((back_on_hold, now), else_=User.edit_at),
+            },
         )
     )
 
@@ -493,7 +488,6 @@ async def update_users_proxy_settings(
     """
     final_filter = _create_final_filter(bulk_model)
 
-    await lock_rows_in_id_order(db, User, final_filter)
     # Capture target IDs without materializing users before the update.
     select_stmt = select(User.id).where(final_filter)
     result = await db.execute(select_stmt)
@@ -523,7 +517,9 @@ async def update_users_proxy_settings(
             )
 
     # Perform the update
-    update_stmt = update(User).where(final_filter).values(proxy_settings=proxy_settings_expr)
+    update_stmt = (
+        update(User).where(locked_in_id_order(db, User, final_filter)).values(proxy_settings=proxy_settings_expr)
+    )
     await db.execute(update_stmt)
     await db.commit()
 

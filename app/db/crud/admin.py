@@ -10,7 +10,7 @@ from app.db.crud.general import (
     fetch_simple_list,
     get_scoped_user_usage,
 )
-from app.db.crud.locking import lock_rows_in_id_order
+from app.db.crud.locking import locked_in_id_order
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -797,8 +797,9 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
     # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
     # whoever gets the id next.
-    await lock_rows_in_id_order(db, User, User.admin_id.in_(admin_ids))
-    await db.execute(update(User).where(User.admin_id.in_(admin_ids)).values(admin_id=None))
+    await db.execute(
+        update(User).where(locked_in_id_order(db, User, User.admin_id.in_(admin_ids))).values(admin_id=None)
+    )
     await db.execute(delete(APIKey).where(APIKey.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminPasskey).where(AdminPasskey.admin_id.in_(admin_ids)))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))

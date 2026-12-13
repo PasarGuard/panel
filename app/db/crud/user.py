@@ -84,7 +84,7 @@ from .general import (
     to_utc_for_filter,
 )
 from .group import get_groups_by_ids
-from .locking import lock_rows_in_id_order
+from .locking import locked_in_id_order
 from .wireguard import (
     lock_users_subnets,
     release_allocations_by_user_ids,
@@ -2150,10 +2150,9 @@ async def update_users_status(db: AsyncSession, users: list[User], status: UserS
     user_ids = [user.id for user in users]
     changed_at = datetime.now(UTC)
     reseted_usage = _snapshot_reseted_usage(users)
-    await lock_rows_in_id_order(db, User, User.id.in_(user_ids))
     stmt = (
         update(User)
-        .where(User.id.in_(user_ids))
+        .where(locked_in_id_order(db, User, User.id.in_(user_ids)))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )

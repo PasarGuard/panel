@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import select, text, update
 
 from app.db.crud.bulk import reset_all_users_data_usage
-from app.db.crud.locking import lock_rows_in_id_order
+from app.db.crud.locking import locked_in_id_order
 from app.db.crud.user import get_user_by_id, update_users_status
 from app.db.models import NodeUserUsage, User, UserStatus
 from app.jobs import record_usages
@@ -120,8 +120,8 @@ async def test_online_at_update_does_not_deadlock_with_ordered_writers(session_f
 
 @pytest.mark.asyncio
 async def test_id_order_lock_does_not_wait_for_usage_history_inserts(session_factory):  # noqa: F811
-    """A usage-history insert holds FOR KEY SHARE on its user through the foreign key. The lock taken before a
-    multi-row update must not conflict with it, just like the UPDATE itself does not."""
+    """A usage-history insert holds FOR KEY SHARE on its user through the foreign key. The id-order lock of a
+    multi-row update must not conflict with it, just like a plain UPDATE does not."""
     async with session_factory() as db:
         if db.bind.dialect.name != "postgresql":
             pytest.skip("row lock strengths are PostgreSQL behavior")
@@ -134,7 +134,10 @@ async def test_id_order_lock_does_not_wait_for_usage_history_inserts(session_fac
         history_db.add(NodeUserUsage(created_at=datetime.now(UTC), user_id=user_id, node_id=None, used_traffic=1))
         await history_db.flush()
 
-        await asyncio.wait_for(lock_rows_in_id_order(writer_db, User, User.id == user_id), timeout=5)
+        locked_update = (
+            update(User).where(locked_in_id_order(writer_db, User, User.id == user_id)).values(used_traffic=5)
+        )
+        await asyncio.wait_for(writer_db.execute(locked_update), timeout=5)
         await writer_db.rollback()
         await history_db.rollback()
 
