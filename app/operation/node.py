@@ -79,6 +79,8 @@ from app.node.nats_memory import clear_bridge_memory_for_node
 from app.operation import BaseOperation, OperatorType
 from app.operation.permissions import PermissionDenied, enforce_permission
 from app.utils.logger import get_logger
+from app.utils.pending_reads import PendingReads
+from app.utils.performance import phase
 from config import runtime_settings
 
 MAX_MESSAGE_LENGTH = 128
@@ -162,6 +164,7 @@ class NodeOperation(BaseOperation):
     def __init__(self, operator_type: OperatorType):
         """Select local or remote node-operation handlers for this process role."""
         super().__init__(operator_type)
+        self._node_stats_reads = PendingReads[NodeRealtimeStats]()
         if runtime_settings.role.runs_node:
             sync = needs_shared_bridge_memory()
             self._update_node_impl = self._update_node_sync if sync else self._update_node_local
@@ -928,7 +931,8 @@ class NodeOperation(BaseOperation):
         return await get_node_stats(db, node_id, start, end, period=query.period)
 
     async def get_node_system_stats(self, node_id: int) -> NodeRealtimeStats:
-        return await self._get_node_stats_impl(node_id)
+        with phase("node.realtime"):
+            return await self._node_stats_reads.run(node_id, lambda: self._get_node_stats_impl(node_id))
 
     async def get_nodes_system_stats(self) -> dict[int, NodeRealtimeStats | None]:
         return await self._get_nodes_stats_impl()

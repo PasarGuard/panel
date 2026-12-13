@@ -82,6 +82,20 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     return None
 
 
+def _include_object(obj, name, type_, reflected, compare_to):
+    # Optional dialect-specific indexes and FTS5 shadow tables are managed by
+    # the search migration. They have no portable ORM metadata equivalent.
+    if reflected and compare_to is None:
+        if type_ == "table" and name in {
+            "users_search_fts", "users_search_fts_config", "users_search_fts_data",
+            "users_search_fts_idx", "users_search_fts_docsize",
+        }:
+            return False
+        if type_ == "index" and name in {"ix_users_username_trgm", "ix_users_note_trgm"}:
+            return False
+    return True
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -111,6 +125,7 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     context.configure(
         connection=connection,
+        include_object=_include_object,
         target_metadata=target_metadata,
         render_as_batch=True,
         compare_type=_compare_type,

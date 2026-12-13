@@ -13711,6 +13711,108 @@ export function useRealtimeNodeStats<TData = Awaited<ReturnType<typeof realtimeN
 
 
 
+export const getStreamNodeStatsUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/realtime_stats/stream`
+}
+
+/**
+ * Stream fresh samples with the same permissions as the polling endpoint.
+ * @summary Stream Node Stats
+ */
+export const streamNodeStats = async (nodeId: number, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getStreamNodeStatsUrl(nodeId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamNodeStatsQueryKey = (nodeId: number,) => {
+    return [
+    `/api/node/${nodeId}/realtime_stats/stream`
+    ] as const;
+    }
+
+
+export const getStreamNodeStatsQueryOptions = <TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamNodeStatsQueryKey(nodeId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamNodeStats>>> = ({ signal }) => streamNodeStats(nodeId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeId !== null && nodeId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamNodeStatsQueryResult = NonNullable<Awaited<ReturnType<typeof streamNodeStats>>>
+export type StreamNodeStatsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamNodeStats>>,
+          TError,
+          Awaited<ReturnType<typeof streamNodeStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamNodeStats>>,
+          TError,
+          Awaited<ReturnType<typeof streamNodeStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Node Stats
+ */
+
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamNodeStatsQueryOptions(nodeId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getNodeOutboundsLatencyUrl = (nodeId: number,
     params?: NodeOutboundsLatencyParams,) => {
   const normalizedParams = new URLSearchParams();

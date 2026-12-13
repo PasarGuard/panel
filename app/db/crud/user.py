@@ -20,6 +20,7 @@ from sqlalchemy import (
     not_,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,6 +74,7 @@ from app.models.user import (
 )
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
 from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
+from app.utils.performance import phase
 
 from .general import (
     _build_trunc_expression,
@@ -506,6 +508,26 @@ def _build_user_sort_clauses(sort_options: list[UserSortOption]) -> list[ColumnE
     return clauses
 
 
+async def _sqlite_search_candidates(db: AsyncSession, term: str) -> ColumnElement[bool] | None:
+    """Narrow selective searches only. Always keep the original literal predicate and scope."""
+    if db.get_bind().dialect.name != "sqlite" or not 3 <= len(term) <= 500 or "\x00" in term:
+        return None
+
+    # Metadata-only test databases and builds without the trigram tokenizer
+    # have no search index. Check the schema without keeping process state.
+    if not await db.scalar(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users_search_fts'")):
+        return None
+
+    # Quoted FTS phrases preserve punctuation and neutralize MATCH operators.
+    phrase = '"' + term.replace('"', '""') + '"'
+    match = "SELECT rowid FROM users_search_fts WHERE users_search_fts MATCH :phrase"
+    if await db.scalar(text(match + " LIMIT 1 OFFSET 500"), {"phrase": phrase}) is not None:
+        return None
+    # Re-evaluate the subquery inside the page and count statements so a
+    # concurrent edit cannot leave a frozen list of matching IDs.
+    return User.id.in_(text(match).bindparams(phrase=phrase))
+
+
 def _username_contains(search: str) -> ColumnElement[bool]:
     # autoescape: "_" and "%" in usernames such as u_12345 are literal characters, not LIKE wildcards
     return User.username.icontains(search, autoescape=True)
@@ -585,6 +607,10 @@ async def get_users(
         filters.append(User.username.in_(query.usernames))
     search = (query.search or "").strip()
     if search:
+        with phase("users.search_probe"):
+            candidates = await _sqlite_search_candidates(db, search)
+        if candidates is not None:
+            filters.append(candidates)
         filters.append(or_(_username_contains(search), User.note.icontains(search, autoescape=True)))
 
     if query.status:
@@ -651,16 +677,18 @@ async def get_users(
     total = None
     if return_with_count:
         count_stmt = _build_user_count_stmt(stmt)
-        result = await db.execute(count_stmt)
-        total = result.scalar()
+        with phase("users.count"):
+            result = await db.execute(count_stmt)
+            total = result.scalar()
 
     if query.offset:
         stmt = stmt.offset(query.offset)
     if query.limit:
         stmt = stmt.limit(query.limit)
 
-    result = await db.execute(stmt)
-    users = list(result.unique().scalars().all())
+    with phase("users.page"):
+        result = await db.execute(stmt)
+        users = list(result.unique().scalars().all())
 
     if return_with_count:
         return users, total
@@ -692,6 +720,10 @@ async def get_users_simple(
         filters.append(User.username.in_(query.usernames))
     search = (query.search or "").strip()
     if search:
+        with phase("users.search_probe"):
+            candidates = await _sqlite_search_candidates(db, search)
+        if candidates is not None:
+            filters.append(candidates)
         filters.append(_username_contains(search))
     if admin:
         filters.append(User.admin_id == admin.id)
@@ -1106,8 +1138,20 @@ async def get_users_count_metrics(
     The ``total`` value includes only the requested statuses. Pass every
     ``UserStatus`` value when a complete user count is required.
     """
-    stmt = _build_user_count_metrics_query(statuses, datetime.now(UTC) - online_window, admin_id)
-    row = (await db.execute(stmt)).one()
+    online_since = datetime.now(UTC) - online_window
+    if admin_id is None and db.get_bind().dialect.name == "sqlite":
+        # Aggregate in (admin_id, status) index order first. The outer query
+        # processes at most one row per admin/status, including unowned users.
+        by_admin = select(User.status, func.count().label("n")).group_by(User.admin_id, User.status).subquery()
+        online = select(func.count()).select_from(User).where(User.online_at >= online_since).scalar_subquery()
+        stmt = select(
+            *(func.sum(by_admin.c.n).filter(by_admin.c.status == status).label(status.value) for status in statuses),
+            online.label("online"),
+        )
+    else:
+        stmt = _build_user_count_metrics_query(statuses, online_since, admin_id)
+    with phase("users.metrics"):
+        row = (await db.execute(stmt)).one()
 
     status_counts = {status.value: int(getattr(row, status.value) or 0) for status in statuses}
     status_counts["total"] = sum(status_counts.values())

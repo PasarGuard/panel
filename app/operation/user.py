@@ -119,6 +119,7 @@ from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
+from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
 from config import subscription_env_settings
@@ -1564,8 +1565,8 @@ class UserOperation(BaseOperation):
         )
 
         if query.load_sub:
-            tasks = [self.generate_subscription_url(user) for user in users]
-            urls = await asyncio.gather(*tasks)
+            with phase("users.subscription_urls"):
+                urls = await asyncio.gather(*(self.generate_subscription_url(user) for user in users))
 
             for user, url in zip(users, urls):
                 user.subscription_url = url

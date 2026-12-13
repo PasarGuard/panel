@@ -57,24 +57,10 @@ function TopLoadingBar({ height = 3, color, shadow = false, className = '' }: To
 
     window.addEventListener('storage', handleStorageChange)
 
-    const checkColorTheme = () => {
-      try {
-        const current = localStorage.getItem('color-theme') || 'default'
-        if (current !== colorThemeKey) {
-          setColorThemeKey(current)
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    const interval = setInterval(checkColorTheme, 100)
-
     return () => {
       window.removeEventListener('storage', handleStorageChange)
-      clearInterval(interval)
     }
-  }, [colorThemeKey])
+  }, [])
 
   const pathname = useMemo(() => location.pathname, [location.pathname])
 
