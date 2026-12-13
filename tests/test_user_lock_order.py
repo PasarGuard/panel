@@ -35,6 +35,23 @@ HEAP_ORDER_PLAN = ("enable_indexscan", "enable_bitmapscan")
 HEAP_ORDER_JOIN = (*HEAP_ORDER_PLAN, "enable_nestloop", "enable_mergejoin")
 
 
+async def _wait_until_blocked_by(session_factory, writer: asyncio.Task, writer_pid: int, blocker_pid: int):  # noqa: F811
+    """Wait until PostgreSQL shows the writer's backend waiting for a lock held by `blocker_pid`."""
+    deadline = asyncio.get_running_loop().time() + 10
+    async with session_factory() as probe_db:
+        while True:
+            if writer.done():
+                writer.result()  # raises the writer's own error, if any
+                pytest.fail("the writer finished without waiting for the lock on the lower id")
+            blockers = (await probe_db.execute(text("SELECT pg_blocking_pids(:pid)"), {"pid": writer_pid})).scalar_one()
+            await probe_db.rollback()
+            if blocker_pid in blockers:
+                return
+            if asyncio.get_running_loop().time() > deadline:
+                pytest.fail("timed out waiting for the writer to wait for the lock on the lower id")
+            await asyncio.sleep(0.02)
+
+
 async def _crossing_writes(session_factory, write, *, fillers: int = 0, disabled_plans=HEAP_ORDER_PLAN):  # noqa: F811
     """Run `write(db, user_ids)` while another transaction updates the same two users in id order."""
     async with session_factory() as db:
@@ -51,14 +68,15 @@ async def _crossing_writes(session_factory, write, *, fillers: int = 0, disabled
     async with session_factory() as ordered_db, session_factory() as writer_db:
         for setting in disabled_plans:
             await writer_db.execute(text(f"SET LOCAL {setting} = off"))
+        writer_pid = (await writer_db.execute(text("SELECT pg_backend_pid()"))).scalar_one()
 
         bump = update(User).values(used_traffic=User.used_traffic + 1)
         await ordered_db.execute(bump.where(User.id == low_id))
+        ordered_pid = (await ordered_db.execute(text("SELECT pg_backend_pid()"))).scalar_one()
 
         writer = asyncio.create_task(write(writer_db, [low_id, high_id]))
-        # Let the writer reach the lock on `low`; with plan-order locking it holds `high` by now
-        await asyncio.sleep(0.5)
-        assert not writer.done(), "the writer should be waiting for the lock on the lower id"
+        # The writer must be waiting for `low` before `high` is touched; with plan-order locking it holds `high`
+        await _wait_until_blocked_by(session_factory, writer, writer_pid, ordered_pid)
 
         await asyncio.wait_for(ordered_db.execute(bump.where(User.id == high_id)), timeout=10)
         await ordered_db.commit()
