@@ -672,6 +672,25 @@ class UserOperation(BaseOperation):
             if next_plan is not None and not features.can_use_next_plan:
                 await self.raise_error(message="Next plan is not allowed for your role", code=403, db=db)
 
+    async def _enforce_template_hwid_limit(
+        self, db: AsyncSession, admin: AdminDetails, user_template: UserTemplate
+    ) -> None:
+        """Hold a template's device limit to the role's per-user HWID limits, like a manual write."""
+        if admin.is_owner:
+            return
+        effective_hwid_conf = resolve_effective_hwid_settings(
+            await hwid_settings(),
+            admin.role.hwid if admin.role is not None else None,
+        )
+        await self._enforce_user_limits(
+            db,
+            admin,
+            hwid_limit=resolve_effective_hwid_limit(user_template.hwid_limit, effective_hwid_conf),
+            require_finite_data_limit=False,
+            require_finite_expire=False,
+            require_finite_on_hold_timeout=False,
+        )
+
     async def _enforce_manual_user_write_access(self, admin: AdminDetails, db: AsyncSession) -> None:
         if admin.is_owner or admin.role is None:
             return
@@ -1820,6 +1839,7 @@ class UserOperation(BaseOperation):
 
         new_user = self._build_user_create_from_template(user_template, new_template_user)
 
+        await self._enforce_template_hwid_limit(db, admin, user_template)
         # Template defines data_limit/expire/etc — only check max_users
         await self._enforce_user_limits(
             db,
@@ -1851,6 +1871,7 @@ class UserOperation(BaseOperation):
             await self.raise_error(message=error_messages, code=400)
 
         modify_user = self.apply_settings(modify_user, user_template)
+        await self._enforce_template_hwid_limit(db, admin, user_template)
         validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
 
         if user_template.reset_usages:
@@ -1892,6 +1913,8 @@ class UserOperation(BaseOperation):
 
         if user_template.is_disabled:
             await self.raise_error("this template is disabled", 403)
+
+        await self._enforce_template_hwid_limit(db, admin, user_template)
 
         if bulk_users.strategy == UsernameGenerationStrategy.random:
             if template_payload.username not in (None, ""):
@@ -1967,6 +1990,8 @@ class UserOperation(BaseOperation):
 
         if user_template.is_disabled:
             await self.raise_error("this template is disabled", 403)
+
+        await self._enforce_template_hwid_limit(db, admin, user_template)
 
         prepared_updates = []
         previous = self._notification_snapshots(db_users)
