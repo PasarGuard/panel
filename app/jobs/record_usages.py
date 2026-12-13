@@ -159,7 +159,7 @@ def build_node_user_usage_upsert(dialect: str, upsert_params: list[dict]):
     # SQLite can bind every row to the same statement. Joining both parents
     # inside the write skips users and nodes deleted during stats collection.
     source = (
-        select(bindparam("created_at", type_=DateTime(timezone=True)), User.id, Node.id, bindparam("value"))
+        select(bindparam("created_at"), User.id, Node.id, bindparam("value"))
         .select_from(User)
         .join(Node, Node.id == bindparam("node_id"))
         .where(User.id == bindparam("uid"))
@@ -169,7 +169,11 @@ def build_node_user_usage_upsert(dialect: str, upsert_params: list[dict]):
         index_elements=["created_at", "user_id", "node_id"],
         set_={"used_traffic": NodeUserUsage.used_traffic + stmt.excluded.used_traffic},
     )
-    return [(stmt, upsert_params)]
+    # SQLite compares the bucket key as text. Match the old sqlite3 adapter
+    # exactly, including the UTC offset, so a mid-bucket upgrade adds to the
+    # existing row. Keep the caller's datetime keys intact for retries.
+    params = [dict(row, created_at=row["created_at"].isoformat(" ")) for row in upsert_params]
+    return [(stmt, params)]
 
 
 def build_node_outbound_usage_upsert(dialect: str, upsert_params: list[dict]):

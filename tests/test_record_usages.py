@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -903,6 +903,43 @@ async def test_record_user_stats_batched_skips_missing_users(session_factory):
         records = rows.all()
 
     assert records == [(user_id, 100)]
+
+
+@pytest.mark.asyncio
+async def test_sqlite_usage_preserves_existing_bucket_across_upgrade(session_factory):
+    if await record_usages.get_dialect() != "sqlite":
+        pytest.skip("SQLite stores timestamp keys as text")
+    bucket = datetime(2026, 1, 2, 3, 10, tzinfo=UTC)
+    async with session_factory() as session:
+        user = User(username="usage-upgrade")
+        node = Node(
+            name="usage-upgrade",
+            address="10.0.0.1",
+            port=1000,
+            api_port=1001,
+            server_ca="ca",
+            api_key="key",
+            core_config_id=None,
+        )
+        session.add_all([user, node])
+        await session.flush()
+        # The previous UNION ALL writer used sqlite3's datetime adapter.
+        await session.execute(
+            text(
+                "INSERT INTO node_user_usages (created_at, user_id, node_id, used_traffic) "
+                "VALUES ('2026-01-02 03:10:00+00:00', :uid, :node_id, 10)"
+            ),
+            {"uid": user.id, "node_id": node.id},
+        )
+        await session.commit()
+
+    row = {"uid": user.id, "node_id": node.id, "created_at": bucket, "value": 4}
+    await record_usages._write_node_user_usage_params(
+        "sqlite", [row, row, dict(row, created_at=bucket + timedelta(minutes=10))]
+    )
+    async with session_factory() as session:
+        rows = await session.execute(text("SELECT created_at, used_traffic FROM node_user_usages ORDER BY created_at"))
+        assert rows.all() == [("2026-01-02 03:10:00+00:00", 18), ("2026-01-02 03:20:00+00:00", 4)]
 
 
 @pytest.mark.asyncio
