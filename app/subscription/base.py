@@ -12,6 +12,11 @@ from app.models.subscription import SubscriptionInboundData, XHTTPTransportConfi
 
 from .share_links import SHARE_LINK_ERRORS, parse_share_link
 
+SHADOWSOCKS_IETF_METHODS = {
+    "chacha20-poly1305": "chacha20-ietf-poly1305",
+    "xchacha20-poly1305": "xchacha20-ietf-poly1305",
+}
+
 
 def normalize_and_remove_none_values(data: dict) -> dict:
     """
@@ -254,17 +259,11 @@ class BaseSubscription:
         return f"{inbound_password}:{base64_string}"
 
     @staticmethod
-    def detect_shadowsocks_2022(
-        is_2022: bool, inbound_method: str, user_method: str, inbound_password: str, user_password: str
-    ) -> tuple[str, str]:
-        """Detect and handle Shadowsocks 2022 password format"""
-        if is_2022:
-            password = BaseSubscription.password_to_2022(inbound_password, user_password, inbound_method)
-            method = inbound_method
-        else:
-            password = user_password
-            method = user_method
-        return method, password
+    def shadowsocks_credentials(inbound: SubscriptionInboundData, user_password: str) -> tuple[str, str]:
+        password = user_password
+        if inbound.is_2022:
+            password = BaseSubscription.password_to_2022(inbound.password, user_password, inbound.method)
+        return inbound.method, password
 
     @staticmethod
     def vless_route(uuid: str, route: str) -> str:

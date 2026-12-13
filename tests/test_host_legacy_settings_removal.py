@@ -1,11 +1,29 @@
 import importlib.util
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
+from app.core.hosts import HostManager
 from app.models.host import BaseHost, CreateHost
+
+
+async def test_persist_host_state_invalidates_snapshots_used_on_rollback():
+    manager = HostManager()
+    snapshots = {"state_v8": b'{"1": {}}', "state_v9": b'{"1": {}}'}
+    manager._kv = SimpleNamespace(
+        put=AsyncMock(side_effect=snapshots.__setitem__),
+        delete=AsyncMock(side_effect=snapshots.pop),
+    )
+
+    await manager._persist_state()
+
+    assert set(snapshots) == {manager.STATE_CACHE_KEY}
+    assert json.loads(snapshots[manager.STATE_CACHE_KEY]) == {}
 
 
 def test_host_schema_keeps_singbox_and_finalmask_without_legacy_xray_settings():

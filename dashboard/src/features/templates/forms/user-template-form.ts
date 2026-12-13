@@ -1,4 +1,4 @@
-import { DataLimitResetStrategy, ShadowsocksMethods, UserStatusCreate } from '@/service/api'
+import { DataLimitResetStrategy, UserStatusCreate } from '@/service/api'
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { TFunction } from 'i18next'
 import type { FieldError, FieldErrors, Resolver } from 'react-hook-form'
@@ -15,9 +15,6 @@ const userTemplateFormObjectSchema = z.object({
   hwid_limit: z.number().min(0).nullable().optional(),
   expire_duration: z.number().min(0).max(MAX_ON_HOLD_EXPIRE_DURATION_SECONDS).optional(),
   on_hold_timeout: z.number().optional(),
-  method: z
-    .enum([ShadowsocksMethods['aes-128-gcm'], ShadowsocksMethods['aes-256-gcm'], ShadowsocksMethods['chacha20-ietf-poly1305'], ShadowsocksMethods['xchacha20-poly1305']])
-    .default(ShadowsocksMethods['chacha20-ietf-poly1305']),
   groups: z.array(z.number()).min(1, 'validation.required'),
   data_limit_reset_strategy: z
     .enum([
@@ -57,7 +54,6 @@ export const userTemplateFormDefaultValues: Partial<UserTemplatesFromValueInput>
   data_limit: 0,
   hwid_limit: null,
   expire_duration: 0,
-  method: ShadowsocksMethods['chacha20-ietf-poly1305'],
   on_hold_timeout: undefined,
   groups: [],
   reset_usages: false,

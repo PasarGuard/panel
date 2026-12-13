@@ -613,7 +613,9 @@ class HostManager:
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
-    STATE_CACHE_KEY = "state_v8"
+    # v9: rebuild prepared hosts with the default method for classic Shadowsocks.
+    # v10: rebuild prepared hosts for legacy Shadowsocks inbounds.
+    STATE_CACHE_KEY = "state_v10"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
@@ -647,6 +649,9 @@ class HostManager:
         }
         state_bytes = json.dumps(serializable_state).encode("utf-8")
         try:
+            # Force older versions to load current hosts from the database on rollback.
+            await self._kv.delete("state_v8")
+            await self._kv.delete("state_v9")
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")

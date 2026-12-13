@@ -64,7 +64,7 @@ class NodeManager:
             "default_timeout": node.default_timeout,
             "internal_timeout": node.internal_timeout,
             "proxy": node.proxy_url,
-            "extra": {"id": node.id, "usage_coefficient": node.usage_coefficient},
+            "extra": self._node_metadata(node),
             "node_id": str(node.id),
             # A delivery claim must outlive the slowest single RPC so an expired
             # claim always means its send is no longer in flight.
@@ -76,6 +76,14 @@ class NodeManager:
             kwargs["lifecycle_coordinator"] = coordinator
             kwargs["worker_id"] = worker_id
         return kwargs
+
+    @staticmethod
+    def _node_metadata(node: Node) -> dict:
+        return {
+            "id": node.id,
+            "usage_coefficient": node.usage_coefficient,
+            "core_config_id": node.core_config_id or 1,
+        }
 
     async def _shutdown_node(self, node: PasarGuardNode | None, *, remote_stop: bool = True):
         if node is None:
@@ -125,6 +133,7 @@ class NodeManager:
 
         self._keep_alives[node.id] = node.keep_alive or 0
         signature = self._connection_signature(node)
+        metadata = self._node_metadata(node)
         async with self._lock.reader_lock:
             existing = self._nodes.get(node.id)
             existing_signature = self._node_signatures.get(node.id)
@@ -134,7 +143,7 @@ class NodeManager:
         # connection actually changed, reuse the live object without interrupting sync.
         if existing is not None and existing_signature == signature:
             existing_extra = await existing.get_extra()
-            if existing.name == node.name and existing_extra.get("usage_coefficient") == node.usage_coefficient:
+            if existing.name == node.name and existing_extra == metadata:
                 return existing
 
         # A connection change takes precedence over an old user sync: the sync talks to
@@ -154,7 +163,7 @@ class NodeManager:
                 existing_signature = self._node_signatures.get(node.id)
             if existing is not None and existing_signature == signature:
                 existing_extra = await existing.get_extra()
-                if existing.name == node.name and existing_extra.get("usage_coefficient") == node.usage_coefficient:
+                if existing.name == node.name and existing_extra == metadata:
                     return existing
 
             creation_error: Exception | None = None

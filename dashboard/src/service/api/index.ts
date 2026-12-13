@@ -1145,27 +1145,6 @@ export interface BulkUsersFromTemplate {
   start_number?: number | null;
 }
 
-export type ShadowsocksMethods = typeof ShadowsocksMethods[keyof typeof ShadowsocksMethods];
-
-
-export const ShadowsocksMethods = {
-  'aes-128-gcm': 'aes-128-gcm',
-  'aes-256-gcm': 'aes-256-gcm',
-  'chacha20-ietf-poly1305': 'chacha20-ietf-poly1305',
-  'xchacha20-poly1305': 'xchacha20-poly1305',
-} as const;
-
-export interface BulkUsersProxy {
-  dry_run?: boolean;
-  group_ids?: number[];
-  admins?: number[];
-  users?: number[];
-  status?: UserStatus[];
-  expire_after?: string | null;
-  expire_before?: string | null;
-  method?: ShadowsocksMethods | null;
-}
-
 export interface BulkUsersSelection {
   ids?: number[];
 }
@@ -1649,10 +1628,6 @@ export const DataLimitResetStrategy = {
   year: 'year',
 } as const;
 
-export interface ExtraSettings {
-  method?: ShadowsocksMethods | null;
-}
-
 export interface Forbidden {
   detail?: string;
 }
@@ -1685,7 +1660,6 @@ export interface NodeHealthSettings {
 }
 
 export interface General {
-  default_method?: ShadowsocksMethods;
   on_hold_timeout_action?: OnHoldTimeoutAction;
   custom_variables?: CustomVariable[] | null;
   usage?: UsageSettings;
@@ -2202,7 +2176,6 @@ export interface TrojanSettings {
 export interface ShadowsocksSettings {
   /** @minLength 22 */
   password?: string;
-  method?: ShadowsocksMethods;
 }
 
 export interface WireGuardSettings {
@@ -2717,7 +2690,6 @@ export interface UserTemplateCreate {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids: number[];
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -2735,7 +2707,6 @@ export interface UserTemplateModify {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids?: number[] | null;
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -2753,7 +2724,6 @@ export interface UserTemplateResponse {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids: number[];
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -19400,77 +19370,6 @@ export const useBulkModifyUsersDatalimit = <TError = ErrorType<Unauthorized | HT
         TContext
       > => {
       return useMutation(getBulkModifyUsersDatalimitMutationOptions(options), queryClient);
-    }
-
-export const getBulkModifyUsersProxySettingsUrl = () => {
-
-
-
-
-  return `/api/users/bulk/proxy_settings`
-}
-
-/**
- * @summary Bulk modify users proxy settings
- */
-export const bulkModifyUsersProxySettings = async (bulkUsersProxy: BulkUsersProxy, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getBulkModifyUsersProxySettingsUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkUsersProxy)
-  }
-);}
-
-
-
-
-
-export const getBulkModifyUsersProxySettingsMutationOptions = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext> => {
-
-const mutationKey = ['bulkModifyUsersProxySettings'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, {data: BodyType<BulkUsersProxy>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  bulkModifyUsersProxySettings(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BulkModifyUsersProxySettingsMutationResult = NonNullable<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>>
-    export type BulkModifyUsersProxySettingsMutationBody = BodyType<BulkUsersProxy>
-    export type BulkModifyUsersProxySettingsMutationError = ErrorType<Unauthorized | HTTPValidationError>
-
-    /**
- * @summary Bulk modify users proxy settings
- */
-export const useBulkModifyUsersProxySettings = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>,
-        TError,
-        {data: BodyType<BulkUsersProxy>},
-        TContext
-      > => {
-      return useMutation(getBulkModifyUsersProxySettingsMutationOptions(options), queryClient);
     }
 
 export const getUserSubscriptionUrl = (token: string,) => {
