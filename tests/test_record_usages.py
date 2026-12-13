@@ -460,7 +460,9 @@ def test_postgres_user_traffic_update_uses_one_unnest_statement():
     sql = str(stmt.compile(dialect=postgresql.dialect()))
 
     assert "UPDATE users" in sql
-    assert "FROM unnest" in sql
+    assert "unnest(" in sql
+    # The rows are locked in id order first, so the update cannot deadlock with the other user writers
+    assert "ORDER BY locked_usage_users_users.id FOR NO KEY UPDATE" in sql
     assert "online_at" not in sql
     assert params == {"uids": [1, 2], "traffic_values": [40, 20]}
 

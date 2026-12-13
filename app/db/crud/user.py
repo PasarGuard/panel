@@ -84,6 +84,7 @@ from .general import (
     to_utc_for_filter,
 )
 from .group import get_groups_by_ids
+from .locking import locked_in_id_order
 from .wireguard import (
     lock_users_subnets,
     release_allocations_by_user_ids,
@@ -1387,7 +1388,7 @@ async def _reset_users_traffic_and_log(
     if not user_ids:
         return
     selected = _explicit_ids(User.id, user_ids)
-    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update())
+    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
 
     reset_at = bindparam("reset_at", datetime.now(UTC), type_=UserUsageResetLogs.reset_at.type)
     await db.execute(
@@ -2151,7 +2152,7 @@ async def update_users_status(db: AsyncSession, users: list[User], status: UserS
     reseted_usage = _snapshot_reseted_usage(users)
     stmt = (
         update(User)
-        .where(User.id.in_(user_ids))
+        .where(locked_in_id_order(db, User, User.id.in_(user_ids)))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )
@@ -2263,6 +2264,8 @@ async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
         user.on_hold_timeout = None
         user.status = UserStatus.active
         params.append({"u_id": user.id, "u_expire": expire_time})
+    # One UPDATE per row: in id order they take their locks in the same order as the other user writers
+    params.sort(key=lambda param: param["u_id"])
 
     await db.execute(
         update(User.__table__)

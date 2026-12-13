@@ -10,6 +10,7 @@ from app.db.crud.general import (
     fetch_simple_list,
     get_scoped_user_usage,
 )
+from app.db.crud.locking import locked_in_id_order
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -541,7 +542,7 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
     types = {d["type"] for d in unique_reminder_data}
 
     # Lock the Admin rows to serialize reminder checks/creation for these admins
-    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).with_for_update())
+    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).order_by(Admin.id).with_for_update())
 
     # Fetch existing reminders that match these criteria
     stmt = select(AdminNotificationReminder).where(
@@ -796,7 +797,9 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
     # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
     # whoever gets the id next.
-    await db.execute(update(User).where(User.admin_id.in_(admin_ids)).values(admin_id=None))
+    await db.execute(
+        update(User).where(locked_in_id_order(db, User, User.admin_id.in_(admin_ids))).values(admin_id=None)
+    )
     await db.execute(delete(APIKey).where(APIKey.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminPasskey).where(AdminPasskey.admin_id.in_(admin_ids)))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
