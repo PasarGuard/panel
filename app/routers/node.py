@@ -387,11 +387,13 @@ async def realtime_node_stats(node_id: int, _: AdminDetails = Depends(require_pe
 async def stream_node_stats(node_id: int, request: Request, token: str | None = Depends(oauth2_scheme)):
     """Stream fresh samples with the same permissions as the polling endpoint."""
 
-    async def authorize():
+    async def authorize(*, count_api_key_usage: bool):
         async with GetDB() as db:
-            await require_permission_for_request(request, db, token, "nodes", "stats")
+            await require_permission_for_request(
+                request, db, token, "nodes", "stats", count_api_key_usage=count_api_key_usage
+            )
 
-    await authorize()
+    await authorize(count_api_key_usage=True)
 
     async def events() -> AsyncGenerator[str]:
         try:
@@ -401,7 +403,7 @@ async def stream_node_stats(node_id: int, request: Request, token: str | None = 
                 # Readers join the next tick. No background poller, result queue
                 # or held DB connection remains when the last client leaves.
                 sample = await _live_samples.run(node_id, lambda: _next_sample(node_id))
-                await authorize()
+                await authorize(count_api_key_usage=False)
         except HTTPException:
             # A revoked session or disconnected node ends the stream. Normal
             # polling reports the appropriate HTTP error on the next request.

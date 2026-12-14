@@ -86,12 +86,8 @@ async def _build_admin_metrics(db: AsyncSession, admin_id: int) -> tuple[int, in
     return int(total_users), int(reseted_usage)
 
 
-async def get_admin_from_api_key(db: AsyncSession, raw_key: str, *, with_metrics: bool = False) -> AdminDetails | None:
-    return await _get_admin_from_api_key_internal(db, raw_key, with_metrics=with_metrics)
-
-
-async def _get_admin_from_api_key_internal(
-    db: AsyncSession, raw_key: str, *, with_metrics: bool = False
+async def get_admin_from_api_key(
+    db: AsyncSession, raw_key: str, *, with_metrics: bool = False, count_api_key_usage: bool = True
 ) -> AdminDetails | None:
     """Authenticate a usable key and cap custom grants by the admin's current role."""
     if not raw_key:
@@ -119,17 +115,18 @@ async def _get_admin_from_api_key_internal(
     if not db_key.is_usable:
         return
 
-    new_count = await increment_api_key_usage(db, db_key.id)
-    if new_count is None:
-        # The key hit its max_requests limit concurrently; treat as exhausted.
-        return
-    reached_limit = db_key.max_requests is not None and db_key.max_requests > 0 and new_count >= db_key.max_requests
-    if reached_limit and db_key.delete_on_limit:
-        api_key_resp = APIKeyResponse.model_validate(db_key)
-        await delete_api_key(db, db_key)
-        await db.commit()
-        await notify_delete_api_key(api_key_resp, db_admin.username, "system (request limit reached)")
-    # Otherwise, once reached, is_usable rejects the key on the next request via is_limited.
+    if count_api_key_usage:
+        new_count = await increment_api_key_usage(db, db_key.id)
+        if new_count is None:
+            # The key hit its max_requests limit concurrently; treat as exhausted.
+            return
+        reached_limit = db_key.max_requests is not None and db_key.max_requests > 0 and new_count >= db_key.max_requests
+        if reached_limit and db_key.delete_on_limit:
+            api_key_resp = APIKeyResponse.model_validate(db_key)
+            await delete_api_key(db, db_key)
+            await db.commit()
+            await notify_delete_api_key(api_key_resp, db_admin.username, "system (request limit reached)")
+        # Otherwise, once reached, is_usable rejects the key on the next request via is_limited.
 
     if with_metrics:
         total_users, reseted_usage = await _build_admin_metrics(db, db_admin.id)
@@ -219,6 +216,7 @@ async def _get_admin_from_request_credentials(
     *,
     with_metrics: bool = False,
     allow_api_key: bool = True,
+    count_api_key_usage: bool = True,
 ) -> AdminDetails | None:
     admin: AdminDetails | None = None
 
@@ -236,7 +234,9 @@ async def _get_admin_from_request_credentials(
     if not admin and allow_api_key:
         api_key = _extract_api_key(request)
         if api_key:
-            admin = await get_admin_from_api_key(db, api_key, with_metrics=with_metrics)
+            admin = await get_admin_from_api_key(
+                db, api_key, with_metrics=with_metrics, count_api_key_usage=count_api_key_usage
+            )
 
     return admin
 
@@ -259,9 +259,15 @@ async def get_current_for_request(
     *,
     with_metrics: bool = False,
     allow_api_key: bool = True,
+    count_api_key_usage: bool = True,
 ) -> AdminDetails:
     admin = await _get_admin_from_request_credentials(
-        request, db, token, with_metrics=with_metrics, allow_api_key=allow_api_key
+        request,
+        db,
+        token,
+        with_metrics=with_metrics,
+        allow_api_key=allow_api_key,
+        count_api_key_usage=count_api_key_usage,
     )
 
     if not admin:
@@ -307,8 +313,10 @@ async def require_permission_for_request(
     token: str | None,
     resource: str,
     action: str,
+    *,
+    count_api_key_usage: bool = True,
 ) -> AdminDetails:
-    admin = await get_current_for_request(request, db, token)
+    admin = await get_current_for_request(request, db, token, count_api_key_usage=count_api_key_usage)
     try:
         enforce_permission(admin, resource, action)
     except PermissionDenied as e:

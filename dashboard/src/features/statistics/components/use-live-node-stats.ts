@@ -18,10 +18,12 @@ export function useLiveNodeStats(nodeId?: number) {
   }, [])
 
   useEffect(() => {
-    if (!nodeId || !visible) {
+    if (!nodeId) {
       setSample(undefined)
       return
     }
+
+    if (!visible) return
 
     let active = true
     let timeout: ReturnType<typeof setTimeout>

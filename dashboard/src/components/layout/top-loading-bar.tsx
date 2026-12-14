@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useMemo, useState, memo } from 'react'
 import { useLocation } from 'react-router'
 import { useTheme } from '@/app/providers/theme-provider'
+import { composeTheme } from '@/constants/color-themes'
+import { applyThemeCustomization, hslCssToHex } from '@/lib/theme-color'
 import LoadingBar from 'react-top-loading-bar'
 
 const shouldIgnoreRoute = (pathname: string): boolean => {
@@ -34,33 +36,6 @@ function TopLoadingBar({ height = 3, color, shadow = false, className = '' }: To
   const lastLocationRef = useRef('')
   const { resolvedTheme, customization, colorTheme } = useTheme()
   const location = useLocation()
-
-  const [themeKey, setThemeKey] = useState(resolvedTheme)
-  const [colorThemeKey, setColorThemeKey] = useState(() => {
-    try {
-      return localStorage.getItem('color-theme') || 'default'
-    } catch {
-      return 'default'
-    }
-  })
-
-  useEffect(() => {
-    setThemeKey(resolvedTheme)
-  }, [resolvedTheme])
-
-  useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'color-theme') {
-        setColorThemeKey(e.newValue || 'default')
-      }
-    }
-
-    window.addEventListener('storage', handleStorageChange)
-
-    return () => {
-      window.removeEventListener('storage', handleStorageChange)
-    }
-  }, [])
 
   const pathname = useMemo(() => location.pathname, [location.pathname])
 
@@ -100,46 +75,9 @@ function TopLoadingBar({ height = 3, color, shadow = false, className = '' }: To
   const primaryColor = useMemo(() => {
     if (color) return color
 
-    const root = document.documentElement
-    const primaryColorValue = getComputedStyle(root).getPropertyValue('--primary').trim()
-
-    if (primaryColorValue) {
-      const hslValues = primaryColorValue.split(' ').map(v => parseFloat(v))
-      if (hslValues.length === 3) {
-        const [h, s, l] = hslValues
-        const hNorm = h / 360
-        const sNorm = s / 100
-        const lNorm = l / 100
-
-        const c = (1 - Math.abs(2 * lNorm - 1)) * sNorm
-        const x = c * (1 - Math.abs(((hNorm * 6) % 2) - 1))
-        const m = lNorm - c / 2
-
-        let r, g, b
-        if (hNorm < 1 / 6) {
-          ;[r, g, b] = [c, x, 0]
-        } else if (hNorm < 2 / 6) {
-          ;[r, g, b] = [x, c, 0]
-        } else if (hNorm < 3 / 6) {
-          ;[r, g, b] = [0, c, x]
-        } else if (hNorm < 4 / 6) {
-          ;[r, g, b] = [0, x, c]
-        } else if (hNorm < 5 / 6) {
-          ;[r, g, b] = [x, 0, c]
-        } else {
-          ;[r, g, b] = [c, 0, x]
-        }
-
-        const rFinal = Math.round((r + m) * 255)
-        const gFinal = Math.round((g + m) * 255)
-        const bFinal = Math.round((b + m) * 255)
-
-        return `rgb(${rFinal}, ${gFinal}, ${bFinal})`
-      }
-    }
-
-    return resolvedTheme === 'dark' ? '#3b82f6' : '#2563eb'
-  }, [color, resolvedTheme, themeKey, colorThemeKey, colorTheme, customization])
+    const vars = applyThemeCustomization(composeTheme(customization.baseColor, colorTheme, resolvedTheme), customization)
+    return hslCssToHex(vars['--primary'] ?? '') ?? (resolvedTheme === 'dark' ? '#3b82f6' : '#2563eb')
+  }, [color, resolvedTheme, colorTheme, customization])
 
   useEffect(() => {
     const currentPath = location.pathname + location.search

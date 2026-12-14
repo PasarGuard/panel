@@ -200,6 +200,7 @@ const buildUserEditFormValues = (user: UserResponse): UseEditFormValues => ({
 const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, renderActions = true }) => {
   const [isEditModalOpen, setEditModalOpen] = useState(false)
   const [isActionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const [editSession, setEditSession] = useState(0)
   const [selectedUser, setSelectedUser] = useState<UserResponse | null>(null)
   const clearSelectedUserTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const queryClient = useQueryClient()
@@ -348,6 +349,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
 
     // Edit the copy this row shows: it comes from the query on screen, while other cached pages or searches can hold older copies.
     setSelectedUser(user)
+    setEditSession(session => session + 1)
     setEditModalOpen(true)
   }
 
@@ -811,7 +813,7 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
       )}
 
       {/* Edit User Modal */}
-      {selectedUser && <RowEditor user={selectedUser} open={isEditModalOpen} onClose={closeEditModal} />}
+      {selectedUser && <RowEditor key={editSession} user={selectedUser} open={isEditModalOpen} onClose={closeEditModal} />}
     </>
   )
 }
