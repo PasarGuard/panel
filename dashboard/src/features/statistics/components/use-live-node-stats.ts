@@ -3,6 +3,7 @@ import { EventSource } from 'eventsource'
 import { getStreamNodeStatsUrl, type NodeRealtimeStats, useRealtimeNodeStats } from '@/service/api'
 import { getAuthToken } from '@/utils/authStorage'
 import { joinURL } from 'ufo'
+import { nodeStatsTransport } from './node-stats-transport'
 
 type Sample = { nodeId: number; data?: NodeRealtimeStats; fallback?: boolean }
 
@@ -10,6 +11,7 @@ export function useLiveNodeStats(nodeId?: number) {
   const [sample, setSample] = useState<Sample>()
   const [visible, setVisible] = useState(() => !document.hidden)
   const current = sample?.nodeId === nodeId ? sample : undefined
+  const transport = nodeStatsTransport(nodeId, visible, current?.fallback)
 
   useEffect(() => {
     const onVisibilityChange = () => setVisible(!document.hidden)
@@ -23,7 +25,7 @@ export function useLiveNodeStats(nodeId?: number) {
       return
     }
 
-    if (!visible) return
+    if (transport !== 'stream') return
 
     let active = true
     let timeout: ReturnType<typeof setTimeout>
@@ -62,10 +64,10 @@ export function useLiveNodeStats(nodeId?: number) {
       clearTimeout(timeout)
       source.close()
     }
-  }, [nodeId, visible])
+  }, [nodeId, transport])
 
   const polling = useRealtimeNodeStats(nodeId || 0, {
-    query: { enabled: !!nodeId && visible && !!current?.fallback, refetchInterval: 1500, staleTime: 0, gcTime: 0 },
+    query: { enabled: transport === 'poll', refetchInterval: 1500, staleTime: 0, gcTime: 0 },
   })
   if (current?.fallback) return polling
   return { data: current?.data, isLoading: !!nodeId && !current?.data }
