@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
@@ -120,7 +121,7 @@ async def test_failed_timestamp_write_keeps_traffic_and_reports_untouched_users(
     async def fail_first_timestamp_write(stmt, params=None, **kwargs):
         if not failures and "online_at" in str(stmt):
             failures.append(stmt)
-            raise RuntimeError("timestamp write failed")
+            raise OperationalError("UPDATE", {}, Exception("timestamp write failed"))
         return await real_execute(stmt, params, **kwargs)
 
     monkeypatch.setattr(jobs, "safe_execute", fail_first_timestamp_write)
@@ -141,6 +142,26 @@ async def test_failed_timestamp_write_keeps_traffic_and_reports_untouched_users(
     saved = await _saved_users(session_factory, ids)
     assert all(online_at.replace(tzinfo=UTC) == now for _, online_at in saved.values())
     assert {uid: traffic for uid, (traffic, _) in saved.items()} == {ids[0]: 10, ids[1]: 7, ids[2]: 7}
+
+
+@pytest.mark.asyncio
+async def test_lost_connection_during_combined_write_does_not_replay_traffic(monkeypatch, session_factory):  # noqa: F811
+    if jobs.engine.dialect.name != "postgresql" and not jobs._mysql_json_updates_available():
+        pytest.skip("combined traffic update requires PostgreSQL or MySQL 8")
+    ids = await _create_users(session_factory, 1)
+    real_execute = jobs.safe_execute
+    calls = []
+
+    async def commit_then_lose_connection(stmt, params=None, **kwargs):
+        calls.append(stmt)
+        await real_execute(stmt, params, **kwargs)
+        raise OperationalError("COMMIT", {}, Exception("connection lost"), connection_invalidated=True)
+
+    monkeypatch.setattr(jobs, "safe_execute", commit_then_lose_connection)
+    with pytest.raises(OperationalError):
+        await jobs.update_users_traffic([{"uid": ids[0], "value": 7}], online_at=datetime.now(UTC))
+    assert len(calls) == 1
+    assert (await _saved_users(session_factory, ids))[ids[0]][0] == 7
 
 
 @pytest.mark.asyncio

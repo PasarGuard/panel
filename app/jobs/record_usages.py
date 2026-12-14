@@ -12,7 +12,7 @@ from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, 
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import DatabaseError, DataError, IntegrityError, OperationalError
+from sqlalchemy.exc import DatabaseError, DataError, DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Insert
 
@@ -359,15 +359,19 @@ def _pg_online_at_value(online_at: dt):
 
 
 async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
-    """Write traffic and due online timestamps together, or traffic alone if that fails.
+    """Write traffic and due online timestamps together, or traffic alone if the database rejects that.
 
-    A failed statement rolls back, so the traffic-only retry cannot double count it.
+    The database reports a rejected statement on a live connection, so that transaction
+    rolled back and the traffic-only retry cannot double count it. A lost connection may
+    have hidden a commit, so it propagates like any other failure of the traffic write.
     Returns whether the online timestamps were written.
     """
     try:
         await safe_execute(combined, combined_params)
         return True
-    except Exception:
+    except DBAPIError as err:
+        if err.connection_invalidated:
+            raise
         logger.exception("Failed to write user traffic with online timestamps; retrying traffic alone")
     await safe_execute(traffic_only, traffic_params)
     return False
