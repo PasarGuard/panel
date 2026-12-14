@@ -2,9 +2,11 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from PasarGuardNodeBridge import NodeAPIError
 from sse_starlette.sse import EventSourceResponse
+from starlette.background import BackgroundTask
 
 from app.db import AsyncSession, GetDB, get_db
 from app.db.models import NodeStatus
@@ -47,9 +49,10 @@ from app.operation import OperatorType
 from app.operation.node import NodeOperation
 from app.utils import responses
 from app.utils.logger import get_logger
+from app.utils.pending_reads import PendingReads
 from config import runtime_settings
 
-from .authentication import oauth2_scheme, require_permission, require_permission_for_request
+from .authentication import StreamAuthorization, oauth2_scheme, require_permission, require_permission_for_request
 from .dependencies import (
     get_node_clear_usage_query,
     get_node_list_query,
@@ -62,6 +65,12 @@ from .dependencies import (
 node_operator = NodeOperation(operator_type=OperatorType.API)
 logger = get_logger("node-router")
 router = APIRouter(tags=["Node"], prefix="/api/node", responses={401: responses._401, 403: responses._403})
+_live_samples = PendingReads[NodeRealtimeStats]()
+
+
+async def _next_sample(node_id: int) -> NodeRealtimeStats:
+    await asyncio.sleep(1.5)
+    return await node_operator.get_node_system_stats(node_id)
 
 
 async def _node_logs_local(node_id: int, request: Request) -> EventSourceResponse:
@@ -374,6 +383,55 @@ async def get_node_stats_periodic(
 async def realtime_node_stats(node_id: int, _: AdminDetails = Depends(require_permission("nodes", "stats"))):
     """Retrieve node real-time statistics."""
     return await node_operator.get_node_system_stats(node_id=node_id)
+
+
+@router.get("/{node_id}/realtime_stats/stream", response_class=EventSourceResponse)
+async def stream_node_stats(node_id: int, request: Request, token: str | None = Depends(oauth2_scheme)):
+    """Stream fresh samples with the same permissions as the polling endpoint."""
+
+    stream = StreamAuthorization()
+
+    async def authorize():
+        async with GetDB() as db:
+            await require_permission_for_request(request, db, token, "nodes", "stats", stream=stream)
+
+    async def finish():
+        if stream.delete_on_close:
+            with CancelScope(shield=True):
+                async with GetDB() as db:
+                    await stream.finish(db, request)
+                    stream.delete_on_close = False
+
+    try:
+        await authorize()
+        stream.admitted = True
+    except BaseException:
+        await finish()
+        raise
+
+    async def events() -> AsyncGenerator[str]:
+        try:
+            sample = await node_operator.get_node_system_stats(node_id)
+            while True:
+                yield sample.model_dump_json()
+                # Readers join the next tick. No background poller, result queue
+                # or held DB connection remains when the last client leaves.
+                sample = await _live_samples.run(node_id, lambda: _next_sample(node_id))
+                await authorize()
+        except HTTPException:
+            # A revoked session or disconnected node ends the stream. Normal
+            # polling reports the appropriate HTTP error on the next request.
+            return
+        finally:
+            await finish()
+
+    # A disconnect before the first iteration can bypass the generator's finally.
+    return EventSourceResponse(
+        events(),
+        headers={"Cache-Control": "no-store"},
+        send_timeout=10,
+        background=BackgroundTask(finish) if stream.delete_on_close else None,
+    )
 
 
 @router.get("/{node_id}/outbounds_latency", response_model=NodeOutboundsLatencyResponse)

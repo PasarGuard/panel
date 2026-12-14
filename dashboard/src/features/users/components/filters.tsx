@@ -7,11 +7,10 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { cn } from '@/lib/utils'
 import { useDebouncedSearch } from '@/hooks/use-debounced-search'
 import { RefreshCw, SearchIcon, Filter, X, ArrowUpDown, User, Calendar, ChartPie, ChevronDown, Check, Clock } from 'lucide-react'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useGetUsers, UserStatus } from '@/service/api'
-import { RefetchOptions } from '@tanstack/react-query'
+import { UserStatus } from '@/service/api'
 import { LoaderCircle } from 'lucide-react'
 import { getUsersAutoRefreshIntervalSeconds, setUsersAutoRefreshIntervalSeconds } from '@/utils/userPreferenceStorage'
 import { $fetch as publicFetch } from 'ofetch'
@@ -113,8 +112,9 @@ interface FiltersProps {
     no_expire?: boolean
   }
   onFilterChange: (filters: Partial<FiltersProps['filters']>) => void
-  refetch?: (options?: RefetchOptions) => Promise<unknown>
-  autoRefetch?: (options?: RefetchOptions) => Promise<unknown>
+  isFetching: boolean
+  refetch: () => Promise<unknown>
+  autoRefetch: () => Promise<unknown>
   advanceSearchOnOpen: (status: boolean) => void
   onClearAdvanceSearch?: () => void
   handleSort?: (column: string, fromDropdown?: boolean) => void
@@ -143,13 +143,11 @@ const buildSubscriptionInfoUrl = (value: string) => {
   }
 }
 
-export const Filters = ({ filters, onFilterChange, refetch, autoRefetch, advanceSearchOnOpen, onClearAdvanceSearch, handleSort, viewControl }: FiltersProps) => {
+export const Filters = ({ filters, onFilterChange, isFetching, refetch, autoRefetch, advanceSearchOnOpen, onClearAdvanceSearch, handleSort, viewControl }: FiltersProps) => {
   const { t } = useTranslation()
   const dir = useDirDetection()
   const visibleSortSections = sortSections
-  const [isRefreshing, setIsRefreshing] = useState(false)
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(() => getUsersAutoRefreshIntervalSeconds())
-  const { refetch: queryRefetch, isFetching } = useGetUsers(filters)
   const activeSearchValue = filters.ids?.join(', ') || filters.search || filters.proxy_id || ''
   const { search, debouncedSearch, setSearch } = useDebouncedSearch(activeSearchValue, 300)
   const prevDebouncedSearchRef = useRef<string | undefined>(activeSearchValue || undefined)
@@ -160,46 +158,25 @@ export const Filters = ({ filters, onFilterChange, refetch, autoRefetch, advance
     prevDebouncedSearchRef.current = activeSearchValue || undefined
   }, [activeSearchValue])
 
-  const refetchUsers = useCallback(
-    async (showLoading = false, isAutoRefresh = false) => {
-      if (showLoading) {
-        setIsRefreshing(true)
-      }
-      try {
-        // Use autoRefetch for auto refresh, otherwise use manual refetch
-        const refetchFn = isAutoRefresh ? (autoRefetch ?? queryRefetch) : (refetch ?? queryRefetch)
-        await refetchFn()
-      } finally {
-        if (showLoading) {
-          setIsRefreshing(false)
-        }
-      }
-    },
-    [refetch, autoRefetch, queryRefetch],
-  )
   useEffect(() => {
-    const persistedValue = getUsersAutoRefreshIntervalSeconds()
-    setAutoRefreshInterval(prev => (prev === persistedValue ? prev : persistedValue))
-  }, [])
-  useEffect(() => {
-    if (!autoRefreshInterval) return
-    const intervalId = setInterval(() => {
-      refetchUsers(true, true) // Show loading spinner on auto refresh, mark as auto refresh
-    }, autoRefreshInterval * 1000)
-    return () => clearInterval(intervalId)
-  }, [autoRefreshInterval, refetchUsers])
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && autoRefreshInterval > 0) {
-        refetchUsers(true, true) // Show loading spinner on visibility change refresh, mark as auto refresh
-      }
+    if (!autoRefreshInterval || isFetching) return
+    let timer: ReturnType<typeof setInterval> | undefined
+    const updateVisibility = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      timer = setInterval(() => void autoRefetch(), autoRefreshInterval * 1000)
     }
+    const handleVisibilityChange = () => {
+      updateVisibility()
+      if (!document.hidden) void autoRefetch()
+    }
+    updateVisibility()
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
+      clearInterval(timer)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [autoRefreshInterval, refetchUsers])
+  }, [autoRefreshInterval, autoRefetch, isFetching])
   const currentAutoRefreshOption = autoRefreshOptions.find(option => option.value === autoRefreshInterval) ?? autoRefreshOptions[0]
   const autoRefreshShortLabel =
     autoRefreshInterval === 0
@@ -304,7 +281,7 @@ export const Filters = ({ filters, onFilterChange, refetch, autoRefetch, advance
 
   // Handle refresh with loading state
   const handleRefreshClick = async () => {
-    await refetchUsers(true, false) // Show loading spinner on manual refresh, mark as manual refresh
+    await refetch()
   }
 
   const handleAutoRefreshChange = (seconds: number) => {
@@ -565,13 +542,13 @@ export const Filters = ({ filters, onFilterChange, refetch, autoRefetch, advance
               className={cn(
                 'relative flex h-9 w-9 grow items-center justify-center rounded-lg border transition-all duration-200',
                 dir === 'rtl' ? 'rounded-l-none border-l-0' : 'rounded-r-none',
-                (isRefreshing || isFetching) && 'opacity-70',
+                isFetching && 'opacity-70',
               )}
               aria-label={t('autoRefresh.refreshNow')}
               title={t('autoRefresh.refreshNow')}
-              disabled={isRefreshing || isFetching}
+              disabled={isFetching}
             >
-              {isRefreshing || isFetching ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              {isFetching ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               {autoRefreshInterval > 0 && <span aria-hidden="true" className="bg-primary pointer-events-none absolute inset-e-1 top-1 size-1.5 rounded-full" />}
             </Button>
             <DropdownMenu>
@@ -594,12 +571,12 @@ export const Filters = ({ filters, onFilterChange, refetch, autoRefetch, advance
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => void handleRefreshClick()}
-                  disabled={isRefreshing || isFetching}
-                  className={cn('flex items-center gap-2 px-2 py-1.5 text-xs transition-opacity duration-200', (isRefreshing || isFetching) && 'opacity-70')}
+                  disabled={isFetching}
+                  className={cn('flex items-center gap-2 px-2 py-1.5 text-xs transition-opacity duration-200', isFetching && 'opacity-70')}
                 >
                   <RefreshCw className="h-3 w-3 flex-shrink-0" />
                   <span className="truncate">{t('autoRefresh.refreshNow')}</span>
-                  {(isRefreshing || isFetching) && <LoaderCircle className="text-primary ml-auto h-3 w-3 animate-spin" />}
+                  {isFetching && <LoaderCircle className="text-primary ml-auto h-3 w-3 animate-spin" />}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 {autoRefreshOptions.map(option => {

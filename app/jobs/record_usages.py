@@ -7,7 +7,7 @@ from operator import attrgetter
 
 from PasarGuardNodeBridge import NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common.service_pb2 import StatType
-from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, union_all, update
+from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -23,6 +23,7 @@ from app.node import node_manager
 from app.operation.admin_sync import enforce_admin_limits_now
 from app.settings import general_settings
 from app.utils.logger import get_logger
+from app.utils.performance import phase, record_phase, skipped_usage_jobs
 from config import job_settings, runtime_settings, usage_settings
 
 logger = get_logger("record-usages")
@@ -155,47 +156,24 @@ def build_node_user_usage_upsert(dialect: str, upsert_params: list[dict]):
         stmt = stmt.on_duplicate_key_update(used_traffic=NodeUserUsage.used_traffic + stmt.inserted.used_traffic)
         return [(stmt, upsert_params)]
 
-    select_parts = []
-    stmt_params = {}
-    for index, param in enumerate(upsert_params):
-        uid_key = f"uid_{index}"
-        node_id_key = f"node_id_{index}"
-        created_at_key = f"created_at_{index}"
-        value_key = f"value_{index}"
-        select_parts.append(
-            select(
-                bindparam(uid_key).label("uid"),
-                bindparam(node_id_key).label("node_id"),
-                bindparam(created_at_key).label("created_at"),
-                bindparam(value_key).label("value"),
-            )
-        )
-        stmt_params[uid_key] = param["uid"]
-        stmt_params[node_id_key] = param["node_id"]
-        stmt_params[created_at_key] = param["created_at"]
-        stmt_params[value_key] = param["value"]
-
-    source = union_all(*select_parts).subquery("source")
-    select_stmt = (
-        select(
-            source.c.created_at,
-            source.c.uid,
-            source.c.node_id,
-            func.sum(source.c.value).label("used_traffic"),
-        )
-        .select_from(source.join(User, User.id == source.c.uid).join(Node, Node.id == source.c.node_id))
-        .group_by(source.c.created_at, source.c.uid, source.c.node_id)
+    # SQLite can bind every row to the same statement. Joining both parents
+    # inside the write skips users and nodes deleted during stats collection.
+    source = (
+        select(bindparam("created_at"), User.id, Node.id, bindparam("value"))
+        .select_from(User)
+        .join(Node, Node.id == bindparam("node_id"))
+        .where(User.id == bindparam("uid"))
     )
-
-    stmt = sqlite_insert(NodeUserUsage).from_select(
-        ["created_at", "user_id", "node_id", "used_traffic"],
-        select_stmt,
-    )
+    stmt = sqlite_insert(NodeUserUsage).from_select(["created_at", "user_id", "node_id", "used_traffic"], source)
     stmt = stmt.on_conflict_do_update(
         index_elements=["created_at", "user_id", "node_id"],
         set_={"used_traffic": NodeUserUsage.used_traffic + stmt.excluded.used_traffic},
     )
-    return [(stmt, stmt_params)]
+    # SQLite compares the bucket key as text. Match the old sqlite3 adapter
+    # exactly, including the UTC offset, so a mid-bucket upgrade adds to the
+    # existing row. Keep the caller's datetime keys intact for retries.
+    params = [dict(row, created_at=row["created_at"].isoformat(" ")) for row in upsert_params]
+    return [(stmt, params)]
 
 
 def build_node_outbound_usage_upsert(dialect: str, upsert_params: list[dict]):
@@ -500,7 +478,9 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
     for attempt in range(max_retries):
         try:
             # engine.begin() ensures commit/rollback + connection return on exit
+            acquiring = time.perf_counter()
             async with connectable.begin() as conn:
+                record_phase("usage.connect", (time.perf_counter() - acquiring) * 1000)
                 if params is None:
                     await conn.execute(statement)
                 else:
@@ -604,10 +584,10 @@ async def _write_node_user_usage_params(dialect: str, upsert_params: list[dict])
     # Execute batched UPSERTs with concurrency control
     async with JOB_SEM:
         for batch in batches:
-            queries = build_node_user_usage_upsert(dialect, batch)
             try:
-                for stmt, stmt_params in queries:
-                    await safe_execute(stmt, stmt_params)
+                with phase("usage.history"):
+                    for stmt, stmt_params in build_node_user_usage_upsert(dialect, batch):
+                        await safe_execute(stmt, stmt_params)
             except (DataError, IntegrityError) as err:
                 # The same rows would be rejected again on every retry and block all later history writes
                 logger.error(
@@ -886,7 +866,8 @@ async def _await_usage_job(job_name: str, impl, interval: int, interval_env: str
     # No global wait_for kill: get_stats uses reset=True, so cancelling mid-run drops traffic.
     start = time.monotonic()
     try:
-        await impl()
+        with phase(job_name):
+            await impl()
     except asyncio.CancelledError:
         logger.warning("%s was cancelled", job_name)
     elapsed = time.monotonic() - start
@@ -1151,6 +1132,7 @@ async def record_user_usages():
     """
     global _user_usage_running
     if _user_usage_running:
+        skipped_usage_jobs.add(1, {"job": "record_user_usages"})
         logger.warning(
             "record_user_usages skipped; previous run still in progress. %s",
             _usage_job_hint("JOB_RECORD_USER_USAGES_INTERVAL", job_settings.record_user_usages_interval),
@@ -1272,6 +1254,7 @@ async def record_node_usages():
     """Record node usages. Same skip rules as ``record_user_usages``."""
     global _node_usage_running
     if _node_usage_running:
+        skipped_usage_jobs.add(1, {"job": "record_node_usages"})
         logger.warning(
             "record_node_usages skipped; previous run still in progress. %s",
             _usage_job_hint("JOB_RECORD_NODE_USAGES_INTERVAL", job_settings.record_node_usages_interval),
