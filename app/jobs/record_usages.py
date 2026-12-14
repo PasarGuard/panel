@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 import time
 from collections import defaultdict
@@ -7,7 +8,7 @@ from operator import attrgetter
 
 from PasarGuardNodeBridge import NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common.service_pb2 import StatType
-from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, update
+from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, text, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -42,6 +43,7 @@ USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT = {
     "sqlite": 400,
 }
 USER_ADMIN_LOOKUP_BATCH_SIZE = 1_000
+MYSQL_JSON_BATCH_SIZE = 2_000
 OUTBOUND_TAG_MAX_LENGTH = 256
 _pending_user_usage_history: defaultdict[tuple[dt, int, int], int] = defaultdict(int)
 _user_usage_history_lock = asyncio.Lock()
@@ -207,7 +209,7 @@ def build_node_outbound_usage_upsert(dialect: str, upsert_params: list[dict]):
 
 
 def _pg_users_locked_in_id_order(ids_param: str, *conditions, name: str):
-    """A CTE that locks the users an UPDATE ... FROM unnest(...) is about to change, in id order.
+    """Lock users in id order for a standalone online timestamp update.
 
     The UPDATE alone locks rows in plan order: with a hash join that probes `users` with a sequential scan,
     that is heap order. The usage reset and the bulk writers lock users in id order, so the two could
@@ -256,11 +258,21 @@ def build_user_traffic_update(dialect: str, usage_params: list[dict]):
             .table_valued("uid", "value")
             .render_derived(name="usage_source")
         )
-        locked = _pg_users_locked_in_id_order("uids", name="locked_usage_users")
+        # Carry the delta through the ordered lock step instead of matching
+        # the same array again via ANY and then joining unnest a second time.
+        users = aliased(User, name="locked_usage_users_users")
+        locked = (
+            select(users.id, source.c.value)
+            .join(source, users.id == source.c.uid)
+            .order_by(users.id)
+            .with_for_update(of=users, key_share=True)
+            .cte("locked_usage_users")
+            .prefix_with("MATERIALIZED")
+        )
         stmt = (
             update(User)
-            .where(User.id == locked.c.id, User.id == source.c.uid)
-            .values(used_traffic=User.used_traffic + source.c.value)
+            .where(User.id == locked.c.id)
+            .values(used_traffic=User.used_traffic + locked.c.value)
             .execution_options(synchronize_session=False)
         )
         return (
@@ -293,15 +305,10 @@ def build_online_at_updates(dialect: str, user_ids: list[int], now: dt):
     stale_online_at = stale(User)
 
     if dialect == "postgresql":
-        source = (
-            func.unnest(bindparam("online_user_ids", type_=ARRAY(BigInteger())))
-            .table_valued("uid")
-            .render_derived(name="online_users")
-        )
         locked = _pg_users_locked_in_id_order("online_user_ids", stale, name="locked_online_users")
         stmt = (
             update(User)
-            .where(User.id == locked.c.id, User.id == source.c.uid, stale_online_at)
+            .where(User.id == locked.c.id, stale_online_at)
             .values(online_at=now)
             .execution_options(synchronize_session=False)
         )
@@ -320,20 +327,99 @@ def build_online_at_updates(dialect: str, user_ids: list[int], now: dt):
     ]
 
 
-async def update_users_traffic(usage_params: list[dict]) -> None:
+def _mysql_json_updates_available() -> bool:
+    # server_version_info is populated when the first connection is checked out.
+    dialect = engine.dialect
+    return dialect.name == "mysql" and not dialect.is_mariadb and (dialect.server_version_info or ()) >= (8, 0, 4)
+
+
+def _mysql_traffic_update(model, online_at=None):
+    # Both table names are fixed. Keep the SQL shape independent of batch size.
+    # Each id must appear once, since a joined UPDATE changes a matching row once.
+    table = "users" if model is User else "admins"
+    params = {}
+    timestamp = ""
+    if online_at is not None:
+        timestamp = (
+            ", target.online_at = CASE WHEN target.online_at IS NULL OR target.online_at <= :cutoff "
+            "THEN :seen ELSE target.online_at END"
+        )
+        params.update(seen=online_at, cutoff=online_at - ONLINE_AT_WRITE_INTERVAL)
+    stmt = text(
+        f"UPDATE {table} AS target JOIN JSON_TABLE(:deltas, '$[*]' COLUMNS ("
+        "uid BIGINT PATH '$[0]' ERROR ON ERROR, delta BIGINT PATH '$[1]' ERROR ON ERROR"
+        ")) AS src ON target.id = src.uid SET target.used_traffic = target.used_traffic + src.delta" + timestamp
+    )
+    return stmt, params
+
+
+def _pg_online_at_value(online_at: dt):
+    stale = or_(User.online_at.is_(None), User.online_at <= online_at - ONLINE_AT_WRITE_INTERVAL)
+    return case((stale, online_at), else_=User.online_at)
+
+
+class _UsageWriteRolledBack(Exception):
+    """The combined write failed and can be replaced by a traffic-only write."""
+
+
+async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
+    """Return whether the timestamps were written, falling back only after rollback."""
+    try:
+        await safe_execute(combined, combined_params, report_rollback=True)
+        return True
+    except _UsageWriteRolledBack:
+        logger.exception("Failed to write user traffic with online timestamps; retrying traffic alone")
+    await safe_execute(traffic_only, traffic_params)
+    return False
+
+
+async def update_users_traffic(usage_params: list[dict], *, online_at: dt | None = None) -> list[int]:
+    """Add user traffic deltas, writing due online timestamps in the same statement where supported.
+
+    Returns the ids whose online timestamp was not written when ``online_at`` is given,
+    so the caller can update it separately without risking the traffic increment.
+    """
     if not usage_params:
-        return
+        return []
 
     dialect = await get_dialect()
     ordered_params = sorted(usage_params, key=lambda item: int(item["uid"]))
     async with JOB_SEM:
         if dialect == "postgresql":
-            await safe_execute(*build_user_traffic_update(dialect, ordered_params))
-            return
+            stmt, params = build_user_traffic_update(dialect, ordered_params)
+            if online_at is None:
+                await safe_execute(stmt, params)
+                return []
+            combined = stmt.values(online_at=_pg_online_at_value(online_at))
+            if await _write_traffic_with_online_at(combined, params, stmt, params):
+                return []
+            return list(params["uids"])
+
+        if dialect == "mysql" and _mysql_json_updates_available():
+            totals = defaultdict(int)
+            for row in ordered_params:
+                totals[int(row["uid"])] += row["value"]
+            traffic_stmt, _ = _mysql_traffic_update(User)
+            if online_at is not None:
+                combined_stmt, timestamp_params = _mysql_traffic_update(User, online_at)
+            untouched = []
+            for batch in _chunked(list(totals.items()), MYSQL_JSON_BATCH_SIZE):
+                deltas = {"deltas": json.dumps(batch, separators=(",", ":"))}
+                if online_at is None:
+                    await safe_execute(traffic_stmt, deltas)
+                elif not await _write_traffic_with_online_at(
+                    combined_stmt, {**timestamp_params, **deltas}, traffic_stmt, deltas
+                ):
+                    untouched.extend(uid for uid, _ in batch)
+            return untouched
 
         batch_size = USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT.get(dialect, len(ordered_params))
         for batch in _chunked(ordered_params, batch_size):
             await safe_execute(*build_user_traffic_update(dialect, batch))
+
+    if online_at is None:
+        return []
+    return list(dict.fromkeys(int(row["uid"]) for row in ordered_params))
 
 
 async def touch_users_online_at(user_ids: list[int], now: dt | None = None) -> None:
@@ -447,7 +533,7 @@ def _is_retriable_db_error(err) -> bool:
     return "deadlock" in message or "lock wait timeout" in message or "database is locked" in message
 
 
-async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES):
+async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES, *, report_rollback: bool = False):
     """
     Safely execute database operations with deadlock and connection handling.
     Creates a fresh DB session for each retry attempt to release locks.
@@ -456,6 +542,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         stmt: SQLAlchemy statement to execute
         params (list[dict], optional): Parameters for the statement
         max_retries (int, optional): Maximum number of attempts including the first
+        report_rollback (bool, optional): Raise _UsageWriteRolledBack when the statement itself failed,
+            so the caller can replace the write. Errors from commit are never retried in this mode.
     """
     statement = stmt
 
@@ -476,19 +564,30 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         connectable = engine.execution_options(isolation_level="READ COMMITTED")
 
     for attempt in range(max_retries):
+        statement_error = None
         try:
             # engine.begin() ensures commit/rollback + connection return on exit
             acquiring = time.perf_counter()
             async with connectable.begin() as conn:
                 record_phase("usage.connect", (time.perf_counter() - acquiring) * 1000)
-                if params is None:
-                    await conn.execute(statement)
-                else:
-                    await conn.execute(statement, params)
-                return
+                try:
+                    if params is None:
+                        await conn.execute(statement)
+                    else:
+                        await conn.execute(statement, params)
+                except Exception as err:
+                    statement_error = err
+                    raise
+            return
 
         except (OperationalError, DatabaseError) as err:
             # Session auto-closed by context manager, locks released
+            if report_rollback and err is not statement_error:
+                # The transaction context rolled back if it propagated the statement
+                # error unchanged. An error from commit or cleanup may follow a write
+                # that already took effect, so never replay it.
+                raise
+
             mysql_errno = _mysql_errno(err)
             is_sqlite_locked = "database is locked" in str(err).lower()
 
@@ -512,6 +611,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
 
             if attempt >= max_retries - 1 and _is_retriable_db_error(err):
                 logger.error("Usage write failed after %s attempts: %s", max_retries, err)
+            if report_rollback:
+                raise _UsageWriteRolledBack from err
             raise
 
 
@@ -538,26 +639,25 @@ def _prepare_node_user_usage_params(
     created_at: dt,
 ) -> list[dict]:
     """Normalize and aggregate nonzero node-user history deltas."""
-    aggregated_params: defaultdict[tuple[int, int], int] = defaultdict(int)
+    rows = []
     for node_id, params in all_node_params.items():
         if not params:
             continue
         coeff = usage_coefficients.get(node_id, 1.0)
-        for p in params:
-            value = int(p["value"] * coeff)
+        # Each node appears once. Release its totals before processing the next
+        # node and avoid allocating a (user, node) tuple for every sample.
+        totals: dict[int, int] = {}
+        for param in params:
+            value = int(param["value"] * coeff)
             if value:
-                aggregated_params[(int(p["uid"]), node_id)] += value
-
-    return [
-        {
-            "uid": uid,
-            "value": value,
-            "node_id": node_id,
-            "created_at": created_at,
-        }
-        for (uid, node_id), value in aggregated_params.items()
-        if value
-    ]
+                uid = int(param["uid"])
+                totals[uid] = totals.get(uid, 0) + value
+        rows.extend(
+            {"uid": uid, "value": value, "node_id": node_id, "created_at": created_at}
+            for uid, value in totals.items()
+            if value
+        )
+    return rows
 
 
 async def _write_node_user_usage_params(dialect: str, upsert_params: list[dict]) -> None:
@@ -974,26 +1074,32 @@ async def calculate_admin_usage(users_usage: list) -> tuple[dict, set[int]]:
     if not users_usage:
         return {}, set()
 
-    # Get unique user IDs from users_usage
-    uids = {int(user_usage["uid"]) for user_usage in users_usage}
-
-    async with GetDB() as db:
-        # Query only relevant users' admin IDs
-        user_admin_pairs = []
-        for uid_batch in _chunked(list(uids), USER_ADMIN_LOOKUP_BATCH_SIZE):
-            stmt = select(User.id, User.admin_id).where(User.id.in_(uid_batch))
-            result = await db.execute(stmt)
-            user_admin_pairs.extend(result.fetchall())
-
-    user_admin_map = {uid: admin_id for uid, admin_id in user_admin_pairs}
+    deltas: dict[int, int] = {}
+    for usage in users_usage:
+        uid = int(usage["uid"])
+        deltas[uid] = deltas.get(uid, 0) + usage["value"]
 
     admin_usage = defaultdict(int)
-    for user_usage in users_usage:
-        admin_id = user_admin_map.get(int(user_usage["uid"]))
-        if admin_id:
-            admin_usage[admin_id] += user_usage["value"]
+    valid_ids = set()
+    users = User.__table__.c
+    lookup = select(users.id, users.admin_id)
+    async with GetDB() as db:
+        # Consume one batch at a time instead of retaining every database row
+        # and a second full mapping from user to admin.
+        dialect = db.bind.dialect.name
+        batch_size = 8_000 if dialect in ("postgresql", "mysql") else USER_ADMIN_LOOKUP_BATCH_SIZE
+        for batch in _chunked(sorted(deltas), batch_size):
+            # A sorted set with no gaps needs only two bound parameters.
+            if batch[-1] - batch[0] + 1 == len(batch):
+                condition = users.id.between(batch[0], batch[-1])
+            else:
+                condition = users.id.in_(batch)
+            for uid, admin_id in await db.execute(lookup.where(condition)):
+                valid_ids.add(uid)
+                if admin_id:
+                    admin_usage[admin_id] += deltas[uid]
 
-    return admin_usage, set(user_admin_map.keys())
+    return admin_usage, valid_ids
 
 
 async def calculate_users_usage(api_params: dict, usage_coefficient: dict) -> list:
@@ -1068,27 +1174,39 @@ async def _record_user_usages_impl():
 
         # Update User table with concurrency control
         if valid_users_usage:
-            await update_users_traffic(valid_users_usage)
-            try:
-                await touch_users_online_at([int(usage["uid"]) for usage in valid_users_usage])
-            except Exception:
-                # Traffic totals are authoritative. A delayed online timestamp is
-                # preferable to aborting the rest of the usage accounting cycle.
-                logger.exception("Failed to update throttled user online timestamps")
+            online_at = dt.now(UTC)
+            # Supported engines update each row once, including a due online timestamp.
+            untouched = await update_users_traffic(valid_users_usage, online_at=online_at)
+            if untouched:
+                try:
+                    await touch_users_online_at(untouched, online_at)
+                except Exception:
+                    # Traffic totals are authoritative. A delayed online timestamp is
+                    # preferable to aborting the rest of the usage accounting cycle.
+                    logger.exception("Failed to update throttled user online timestamps")
             logger.debug(f"Updated {len(valid_users_usage)} users")
 
         # Update Admin table with concurrency control
         if admin_usage:
-            admin_data = [{"admin_id": aid, "value": val} for aid, val in sorted(admin_usage.items())]
-            admin_stmt = (
-                update(Admin)
-                .where(Admin.id == bindparam("admin_id"))
-                .values(used_traffic=Admin.used_traffic + bindparam("value"))
-                .execution_options(synchronize_session=False)
-            )
+            ordered = sorted(admin_usage.items())
             async with JOB_SEM:
-                await safe_execute(admin_stmt, admin_data)
-            logger.debug(f"Updated {len(admin_data)} admins")
+                if await get_dialect() == "mysql" and _mysql_json_updates_available() and len(ordered) > 1:
+                    # Bound each payload while keeping all admin increments in one transaction.
+                    stmt, _ = _mysql_traffic_update(Admin)
+                    params = [
+                        {"deltas": json.dumps(batch, separators=(",", ":"))}
+                        for batch in _chunked(ordered, MYSQL_JSON_BATCH_SIZE)
+                    ]
+                    await safe_execute(stmt, params)
+                else:
+                    admin_stmt = (
+                        update(Admin)
+                        .where(Admin.id == bindparam("admin_id"))
+                        .values(used_traffic=Admin.used_traffic + bindparam("value"))
+                        .execution_options(synchronize_session=False)
+                    )
+                    await safe_execute(admin_stmt, [{"admin_id": aid, "value": val} for aid, val in ordered])
+            logger.debug(f"Updated {len(ordered)} admins")
             try:
                 await enforce_admin_limits_now(logger=logger)
             except Exception:

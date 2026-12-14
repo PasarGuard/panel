@@ -1318,8 +1318,9 @@ class _DeadlockOrig(Exception):
 
 
 class _FakeBeginConn:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     async def execute(self, stmt, params=None):
         return await self._execute(stmt, params)
@@ -1328,18 +1329,56 @@ class _FakeBeginConn:
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
+        if self._exit_error is not None:
+            raise self._exit_error
         return False
 
 
 class _FakeEngine:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     def execution_options(self, **_kwargs):
         return self
 
     def begin(self):
-        return _FakeBeginConn(self._execute)
+        return _FakeBeginConn(self._execute, self._exit_error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("statement_fails", [False, True], ids=["commit", "rollback"])
+async def test_combined_traffic_does_not_replay_after_transaction_exit_error(monkeypatch, statement_fails):
+    # The exception text matches the retry predicate, but says nothing reliable
+    # about the outcome of the transaction when it comes from context exit.
+    exit_error = OperationalError(None, None, Exception("connection lost while reporting a deadlock"))
+    execute = AsyncMock(side_effect=RuntimeError("statement failed") if statement_fails else None)
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute, exit_error))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="postgresql"))
+    sleep = AsyncMock()
+    monkeypatch.setattr(record_usages.asyncio, "sleep", sleep)
+
+    with pytest.raises(OperationalError) as raised:
+        await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+
+    assert raised.value is exit_error
+    execute.assert_awaited_once_with("combined", None)
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_combined_traffic_falls_back_after_statement_deadlock_retries(monkeypatch):
+    deadlock = OperationalError("combined", {}, _DeadlockOrig())
+    execute = AsyncMock(side_effect=[deadlock] * record_usages.DEADLOCK_MAX_RETRIES + [None])
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages.asyncio, "sleep", AsyncMock())
+
+    assert not await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+    assert [call.args[0] for call in execute.await_args_list] == [
+        *(["combined"] * record_usages.DEADLOCK_MAX_RETRIES),
+        "traffic only",
+    ]
 
 
 @pytest.mark.asyncio
