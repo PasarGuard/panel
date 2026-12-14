@@ -2,9 +2,11 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from PasarGuardNodeBridge import NodeAPIError
 from sse_starlette.sse import EventSourceResponse
+from starlette.background import BackgroundTask
 
 from app.db import AsyncSession, GetDB, get_db
 from app.db.models import NodeStatus
@@ -50,7 +52,7 @@ from app.utils.logger import get_logger
 from app.utils.pending_reads import PendingReads
 from config import runtime_settings
 
-from .authentication import oauth2_scheme, require_permission, require_permission_for_request
+from .authentication import StreamAuthorization, oauth2_scheme, require_permission, require_permission_for_request
 from .dependencies import (
     get_node_clear_usage_query,
     get_node_list_query,
@@ -387,13 +389,25 @@ async def realtime_node_stats(node_id: int, _: AdminDetails = Depends(require_pe
 async def stream_node_stats(node_id: int, request: Request, token: str | None = Depends(oauth2_scheme)):
     """Stream fresh samples with the same permissions as the polling endpoint."""
 
-    async def authorize(*, count_api_key_usage: bool):
-        async with GetDB() as db:
-            await require_permission_for_request(
-                request, db, token, "nodes", "stats", count_api_key_usage=count_api_key_usage
-            )
+    stream = StreamAuthorization()
 
-    await authorize(count_api_key_usage=True)
+    async def authorize():
+        async with GetDB() as db:
+            await require_permission_for_request(request, db, token, "nodes", "stats", stream=stream)
+
+    async def finish():
+        if stream.delete_on_close:
+            with CancelScope(shield=True):
+                async with GetDB() as db:
+                    await stream.finish(db, request)
+                    stream.delete_on_close = False
+
+    try:
+        await authorize()
+        stream.admitted = True
+    except BaseException:
+        await finish()
+        raise
 
     async def events() -> AsyncGenerator[str]:
         try:
@@ -403,13 +417,21 @@ async def stream_node_stats(node_id: int, request: Request, token: str | None = 
                 # Readers join the next tick. No background poller, result queue
                 # or held DB connection remains when the last client leaves.
                 sample = await _live_samples.run(node_id, lambda: _next_sample(node_id))
-                await authorize(count_api_key_usage=False)
+                await authorize()
         except HTTPException:
             # A revoked session or disconnected node ends the stream. Normal
             # polling reports the appropriate HTTP error on the next request.
             return
+        finally:
+            await finish()
 
-    return EventSourceResponse(events(), headers={"Cache-Control": "no-store"}, send_timeout=10)
+    # A disconnect before the first iteration can bypass the generator's finally.
+    return EventSourceResponse(
+        events(),
+        headers={"Cache-Control": "no-store"},
+        send_timeout=10,
+        background=BackgroundTask(finish) if stream.delete_on_close else None,
+    )
 
 
 @router.get("/{node_id}/outbounds_latency", response_model=NodeOutboundsLatencyResponse)

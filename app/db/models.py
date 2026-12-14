@@ -1087,13 +1087,17 @@ class APIKey(Base, CreatedAtUTCMixin):
         return and_(cls.max_requests.isnot(None), cls.max_requests > 0, cls.request_count >= cls.max_requests)
 
     @property
-    def is_usable(self) -> bool:
-        """False if the key is disabled, its admin is missing/disabled, has expired, or hit its request limit."""
+    def is_active_credential(self) -> bool:
+        """Check revocation and expiry separately from admission of new requests."""
         if self.status == APIKeyStatus.disabled:
             return False
         if self.admin is None or self.admin.status == AdminStatus.disabled:
             return False
-        return not (self.is_expired or self.is_limited)
+        return not self.is_expired
+
+    @property
+    def is_usable(self) -> bool:
+        return self.is_active_credential and not self.is_limited
 
 
 class TempKey(Base):

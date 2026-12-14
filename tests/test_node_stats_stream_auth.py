@@ -4,9 +4,14 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.requests import Request
 
+from app.db.base import Base
+from app.db.crud.api_key import create_api_key
 from app.db.models import Admin, AdminRole, APIKey, APIKeyStatus
+from app.models.api_key import APIKeyCreate
 from app.routers import authentication, node
 
 
@@ -38,6 +43,11 @@ async def test_stats_stream_counts_one_request_and_rechecks_the_key(monkeypatch,
     assert await anext(response.body_iterator) == sample.model_dump_json()
     assert key.request_count == 1
 
+    # A separate request spends the last slot. Admission remains valid, but
+    # every recheck below must still detect credential or permission changes.
+    key.request_count = key.max_requests
+    assert await anext(response.body_iterator) == sample.model_dump_json()
+
     if change == "permission":
         admin.role.permissions = {}
     elif change == "expired":
@@ -52,3 +62,55 @@ async def test_stats_stream_counts_one_request_and_rechecks_the_key(monkeypatch,
     with pytest.raises(StopAsyncIteration):
         await anext(response.body_iterator)
     charge.assert_awaited_once()
+
+
+@pytest.mark.parametrize("delete_on_limit,extend", [(False, False), (True, False), (True, True)])
+async def test_last_request_stream_survives_quota_but_rejects_new_connections(monkeypatch, delete_on_limit, extend):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions() as db:
+            admin = Admin(username="stats-admin", hashed_password="unused")
+            admin.role = AdminRole(name="stats", permissions={"nodes": {"stats": True}})
+            db.add(admin)
+            await db.flush()
+            raw, key = await create_api_key(
+                db, admin.id, APIKeyCreate(name="last", max_requests=1, delete_on_limit=delete_on_limit)
+            )
+            await db.commit()
+
+        sample = SimpleNamespace(model_dump_json=lambda: '{"cpu_usage": 10}')
+        notify = AsyncMock()
+        monkeypatch.setattr(authentication, "notify_delete_api_key", notify)
+        monkeypatch.setattr(node, "GetDB", sessions)
+        monkeypatch.setattr(node.node_operator, "get_node_system_stats", AsyncMock(return_value=sample))
+        monkeypatch.setattr(node, "_next_sample", AsyncMock(return_value=sample))
+        request = Request({"type": "http", "headers": [(b"x-api-key", raw.encode())]})
+        response = await node.stream_node_stats(1, request, token=None)
+        events = response.body_iterator
+        assert await anext(events) == sample.model_dump_json()
+        with pytest.raises(HTTPException) as exc:
+            await node.stream_node_stats(1, request, token=None)
+        assert exc.value.status_code == 401
+        assert await anext(events) == sample.model_dump_json()
+        async with sessions() as db:
+            current = await db.get(APIKey, key.id)
+            assert current.request_count == 1
+            if extend:
+                current.max_requests = 10
+                await db.commit()
+        await events.aclose()
+        if response.background:
+            await response.background()
+        async with sessions() as db:
+            current = await db.get(APIKey, key.id)
+            if delete_on_limit and not extend:
+                assert current is None
+                notify.assert_awaited_once()
+            else:
+                assert current.request_count == 1
+                notify.assert_not_awaited()
+    finally:
+        await engine.dispose()

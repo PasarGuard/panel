@@ -1,11 +1,12 @@
 import hmac
+from dataclasses import dataclass
 from datetime import UTC
 from uuid import UUID
 
 from aiogram.utils.web_app import WebAppInitData, safe_parse_webapp_init_data
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import selectinload
 
 from app.db import AsyncSession, get_db
@@ -17,7 +18,7 @@ from app.db.crud.admin import (
     get_admin_by_telegram_id,
 )
 from app.db.crud.api_key import delete_api_key, get_api_key_by_raw_key, increment_api_key_usage
-from app.db.models import Admin, AdminUsageLogs, User
+from app.db.models import Admin, AdminUsageLogs, APIKey, User
 from app.models.admin import AdminDetails, AdminRoleData, AdminStatus, AdminValidationResult, verify_password
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 from app.models.api_key import APIKeyResponse
@@ -86,8 +87,44 @@ async def _build_admin_metrics(db: AsyncSession, admin_id: int) -> tuple[int, in
     return int(total_users), int(reseted_usage)
 
 
+@dataclass
+class StreamAuthorization:
+    """Admission belongs to one HTTP stream. Recheck the live credentials on every sample."""
+
+    admitted: bool = False
+    key_id: int | None = None
+    max_requests: int | None = None
+    delete_on_close: bool = False
+
+    async def finish(self, db: AsyncSession, request: Request) -> None:
+        # Keep the exhausted row available for revocation/permission checks
+        # while streaming. New requests are already rejected by is_usable.
+        raw_key = _extract_api_key(request)
+        if not self.delete_on_close or not raw_key:
+            return
+        key = await get_api_key_by_raw_key(db, raw_key)
+        if key is None or key.id != self.key_id or not key.is_limited or not key.delete_on_limit:
+            return
+        response = APIKeyResponse.model_validate(key)
+        username = key.admin.username
+        # Do not delete a rotated, reset or extended key during disconnect.
+        result = await db.execute(
+            delete(APIKey)
+            .where(
+                APIKey.id == key.id,
+                APIKey.key_hash == key.key_hash,
+                APIKey.delete_on_limit.is_(True),
+                APIKey.is_limited,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+        if result.rowcount:
+            await notify_delete_api_key(response, username, "system (request limit reached)")
+
+
 async def get_admin_from_api_key(
-    db: AsyncSession, raw_key: str, *, with_metrics: bool = False, count_api_key_usage: bool = True
+    db: AsyncSession, raw_key: str, *, with_metrics: bool = False, stream: StreamAuthorization | None = None
 ) -> AdminDetails | None:
     """Authenticate a usable key and cap custom grants by the admin's current role."""
     if not raw_key:
@@ -112,16 +149,26 @@ async def get_admin_from_api_key(
     if db_admin is None:
         return
 
-    if not db_key.is_usable:
-        return
-
-    if count_api_key_usage:
+    if stream is not None and stream.admitted:
+        if stream.key_id != db_key.id or not db_key.is_active_credential:
+            return
+        # Reaching the admission quota does not revoke a running stream.
+        # An administrator explicitly lowering the limit still takes effect.
+        if db_key.is_limited and (not stream.max_requests or db_key.max_requests < stream.max_requests):
+            return
+    else:
+        if not db_key.is_usable:
+            return
         new_count = await increment_api_key_usage(db, db_key.id)
         if new_count is None:
             # The key hit its max_requests limit concurrently; treat as exhausted.
             return
         reached_limit = db_key.max_requests is not None and db_key.max_requests > 0 and new_count >= db_key.max_requests
-        if reached_limit and db_key.delete_on_limit:
+        if stream is not None:
+            stream.key_id = db_key.id
+            stream.max_requests = db_key.max_requests
+            stream.delete_on_close = reached_limit and db_key.delete_on_limit
+        elif reached_limit and db_key.delete_on_limit:
             api_key_resp = APIKeyResponse.model_validate(db_key)
             await delete_api_key(db, db_key)
             await db.commit()
@@ -216,11 +263,11 @@ async def _get_admin_from_request_credentials(
     *,
     with_metrics: bool = False,
     allow_api_key: bool = True,
-    count_api_key_usage: bool = True,
+    stream: StreamAuthorization | None = None,
 ) -> AdminDetails | None:
     admin: AdminDetails | None = None
 
-    if token:
+    if token and not (stream and stream.admitted and stream.key_id is not None):
         try:
             if with_metrics:
                 admin = await get_admin_with_metrics(db, token)
@@ -234,9 +281,7 @@ async def _get_admin_from_request_credentials(
     if not admin and allow_api_key:
         api_key = _extract_api_key(request)
         if api_key:
-            admin = await get_admin_from_api_key(
-                db, api_key, with_metrics=with_metrics, count_api_key_usage=count_api_key_usage
-            )
+            admin = await get_admin_from_api_key(db, api_key, with_metrics=with_metrics, stream=stream)
 
     return admin
 
@@ -259,7 +304,7 @@ async def get_current_for_request(
     *,
     with_metrics: bool = False,
     allow_api_key: bool = True,
-    count_api_key_usage: bool = True,
+    stream: StreamAuthorization | None = None,
 ) -> AdminDetails:
     admin = await _get_admin_from_request_credentials(
         request,
@@ -267,7 +312,7 @@ async def get_current_for_request(
         token,
         with_metrics=with_metrics,
         allow_api_key=allow_api_key,
-        count_api_key_usage=count_api_key_usage,
+        stream=stream,
     )
 
     if not admin:
@@ -314,9 +359,9 @@ async def require_permission_for_request(
     resource: str,
     action: str,
     *,
-    count_api_key_usage: bool = True,
+    stream: StreamAuthorization | None = None,
 ) -> AdminDetails:
-    admin = await get_current_for_request(request, db, token, count_api_key_usage=count_api_key_usage)
+    admin = await get_current_for_request(request, db, token, stream=stream)
     try:
         enforce_permission(admin, resource, action)
     except PermissionDenied as e:
