@@ -17,7 +17,7 @@ from app.node import node_manager
 from app.node.heartbeat import node_heartbeat
 from app.node.nats_memory import ensure_bridge_memory, get_bridge_memory, shutdown_bridge_memory
 from app.operation import OperatorType
-from app.operation.node import NodeOperation
+from app.operation.node import MAINTENANCE_WARNING, NodeOperation
 from app.settings import general_settings
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings, server_settings
@@ -441,6 +441,15 @@ async def _check_node(db_node: Node, node: PasarGuardNode, attempt: _ProbeAttemp
             return health
 
         if db_node.status in (NodeStatus.connecting, NodeStatus.error) and health is Health.HEALTHY:
+            # An already running core can recover without passing through connect_node.
+            # The first maintenance check only warns: node traffic does not depend on it.
+            warning = ""
+            if (
+                getattr(db_node, "verify_maintenance", False) is True
+                and db_node.api_port
+                and not await node.check_connectivity()
+            ):
+                warning = MAINTENANCE_WARNING
             try:
                 info = await node.info(timeout=_probe_timeout(db_node))
             except Exception as exc:
@@ -457,6 +466,7 @@ async def _check_node(db_node: Node, node: PasarGuardNode, attempt: _ProbeAttemp
                     db,
                     db_node.id,
                     NodeStatus.connected,
+                    message=warning,
                     xray_version=core_version,
                     node_version=node_version,
                     send_notification=False,

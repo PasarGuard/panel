@@ -1649,6 +1649,14 @@ export const DataLimitResetStrategy = {
   year: 'year',
 } as const;
 
+export interface EnrollmentState {
+  stage: number;
+  updated: number;
+  expires: number;
+  node_id: number | null;
+  status: string | null;
+}
+
 export interface ExtraSettings {
   method?: ShadowsocksMethods | null;
 }
@@ -1798,9 +1806,28 @@ export interface HostNotificationEnable {
   modify_hosts?: boolean;
 }
 
+export interface HostPriorityUpdate {
+  id: number;
+  priority: number;
+}
+
 export interface HysteriaSettings {
   /** @minLength 1 */
   auth?: string;
+}
+
+export interface ImportConnection {
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  name: string;
+  /** @minimum 1 */
+  core_config_id: number;
+  /** @minimum 0 */
+  keep_alive?: number;
+  connection: string;
+  invitation_id?: string | null;
 }
 
 export interface InboundSummary {
@@ -1809,6 +1836,50 @@ export interface InboundSummary {
   network?: string | null;
   security?: string | null;
   fingerprint?: string | null;
+}
+
+export type NodeConnectionType = typeof NodeConnectionType[keyof typeof NodeConnectionType];
+
+
+export const NodeConnectionType = {
+  grpc: 'grpc',
+  rest: 'rest',
+} as const;
+
+export interface Invitation {
+  /**
+     * @minLength 1
+     * @maxLength 253
+     */
+  address: string;
+  connection_type?: NodeConnectionType;
+  /**
+     * @minimum 1
+     * @maximum 65535
+     */
+  port?: number;
+  /**
+     * @minimum 0
+     * @maximum 65535
+     */
+  api_port?: number;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  name: string;
+  /** @minimum 1 */
+  core_config_id: number;
+  /** @minimum 0 */
+  keep_alive?: number;
+  /** @maxLength 1024 */
+  panel_url?: string;
+}
+
+export interface Issued {
+  id: string;
+  command: string;
+  expires: number;
 }
 
 export interface MasqueSettings {
@@ -1842,14 +1913,6 @@ export interface NextPlanModel {
   expire?: number | null;
   add_remaining_traffic?: boolean;
 }
-
-export type NodeConnectionType = typeof NodeConnectionType[keyof typeof NodeConnectionType];
-
-
-export const NodeConnectionType = {
-  grpc: 'grpc',
-  rest: 'rest',
-} as const;
 
 export interface NodeCoreUpdate {
   /** @pattern ^(latest|v?\d+\.\d+\.\d+)$ */
@@ -11737,6 +11800,78 @@ export const useBulkEnableHosts = <TError = ErrorType<HTTPException | Unauthoriz
       return useMutation(getBulkEnableHostsMutationOptions(options), queryClient);
     }
 
+export const getUpdateHostPrioritiesUrl = () => {
+
+
+
+
+  return `/api/hosts/priorities`
+}
+
+/**
+ * Update host priorities without rewriting host settings.
+ * @summary Update Host Priorities
+ */
+export const updateHostPriorities = async (hostPriorityUpdate: HostPriorityUpdate[], options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getUpdateHostPrioritiesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPriorityUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateHostPrioritiesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext> => {
+
+const mutationKey = ['updateHostPriorities'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateHostPriorities>>, {data: BodyType<HostPriorityUpdate[]>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateHostPriorities(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateHostPrioritiesMutationResult = NonNullable<Awaited<ReturnType<typeof updateHostPriorities>>>
+    export type UpdateHostPrioritiesMutationBody = BodyType<HostPriorityUpdate[]>
+    export type UpdateHostPrioritiesMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Update Host Priorities
+ */
+export const useUpdateHostPriorities = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateHostPriorities>>,
+        TError,
+        {data: BodyType<HostPriorityUpdate[]>},
+        TContext
+      > => {
+      return useMutation(getUpdateHostPrioritiesMutationOptions(options), queryClient);
+    }
+
 export const getGetNodeSettingsUrl = () => {
 
 
@@ -14773,6 +14908,533 @@ export const useBulkUpdateNodes = <TError = ErrorType<HTTPException | Unauthoriz
         TContext
       > => {
       return useMutation(getBulkUpdateNodesMutationOptions(options), queryClient);
+    }
+
+export const getIssueNodeInstallationUrl = () => {
+
+
+
+
+  return `/api/node-enrollments`
+}
+
+/**
+ * @summary Issue Node Installation
+ */
+export const issueNodeInstallation = async (invitation: Invitation, options?: RequestInit): Promise<Issued> => {
+
+  return orvalFetcher<Issued>(getIssueNodeInstallationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(invitation)
+  }
+);}
+
+
+
+
+
+export const getIssueNodeInstallationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueNodeInstallation>>, TError,{data: BodyType<Invitation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof issueNodeInstallation>>, TError,{data: BodyType<Invitation>}, TContext> => {
+
+const mutationKey = ['issueNodeInstallation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof issueNodeInstallation>>, {data: BodyType<Invitation>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  issueNodeInstallation(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type IssueNodeInstallationMutationResult = NonNullable<Awaited<ReturnType<typeof issueNodeInstallation>>>
+    export type IssueNodeInstallationMutationBody = BodyType<Invitation>
+    export type IssueNodeInstallationMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Issue Node Installation
+ */
+export const useIssueNodeInstallation = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueNodeInstallation>>, TError,{data: BodyType<Invitation>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof issueNodeInstallation>>,
+        TError,
+        {data: BodyType<Invitation>},
+        TContext
+      > => {
+      return useMutation(getIssueNodeInstallationMutationOptions(options), queryClient);
+    }
+
+export const getImportNodeConnectionUrl = () => {
+
+
+
+
+  return `/api/node-enrollments/import`
+}
+
+/**
+ * @summary Import Node Connection
+ */
+export const importNodeConnection = async (importConnection: ImportConnection, options?: RequestInit): Promise<EnrollmentState> => {
+
+  return orvalFetcher<EnrollmentState>(getImportNodeConnectionUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(importConnection)
+  }
+);}
+
+
+
+
+
+export const getImportNodeConnectionMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importNodeConnection>>, TError,{data: BodyType<ImportConnection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof importNodeConnection>>, TError,{data: BodyType<ImportConnection>}, TContext> => {
+
+const mutationKey = ['importNodeConnection'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof importNodeConnection>>, {data: BodyType<ImportConnection>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  importNodeConnection(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ImportNodeConnectionMutationResult = NonNullable<Awaited<ReturnType<typeof importNodeConnection>>>
+    export type ImportNodeConnectionMutationBody = BodyType<ImportConnection>
+    export type ImportNodeConnectionMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Import Node Connection
+ */
+export const useImportNodeConnection = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importNodeConnection>>, TError,{data: BodyType<ImportConnection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof importNodeConnection>>,
+        TError,
+        {data: BodyType<ImportConnection>},
+        TContext
+      > => {
+      return useMutation(getImportNodeConnectionMutationOptions(options), queryClient);
+    }
+
+export const getPinExistingNodeUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node-enrollments/pin/${nodeId}`
+}
+
+/**
+ * @summary Pin Existing Node
+ */
+export const pinExistingNode = async (nodeId: number, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getPinExistingNodeUrl(nodeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPinExistingNodeMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pinExistingNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof pinExistingNode>>, TError,{nodeId: number}, TContext> => {
+
+const mutationKey = ['pinExistingNode'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pinExistingNode>>, {nodeId: number}> = (props) => {
+          const {nodeId} = props ?? {};
+
+          return  pinExistingNode(nodeId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PinExistingNodeMutationResult = NonNullable<Awaited<ReturnType<typeof pinExistingNode>>>
+
+    export type PinExistingNodeMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Pin Existing Node
+ */
+export const usePinExistingNode = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pinExistingNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pinExistingNode>>,
+        TError,
+        {nodeId: number},
+        TContext
+      > => {
+      return useMutation(getPinExistingNodeMutationOptions(options), queryClient);
+    }
+
+export const getGetNodeInstallationUrl = (invitationId: string,) => {
+
+
+
+
+  return `/api/node-enrollments/${invitationId}`
+}
+
+/**
+ * @summary Get Node Installation
+ */
+export const getNodeInstallation = async (invitationId: string, options?: RequestInit): Promise<EnrollmentState> => {
+
+  return orvalFetcher<EnrollmentState>(getGetNodeInstallationUrl(invitationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetNodeInstallationQueryKey = (invitationId: string,) => {
+    return [
+    `/api/node-enrollments/${invitationId}`
+    ] as const;
+    }
+
+
+export const getGetNodeInstallationQueryOptions = <TData = Awaited<ReturnType<typeof getNodeInstallation>>, TError = ErrorType<HTTPValidationError>>(invitationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetNodeInstallationQueryKey(invitationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getNodeInstallation>>> = ({ signal }) => getNodeInstallation(invitationId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: invitationId !== null && invitationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetNodeInstallationQueryResult = NonNullable<Awaited<ReturnType<typeof getNodeInstallation>>>
+export type GetNodeInstallationQueryError = ErrorType<HTTPValidationError>
+
+
+export function useGetNodeInstallation<TData = Awaited<ReturnType<typeof getNodeInstallation>>, TError = ErrorType<HTTPValidationError>>(
+ invitationId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNodeInstallation>>,
+          TError,
+          Awaited<ReturnType<typeof getNodeInstallation>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNodeInstallation<TData = Awaited<ReturnType<typeof getNodeInstallation>>, TError = ErrorType<HTTPValidationError>>(
+ invitationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNodeInstallation>>,
+          TError,
+          Awaited<ReturnType<typeof getNodeInstallation>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNodeInstallation<TData = Awaited<ReturnType<typeof getNodeInstallation>>, TError = ErrorType<HTTPValidationError>>(
+ invitationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Node Installation
+ */
+
+export function useGetNodeInstallation<TData = Awaited<ReturnType<typeof getNodeInstallation>>, TError = ErrorType<HTTPValidationError>>(
+ invitationId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNodeInstallation>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetNodeInstallationQueryOptions(invitationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCancelNodeInstallationUrl = (invitationId: string,) => {
+
+
+
+
+  return `/api/node-enrollments/${invitationId}`
+}
+
+/**
+ * @summary Cancel Node Installation
+ */
+export const cancelNodeInstallation = async (invitationId: string, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getCancelNodeInstallationUrl(invitationId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelNodeInstallationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelNodeInstallation>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelNodeInstallation>>, TError,{invitationId: string}, TContext> => {
+
+const mutationKey = ['cancelNodeInstallation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelNodeInstallation>>, {invitationId: string}> = (props) => {
+          const {invitationId} = props ?? {};
+
+          return  cancelNodeInstallation(invitationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelNodeInstallationMutationResult = NonNullable<Awaited<ReturnType<typeof cancelNodeInstallation>>>
+
+    export type CancelNodeInstallationMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Cancel Node Installation
+ */
+export const useCancelNodeInstallation = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelNodeInstallation>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelNodeInstallation>>,
+        TError,
+        {invitationId: string},
+        TContext
+      > => {
+      return useMutation(getCancelNodeInstallationMutationOptions(options), queryClient);
+    }
+
+export const getReportNodeInstallationUrl = (invitationId: string,) => {
+
+
+
+
+  return `/api/node-enrollments/${invitationId}/progress`
+}
+
+/**
+ * @summary Report Node Installation
+ */
+export const reportNodeInstallation = async (invitationId: string, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getReportNodeInstallationUrl(invitationId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getReportNodeInstallationMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reportNodeInstallation>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof reportNodeInstallation>>, TError,{invitationId: string}, TContext> => {
+
+const mutationKey = ['reportNodeInstallation'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reportNodeInstallation>>, {invitationId: string}> = (props) => {
+          const {invitationId} = props ?? {};
+
+          return  reportNodeInstallation(invitationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReportNodeInstallationMutationResult = NonNullable<Awaited<ReturnType<typeof reportNodeInstallation>>>
+
+    export type ReportNodeInstallationMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Report Node Installation
+ */
+export const useReportNodeInstallation = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reportNodeInstallation>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reportNodeInstallation>>,
+        TError,
+        {invitationId: string},
+        TContext
+      > => {
+      return useMutation(getReportNodeInstallationMutationOptions(options), queryClient);
+    }
+
+export const getRegisterInstalledNodeUrl = (invitationId: string,) => {
+
+
+
+
+  return `/api/node-enrollments/${invitationId}/complete`
+}
+
+/**
+ * @summary Register Installed Node
+ */
+export const registerInstalledNode = async (invitationId: string, options?: RequestInit): Promise<string> => {
+
+  return orvalFetcher<string>(getRegisterInstalledNodeUrl(invitationId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRegisterInstalledNodeMutationOptions = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerInstalledNode>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof registerInstalledNode>>, TError,{invitationId: string}, TContext> => {
+
+const mutationKey = ['registerInstalledNode'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof registerInstalledNode>>, {invitationId: string}> = (props) => {
+          const {invitationId} = props ?? {};
+
+          return  registerInstalledNode(invitationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RegisterInstalledNodeMutationResult = NonNullable<Awaited<ReturnType<typeof registerInstalledNode>>>
+
+    export type RegisterInstalledNodeMutationError = ErrorType<HTTPValidationError>
+
+    /**
+ * @summary Register Installed Node
+ */
+export const useRegisterInstalledNode = <TError = ErrorType<HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerInstalledNode>>, TError,{invitationId: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof registerInstalledNode>>,
+        TError,
+        {invitationId: string},
+        TContext
+      > => {
+      return useMutation(getRegisterInstalledNodeMutationOptions(options), queryClient);
     }
 
 export const getCreateUserUrl = () => {

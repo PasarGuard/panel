@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from app.db import AsyncSession, get_db
@@ -71,13 +71,15 @@ async def scan_reality_target(
 @router.post("/certificate-fingerprint", response_model=CertificateFingerprintResponse)
 async def get_core_certificate_fingerprint(
     request: CertificateFingerprintRequest,
-    _: AdminDetails = Depends(require_permission("cores", "read")),
+    admin: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Hash a PEM string, a panel-local certificate file, or a live TLS server's leaf certificate.
 
     Provide exactly one source. Live probes support private node addresses and self-signed
     certificates. A retrieved fingerprint must be verified independently before trusting it.
     """
+    if request.pem is None and not admin.is_owner:
+        raise HTTPException(403, "Only the owner can inspect panel files or remote TLS endpoints")
     return await core_operator.certificate_fingerprint(request)
 
 
