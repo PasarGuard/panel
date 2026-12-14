@@ -55,13 +55,10 @@ def upgrade():
                 END IF;
             END $$;
         """)
-        if op.get_context().as_sql or conn.scalar(
-            sa.text(
-                "SELECT EXISTS (SELECT FROM pg_opclass WHERE opcname = 'gin_trgm_ops' "
-                "AND pg_opclass_is_visible(oid))"
-            )
-        ):
-            postgres_indexes(TRIGRAM_INDEXES)
+        postgres_indexes(
+            TRIGRAM_INDEXES,
+            requires="EXISTS (SELECT FROM pg_opclass WHERE opcname = 'gin_trgm_ops' AND pg_opclass_is_visible(oid))",
+        )
 
 
 def downgrade():

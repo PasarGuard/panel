@@ -92,3 +92,22 @@ def test_postgres_search_indexes_use_concurrent_ddl_outside_transactions(migrati
     assert sql.count(ddl) == expected
     outside = sql.split("COMMIT;", 1)[1].split("BEGIN;", 1)[0]
     assert outside.count(f"{ddl} CONCURRENTLY IF ") == expected
+
+
+def test_offline_postgres_trigrams_are_conditional_at_apply_time():
+    output = StringIO()
+    ctx = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output})
+    with Operations.context(ctx), ctx.begin_transaction():
+        fts.upgrade()
+
+    # Each SELECT must be sent by \gexec, without a terminating semicolon.
+    # An unavailable operator class must yield zero commands for psql to run.
+    outside = output.getvalue().split("COMMIT;", 1)[1].split("BEGIN;", 1)[0]
+    queries = [q.strip() for q in outside.split(r"\gexec") if q.strip()]
+    assert len(queries) == 2
+    for name, query in zip(fts.TRIGRAM_INDEXES, queries, strict=True):
+        assert query.startswith(f"SELECT 'CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ")
+        assert "WHERE EXISTS" in query
+        assert "opcname = 'gin_trgm_ops'" in query
+        assert "pg_opclass_is_visible(oid)" in query
+        assert ";" not in query

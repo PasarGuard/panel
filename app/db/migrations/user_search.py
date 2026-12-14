@@ -42,14 +42,17 @@ def restore_sqlite_search(*, ctx, heads, **_):
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_users_lower_username ON users (lower(username))")
 
 
-def postgres_indexes(definitions, *, drop=False):
+def postgres_indexes(definitions, *, drop=False, requires: str | None = None):
     """CONCURRENTLY cannot run in a transaction or inside the extension DO block."""
-    with op.get_context().autocommit_block():
+    ctx = op.get_context()
+    if requires and not ctx.as_sql and not op.get_bind().scalar(sa.text(f"SELECT {requires}")):
+        return
+    with ctx.autocommit_block():
         for name, definition in definitions.items():
             # A cancelled concurrent build can leave an invalid index. A plain
             # IF NOT EXISTS would silently keep it on the next upgrade attempt.
             if drop or (
-                not op.get_context().as_sql
+                not ctx.as_sql
                 and op.get_bind().scalar(
                     sa.text(
                         "SELECT NOT indisvalid FROM pg_catalog.pg_index "
@@ -60,4 +63,11 @@ def postgres_indexes(definitions, *, drop=False):
             ):
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
             if not drop:
-                op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON users {definition}")
+                ddl = f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON users {definition}"
+                if requires and ctx.as_sql:
+                    # psql runs only returned commands, outside the extension DO block.
+                    # static_output avoids terminating the SELECT before \gexec.
+                    quoted = ddl.replace("'", "''")
+                    ctx.impl.static_output(f"SELECT '{quoted}' WHERE {requires}\n\\gexec")
+                else:
+                    op.execute(ddl)
