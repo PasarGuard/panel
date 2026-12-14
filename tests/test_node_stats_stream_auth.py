@@ -15,7 +15,7 @@ from app.models.api_key import APIKeyCreate
 from app.routers import authentication, node
 
 
-@pytest.mark.parametrize("change", ["permission", "expired", "disabled", "revoked", "quota"])
+@pytest.mark.parametrize("change", ["permission", "expired", "disabled", "revoked", "quota", "raised", "unlimited"])
 async def test_stats_stream_counts_one_request_and_rechecks_the_key(monkeypatch, change):
     raw_key = f"pg_key_{uuid4()}"
     admin = Admin(username="stats-admin", hashed_password="unused")
@@ -48,7 +48,12 @@ async def test_stats_stream_counts_one_request_and_rechecks_the_key(monkeypatch,
     key.request_count = key.max_requests
     assert await anext(response.body_iterator) == sample.model_dump_json()
 
-    if change == "permission":
+    if change in ("raised", "unlimited"):
+        # Observe the increase, then reduce back to the original exhausted limit.
+        key.max_requests = 3 if change == "raised" else None
+        assert await anext(response.body_iterator) == sample.model_dump_json()
+        key.max_requests = 2
+    elif change == "permission":
         admin.role.permissions = {}
     elif change == "expired":
         key.expire_date = datetime.now(UTC) - timedelta(seconds=1)

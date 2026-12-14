@@ -153,9 +153,10 @@ async def get_admin_from_api_key(
         if stream.key_id != db_key.id or not db_key.is_active_credential:
             return
         # Reaching the admission quota does not revoke a running stream.
-        # An administrator explicitly lowering the limit still takes effect.
+        # Compare with the last observed limit, including a change to unlimited.
         if db_key.is_limited and (not stream.max_requests or db_key.max_requests < stream.max_requests):
             return
+        stream.max_requests = db_key.max_requests
     else:
         if not db_key.is_usable:
             return
