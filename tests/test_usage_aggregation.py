@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -121,7 +121,7 @@ async def test_failed_timestamp_write_keeps_traffic_and_reports_untouched_users(
     async def fail_first_timestamp_write(stmt, params=None, **kwargs):
         if not failures and "online_at" in str(stmt):
             failures.append(stmt)
-            raise OperationalError("UPDATE", {}, Exception("timestamp write failed"))
+            return await real_execute(text("UPDATE users SET online_at = missing_timestamp_column"), **kwargs)
         return await real_execute(stmt, params, **kwargs)
 
     monkeypatch.setattr(jobs, "safe_execute", fail_first_timestamp_write)

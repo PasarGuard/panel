@@ -12,7 +12,7 @@ from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, 
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import DatabaseError, DataError, DBAPIError, IntegrityError, OperationalError
+from sqlalchemy.exc import DatabaseError, DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Insert
 
@@ -358,20 +358,16 @@ def _pg_online_at_value(online_at: dt):
     return case((stale, online_at), else_=User.online_at)
 
 
-async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
-    """Write traffic and due online timestamps together, or traffic alone if the database rejects that.
+class _UsageWriteRolledBack(Exception):
+    """The combined write failed and can be replaced by a traffic-only write."""
 
-    The database reports a rejected statement on a live connection, so that transaction
-    rolled back and the traffic-only retry cannot double count it. A lost connection may
-    have hidden a commit, so it propagates like any other failure of the traffic write.
-    Returns whether the online timestamps were written.
-    """
+
+async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
+    """Return whether the timestamps were written, falling back only after rollback."""
     try:
-        await safe_execute(combined, combined_params)
+        await safe_execute(combined, combined_params, report_rollback=True)
         return True
-    except DBAPIError as err:
-        if err.connection_invalidated:
-            raise
+    except _UsageWriteRolledBack:
         logger.exception("Failed to write user traffic with online timestamps; retrying traffic alone")
     await safe_execute(traffic_only, traffic_params)
     return False
@@ -537,7 +533,7 @@ def _is_retriable_db_error(err) -> bool:
     return "deadlock" in message or "lock wait timeout" in message or "database is locked" in message
 
 
-async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES):
+async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES, *, report_rollback: bool = False):
     """
     Safely execute database operations with deadlock and connection handling.
     Creates a fresh DB session for each retry attempt to release locks.
@@ -546,6 +542,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         stmt: SQLAlchemy statement to execute
         params (list[dict], optional): Parameters for the statement
         max_retries (int, optional): Maximum number of attempts including the first
+        report_rollback (bool, optional): Raise _UsageWriteRolledBack when the statement itself failed,
+            so the caller can replace the write. Errors from commit are never retried in this mode.
     """
     statement = stmt
 
@@ -566,19 +564,30 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         connectable = engine.execution_options(isolation_level="READ COMMITTED")
 
     for attempt in range(max_retries):
+        statement_error = None
         try:
             # engine.begin() ensures commit/rollback + connection return on exit
             acquiring = time.perf_counter()
             async with connectable.begin() as conn:
                 record_phase("usage.connect", (time.perf_counter() - acquiring) * 1000)
-                if params is None:
-                    await conn.execute(statement)
-                else:
-                    await conn.execute(statement, params)
-                return
+                try:
+                    if params is None:
+                        await conn.execute(statement)
+                    else:
+                        await conn.execute(statement, params)
+                except Exception as err:
+                    statement_error = err
+                    raise
+            return
 
         except (OperationalError, DatabaseError) as err:
             # Session auto-closed by context manager, locks released
+            if report_rollback and err is not statement_error:
+                # The transaction context rolled back if it propagated the statement
+                # error unchanged. An error from commit or cleanup may follow a write
+                # that already took effect, so never replay it.
+                raise
+
             mysql_errno = _mysql_errno(err)
             is_sqlite_locked = "database is locked" in str(err).lower()
 
@@ -602,6 +611,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
 
             if attempt >= max_retries - 1 and _is_retriable_db_error(err):
                 logger.error("Usage write failed after %s attempts: %s", max_retries, err)
+            if report_rollback:
+                raise _UsageWriteRolledBack from err
             raise
 
 
