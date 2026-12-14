@@ -5,6 +5,13 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
+from app.db.migrations.user_search import install_sqlite_sync, postgres_indexes
+
+TRIGRAM_INDEXES = {
+    "ix_users_username_trgm": "USING gin (username gin_trgm_ops)",
+    "ix_users_note_trgm": "USING gin (note gin_trgm_ops)",
+}
+
 revision = "8d64ef21b90a"
 down_revision = "d6e8a12c9b45"
 branch_labels = None
@@ -25,20 +32,7 @@ def _sqlite_index(conn):
         logger.warning("SQLite trigram indexing unavailable, using ordinary user search")
         return
 
-    add = "INSERT INTO users_search_fts(rowid, username, note) VALUES (new.id, new.username, new.note);"
-    remove = (
-        "INSERT INTO users_search_fts(users_search_fts, rowid, username, note) "
-        "VALUES ('delete', old.id, old.username, old.note);"
-    )
-    conn.exec_driver_sql(f"CREATE TRIGGER users_search_ai AFTER INSERT ON users BEGIN {add} END")
-    conn.exec_driver_sql(f"CREATE TRIGGER users_search_ad AFTER DELETE ON users BEGIN {remove} END")
-    # Traffic accounting updates users constantly. Only maintain indexed columns.
-    conn.exec_driver_sql(
-        "CREATE TRIGGER users_search_au AFTER UPDATE OF id, username, note ON users "
-        "WHEN old.id IS NOT new.id OR old.username IS NOT new.username OR old.note IS NOT new.note "
-        f"BEGIN {remove} {add} END"
-    )
-    conn.exec_driver_sql("INSERT INTO users_search_fts(users_search_fts) VALUES ('rebuild')")
+    install_sqlite_sync(conn)
 
 
 def upgrade():
@@ -59,14 +53,15 @@ def upgrade():
                         RETURN;
                     END;
                 END IF;
-                IF to_regclass('users') IS NOT NULL AND EXISTS (
-                    SELECT FROM pg_opclass WHERE opcname = 'gin_trgm_ops' AND pg_opclass_is_visible(oid)
-                ) THEN
-                    CREATE INDEX ix_users_username_trgm ON users USING gin (username gin_trgm_ops);
-                    CREATE INDEX ix_users_note_trgm ON users USING gin (note gin_trgm_ops);
-                END IF;
             END $$;
         """)
+        if op.get_context().as_sql or conn.scalar(
+            sa.text(
+                "SELECT EXISTS (SELECT FROM pg_opclass WHERE opcname = 'gin_trgm_ops' "
+                "AND pg_opclass_is_visible(oid))"
+            )
+        ):
+            postgres_indexes(TRIGRAM_INDEXES)
 
 
 def downgrade():
@@ -76,5 +71,4 @@ def downgrade():
             op.execute(f"DROP TRIGGER IF EXISTS users_search_{suffix}")
         op.execute("DROP TABLE IF EXISTS users_search_fts")
     elif conn.dialect.name == "postgresql":
-        op.execute("DROP INDEX IF EXISTS ix_users_note_trgm")
-        op.execute("DROP INDEX IF EXISTS ix_users_username_trgm")
+        postgres_indexes(TRIGRAM_INDEXES, drop=True)

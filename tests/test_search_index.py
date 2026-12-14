@@ -171,3 +171,40 @@ async def test_sqlite_search_preserves_literal_matching_and_case(search_db, case
         await db.execute(text("PRAGMA case_sensitive_like=ON"))
     assert (await _results(db, "aB_c"))[1::2] == (2, 1)
     assert (await _results(db, "/100%"))[1::2] == (1, 0)
+
+
+async def test_search_does_not_trust_fts_with_missing_sync_trigger(search_db):
+    db = search_db
+    await _install(db)
+    await db.execute(text("DROP TRIGGER users_search_ai"))
+    db.add(User(username="not_indexed"))
+    await db.flush()
+    assert (await _results(db, "not_indexed"))[1::2] == (1, 1)
+
+
+@pytest.mark.parametrize("search", ["", "broad"])
+async def test_deep_compound_pages_match_independent_nulls_last_order(search_db, search):
+    db = search_db
+    await db.execute(
+        text("""
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2400)
+            INSERT INTO users (id, username, created_at, status, used_traffic, data_limit_reset_strategy,
+                               online_at, edit_at)
+            SELECT i, printf('broad_%04d', i), datetime('2026-01-01'), 'active', i%3, 'no_reset',
+                CASE WHEN i%2 THEN datetime('2026-01-01','+'||(i%5)||' days') END,
+                CASE WHEN i%4 THEN datetime('2026-01-01','+'||(i%7)||' days') END
+            FROM seq
+        """)
+    )
+
+    # online_at DESC NULLS LAST, edit_at ASC NULLS LAST, traffic DESC,
+    # then the deterministic id tie-breaker in the last sort direction.
+    def key(i):
+        return (-(i % 5) if i % 2 else 1, i % 7 if i % 4 else 7, -(i % 3), -i)
+
+    expected = sorted(range(1, 2401), key=key)
+    for offset in (999, 1000, 1175, 1200, 1800, 2375, 2400):
+        query = UserListQuery(search=search, sort=["-online_at", "edit_at", "-used_traffic"], offset=offset, limit=50)
+        users, total = await get_users(db, query, return_with_count=True, load_usage_logs=False)
+        assert total == len(expected)
+        assert [user.id for user in users] == expected[offset : offset + 50]

@@ -522,7 +522,9 @@ async def _user_search_filters(db: AsyncSession, term: str, *, username_only: bo
             await db.execute(
                 text(
                     "SELECT 'A' LIKE 'a', EXISTS(SELECT 1 FROM sqlite_master "
-                    "WHERE type='table' AND name='users_search_fts')"
+                    "WHERE type='table' AND name='users_search_fts') AND "
+                    "(SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='users' "
+                    "AND name IN ('users_search_ai','users_search_au','users_search_ad')) = 3"
                 )
             )
         ).one()

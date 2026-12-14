@@ -11,6 +11,7 @@ from alembic import context
 
 from app.db.base import Base
 from app.db.compiles_types import SqliteCompatibleBigInteger, WebAuthnBinary, WebAuthnChallenge, WebAuthnCredentialId
+from app.db.migrations.user_search import restore_sqlite_search
 from config import database_settings
 
 # this is the Alembic Config object, which provides
@@ -126,6 +127,7 @@ def do_run_migrations(connection: Connection) -> None:
     context.configure(
         connection=connection,
         include_object=_include_object,
+        on_version_apply=restore_sqlite_search,
         target_metadata=target_metadata,
         render_as_batch=True,
         compare_type=_compare_type,
