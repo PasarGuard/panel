@@ -9,10 +9,6 @@ export function apiCoreTypeToKind(type: CoreResponse['type'] | undefined): Edito
   return 'xray'
 }
 
-export function isSupportedCoreEditorKind(type: CoreResponse['type'] | undefined): boolean {
-  return type === 'wg' || type === 'xray' || type == null || type === undefined
-}
-
 /** Gates Xray-only UI (api services, fallbacks, excluded inbounds, core and geofile updates); a missing type means Xray. */
 export function isXrayCoreType(type: CoreResponse['type'] | null | undefined): boolean {
   return type === 'xray' || type == null
