@@ -2,7 +2,7 @@ import re
 
 from PasarGuardNodeBridge import create_proxy, create_user
 from PasarGuardNodeBridge.common.service_pb2 import User as ProtoUser
-from sqlalchemy import JSON, and_, func, null, or_, select, type_coerce
+from sqlalchemy import JSON, and_, func, literal_column, null, or_, select, type_coerce
 
 from app.db import AsyncSession
 from app.db.models import (
@@ -170,24 +170,30 @@ async def _refresh_core_users(db, user_ids, allowed_protocols):
     # A join through both associations would expand every group's tags once
     # for every member. Keep the two sets separate until serialization.
     users = _eligible_node_users(
-        select(User.id, User.proxy_settings, type_coerce(aggregate(members.groups_id), JSON).label("entries"))
+        select(
+            literal_column("1").label("is_user"),
+            User.id,
+            User.proxy_settings,
+            type_coerce(aggregate(members.groups_id), JSON).label("entries"),
+        )
         .join(users_groups_association, members.user_id == User.id)
         .where(User.id.in_(user_ids))
         .group_by(User.id)
     )
     group_ids = select(members.groups_id).where(members.user_id.in_(user_ids)).distinct()
     groups = (
-        select(Group.id, null(), aggregate(ProxyInbound.tag))
+        select(literal_column("0"), Group.id, null(), aggregate(ProxyInbound.tag))
         .join(inbounds_groups_association, links.group_id == Group.id)
         .join(ProxyInbound, ProxyInbound.id == links.inbound_id)
         .where(Group.is_disabled.is_(False), Group.id.in_(group_ids))
         .group_by(Group.id)
     )
     rows = (await db.execute(users.union_all(groups))).all()
-    by_group = {row.id: row.entries for row in rows if row.proxy_settings is None}
+    # User and group ids can coincide, so the first column marks which arm produced a row.
+    by_group = {row.id: row.entries for row in rows if not row.is_user}
     result = []
     for row in rows:
-        if row.proxy_settings is None:
+        if not row.is_user:
             continue
         tags = {tag for group_id in row.entries for tag in by_group.get(group_id, ())}
         if tags:

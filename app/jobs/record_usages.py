@@ -353,33 +353,73 @@ def _mysql_traffic_update(model, online_at=None):
     return stmt, params
 
 
-async def update_users_traffic(usage_params: list[dict], *, online_at: dt | None = None) -> None:
+def _pg_online_at_value(online_at: dt):
+    stale = or_(User.online_at.is_(None), User.online_at <= online_at - ONLINE_AT_WRITE_INTERVAL)
+    return case((stale, online_at), else_=User.online_at)
+
+
+async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
+    """Write traffic and due online timestamps together, or traffic alone if that fails.
+
+    A failed statement rolls back, so the traffic-only retry cannot double count it.
+    Returns whether the online timestamps were written.
+    """
+    try:
+        await safe_execute(combined, combined_params)
+        return True
+    except Exception:
+        logger.exception("Failed to write user traffic with online timestamps; retrying traffic alone")
+    await safe_execute(traffic_only, traffic_params)
+    return False
+
+
+async def update_users_traffic(usage_params: list[dict], *, online_at: dt | None = None) -> list[int]:
+    """Add user traffic deltas, writing due online timestamps in the same statement where supported.
+
+    Returns the ids whose online timestamp was not written when ``online_at`` is given,
+    so the caller can update it separately without risking the traffic increment.
+    """
     if not usage_params:
-        return
+        return []
 
     dialect = await get_dialect()
     ordered_params = sorted(usage_params, key=lambda item: int(item["uid"]))
     async with JOB_SEM:
         if dialect == "postgresql":
             stmt, params = build_user_traffic_update(dialect, ordered_params)
-            if online_at is not None:
-                stale = or_(User.online_at.is_(None), User.online_at <= online_at - ONLINE_AT_WRITE_INTERVAL)
-                stmt = stmt.values(online_at=case((stale, online_at), else_=User.online_at))
-            await safe_execute(stmt, params)
-            return
+            if online_at is None:
+                await safe_execute(stmt, params)
+                return []
+            combined = stmt.values(online_at=_pg_online_at_value(online_at))
+            if await _write_traffic_with_online_at(combined, params, stmt, params):
+                return []
+            return list(params["uids"])
 
         if dialect == "mysql" and _mysql_json_updates_available():
             totals = defaultdict(int)
             for row in ordered_params:
                 totals[int(row["uid"])] += row["value"]
-            stmt, params = _mysql_traffic_update(User, online_at)
+            traffic_stmt, _ = _mysql_traffic_update(User)
+            if online_at is not None:
+                combined_stmt, timestamp_params = _mysql_traffic_update(User, online_at)
+            untouched = []
             for batch in _chunked(list(totals.items()), MYSQL_JSON_BATCH_SIZE):
-                await safe_execute(stmt, {**params, "deltas": json.dumps(batch, separators=(",", ":"))})
-            return
+                deltas = {"deltas": json.dumps(batch, separators=(",", ":"))}
+                if online_at is None:
+                    await safe_execute(traffic_stmt, deltas)
+                elif not await _write_traffic_with_online_at(
+                    combined_stmt, {**timestamp_params, **deltas}, traffic_stmt, deltas
+                ):
+                    untouched.extend(uid for uid, _ in batch)
+            return untouched
 
         batch_size = USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT.get(dialect, len(ordered_params))
         for batch in _chunked(ordered_params, batch_size):
             await safe_execute(*build_user_traffic_update(dialect, batch))
+
+    if online_at is None:
+        return []
+    return list(dict.fromkeys(int(row["uid"]) for row in ordered_params))
 
 
 async def touch_users_online_at(user_ids: list[int], now: dt | None = None) -> None:
@@ -1119,15 +1159,15 @@ async def _record_user_usages_impl():
 
         # Update User table with concurrency control
         if valid_users_usage:
-            dialect = await get_dialect()
-            if dialect == "postgresql" or (dialect == "mysql" and _mysql_json_updates_available()):
-                # Update each row once, including when its online timestamp is due.
-                await update_users_traffic(valid_users_usage, online_at=dt.now(UTC))
-            else:
-                await update_users_traffic(valid_users_usage)
+            online_at = dt.now(UTC)
+            # Supported engines update each row once, including a due online timestamp.
+            untouched = await update_users_traffic(valid_users_usage, online_at=online_at)
+            if untouched:
                 try:
-                    await touch_users_online_at([int(usage["uid"]) for usage in valid_users_usage])
+                    await touch_users_online_at(untouched, online_at)
                 except Exception:
+                    # Traffic totals are authoritative. A delayed online timestamp is
+                    # preferable to aborting the rest of the usage accounting cycle.
                     logger.exception("Failed to update throttled user online timestamps")
             logger.debug(f"Updated {len(valid_users_usage)} users")
 
