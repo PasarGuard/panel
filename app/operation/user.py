@@ -105,6 +105,7 @@ from app.models.user import (
 from app.node.sync import remove_user as sync_remove_user, remove_users as sync_remove_users, sync_user, sync_users
 from app.node.user import node_payload_signature
 from app.operation import BaseOperation, OperatorType
+from app.operation.admin_sync import admin_users_sync_blocked, sync_users_for_owner_change
 from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
@@ -1345,9 +1346,18 @@ class UserOperation(BaseOperation):
         db_user = await self.get_validated_user_by_id(db, user_id, admin, scope_action="activate_next_plan")
         return await self._active_next_plan(db, db_user, admin)
 
+    @staticmethod
+    async def _owner_blocks_sync(db_user: User) -> bool:
+        owner = await db_user.awaitable_attrs.admin
+        return bool(owner) and await admin_users_sync_blocked(owner)
+
     async def _set_owner(self, db: AsyncSession, db_user: User, new_admin, admin: AdminDetails) -> UserResponse:
+        was_blocked = await self._owner_blocks_sync(db_user)
         db_user = await set_owner(db, db_user, new_admin)
         user = await self.validate_user(db_user)
+        # The new owner's status and role policy may grant or deny node access differently. This runs after
+        # the response is built: the node-sync load replaces the user's loaded attributes in the session.
+        await sync_users_for_owner_change(db, [db_user.id], was_blocked, await admin_users_sync_blocked(new_admin))
         logger.info(
             f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
         )
@@ -1381,8 +1391,17 @@ class UserOperation(BaseOperation):
             db, bulk_users.ids, admin, load_usage_logs=False, scope_action="set_owner"
         )
 
+        user_ids_by_block_state: dict[bool, list[int]] = {True: [], False: []}
+        for db_user in db_users:
+            user_ids_by_block_state[await self._owner_blocks_sync(db_user)].append(db_user.id)
+
         db_users = await bulk_set_owner(db, db_users, new_admin)
         users = [await self.validate_user(db_user) for db_user in db_users]
+        # The new owner's status and role policy may grant or deny node access differently (after the
+        # responses are built, as in _set_owner).
+        is_blocked = await admin_users_sync_blocked(new_admin)
+        for was_blocked, user_ids in user_ids_by_block_state.items():
+            await sync_users_for_owner_change(db, user_ids, was_blocked, is_blocked)
         for user in users:
             logger.info(
                 f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'

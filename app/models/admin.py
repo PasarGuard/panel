@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Literal
 
 import bcrypt
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 from app.db.models import AdminStatus
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleHWIDSettings, RoleLimits, RolePermissions
@@ -342,11 +342,44 @@ class BulkAdminSelection(BaseModel):
         return ListValidator.not_null_list(list(v), "admin")
 
 
+class AdminUsersAction(str, Enum):
+    """What happens to the users of an admin that is being deleted."""
+
+    keep = "keep"  # users stay as they are, without an owner (the behavior before this option existed)
+    transfer = "transfer"  # users move to another admin, with their traffic
+    disable = "disable"  # active and on_hold users are disabled, then kept without an owner
+    delete = "delete"  # users are deleted
+
+
+class AdminRemovalOptions(BaseModel):
+    """How to handle the users of the admins being deleted."""
+
+    users_action: AdminUsersAction = Field(default=AdminUsersAction.keep)
+    transfer_to: int | None = Field(
+        default=None, description="ID of the admin that receives the users; required when users_action is transfer."
+    )
+
+    @model_validator(mode="after")
+    def validate_transfer_target(self):
+        if self.users_action == AdminUsersAction.transfer:
+            if self.transfer_to is None:
+                raise ValueError("transfer_to is required when users_action is transfer")
+        elif self.transfer_to is not None:
+            raise ValueError("transfer_to is only allowed when users_action is transfer")
+        return self
+
+
+class BulkAdminRemove(BulkAdminSelection, AdminRemovalOptions):
+    """Model for bulk admin deletion, with what to do with their users."""
+
+
 class RemoveAdminsResponse(BaseModel):
     """Response model for bulk admin deletion"""
 
     admins: list[str]
     count: int
+    users_action: AdminUsersAction = AdminUsersAction.keep
+    users_count: int = Field(default=0, description="Number of users the users_action was applied to.")
 
 
 class BulkAdminsActionResponse(BaseModel):

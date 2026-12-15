@@ -10,12 +10,12 @@ from app.db.crud.admin import (
     build_admin_details,
     create_admin,
     find_admins_by_telegram_id,
+    get_admin_by_id,
     get_admin_usages,
     get_admins,
     get_admins_count,
     get_admins_simple,
-    remove_admin,
-    remove_admins,
+    remove_admins_with_users,
     reset_admin_usage,
     update_admin,
 )
@@ -27,11 +27,14 @@ from app.models.admin import (
     AdminDetails,
     AdminListQuery,
     AdminModify,
+    AdminRemovalOptions,
     AdminSimple,
     AdminSimpleListQuery,
     AdminsResponse,
     AdminsSimpleResponse,
     AdminUsageQuery,
+    AdminUsersAction,
+    BulkAdminRemove,
     BulkAdminsActionResponse,
     BulkAdminSelection,
     RemoveAdminsResponse,
@@ -39,10 +42,14 @@ from app.models.admin import (
 from app.models.admin_role import RoleLimits
 from app.models.stats import USAGE_RECORD_GRANULARITY, Period, UserUsageStatsList
 from app.models.user import UserListQuery
-from app.node.sync import remove_user as sync_remove_user, sync_users
+from app.node.sync import remove_user as sync_remove_user, remove_users as sync_remove_users, sync_users
 from app.operation import BaseOperation
-from app.operation.admin_sync import admin_users_sync_blocked, sync_admin_users_for_block_transition
-from app.operation.permissions import PermissionDenied, enforce_permission
+from app.operation.admin_sync import (
+    admin_users_sync_blocked,
+    sync_admin_users_for_block_transition,
+    sync_transferred_users,
+)
+from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
 from app.operation.user import UserOperation
 from app.utils.logger import get_logger
 
@@ -174,7 +181,13 @@ class AdminOperation(BaseOperation):
         await self._ensure_owner_target_access(db_admin, current_admin)
         return await self._modify_admin(db, db_admin, modified_admin, current_admin)
 
-    async def remove_admin(self, db: AsyncSession, username: str, current_admin: AdminDetails | None = None):
+    async def remove_admin(
+        self,
+        db: AsyncSession,
+        username: str,
+        current_admin: AdminDetails | None = None,
+        options: AdminRemovalOptions | None = None,
+    ):
         warnings.warn(
             "remove_admin(username, ...) is deprecated. Use remove_admin_by_id(admin_id, ...).",
             DeprecationWarning,
@@ -183,25 +196,98 @@ class AdminOperation(BaseOperation):
         db_admin = await self.get_validated_admin(db, username=username)
         if current_admin is not None:
             await self._ensure_owner_target_access(db_admin, current_admin)
-        await self._remove_admin(db, db_admin, current_admin)
+        await self._remove_admins(db, [db_admin], options or AdminRemovalOptions(), current_admin)
 
-    async def _remove_admin(self, db: AsyncSession, db_admin: Admin, current_admin: AdminDetails | None = None):
-        """Remove an admin from the database."""
-        if db_admin.role_id == 1:
-            await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
-
-        await remove_admin(db, db_admin)
-        if current_admin:
-            logger.info(
-                f'Admin "{db_admin.username}" with id "{db_admin.id}" deleted by admin "{current_admin.username}"'
-            )
-            asyncio.create_task(notification.remove_admin(db_admin.username, current_admin.username))
-
-    async def remove_admin_by_id(self, db: AsyncSession, admin_id: int, current_admin: AdminDetails | None = None):
-        db_admin = await self.get_validated_admin_by_id(db, admin_id)
+    async def remove_admin_by_id(
+        self,
+        db: AsyncSession,
+        admin_id: int,
+        current_admin: AdminDetails | None = None,
+        options: AdminRemovalOptions | None = None,
+    ):
+        # The admin's users are handled with bulk statements, so they are not loaded here.
+        db_admin = await get_admin_by_id(db, admin_id, load_users=False, load_usage_logs=False)
+        if not db_admin:
+            await self.raise_error(message="Admin not found", code=404)
         if current_admin is not None:
             await self._ensure_owner_target_access(db_admin, current_admin)
-        await self._remove_admin(db, db_admin, current_admin)
+        await self._remove_admins(db, [db_admin], options or AdminRemovalOptions(), current_admin)
+
+    async def _check_users_action_permission(self, current_admin: AdminDetails, action: AdminUsersAction) -> None:
+        """Deleting admins needs admins.delete (checked by the route); some users actions need more."""
+        if action == AdminUsersAction.transfer:
+            # The users belong to another admin, so moving them needs set_owner on all users.
+            if not is_scope_all(current_admin, "users", "set_owner"):
+                await self.raise_error(message="Permission denied: users.set_owner (scope: all)", code=403)
+        elif action == AdminUsersAction.disable:
+            # Same permission as disabling all users of an admin.
+            try:
+                enforce_permission(current_admin, "admins", "update")
+            except PermissionDenied as exc:
+                await self.raise_error(message=exc.detail, code=403)
+
+    async def _get_transfer_target(
+        self, db: AsyncSession, target_id: int, db_admins: list[Admin], current_admin: AdminDetails | None
+    ) -> Admin:
+        if target_id in {db_admin.id for db_admin in db_admins}:
+            await self.raise_error(message="Users cannot be transferred to an admin that is being deleted", code=400)
+        target = await get_admin_by_id(db, target_id, load_users=False, load_usage_logs=False)
+        if not target:
+            await self.raise_error(message="Transfer target admin not found", code=404)
+        if current_admin is not None:
+            await self._ensure_owner_target_access(target, current_admin)
+        return target
+
+    async def _remove_admins(
+        self,
+        db: AsyncSession,
+        db_admins: list[Admin],
+        options: AdminRemovalOptions,
+        current_admin: AdminDetails | None = None,
+    ) -> int:
+        """Delete admins and apply options.users_action to their users. Returns the number of affected users."""
+        if any(self._is_owner_admin(db_admin) for db_admin in db_admins):
+            await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
+        if not db_admins:
+            return 0
+
+        action = options.users_action
+        if current_admin is not None:
+            await self._check_users_action_permission(current_admin, action)
+
+        target = None
+        target_was_blocked = False
+        sources_blocked: dict[int, bool] = {}
+        if action == AdminUsersAction.transfer:
+            target = await self._get_transfer_target(db, options.transfer_to, db_admins, current_admin)
+            # Node state before the move decides which transferred users must be added or removed.
+            target_was_blocked = await admin_users_sync_blocked(target)
+            sources_blocked = {db_admin.id: await admin_users_sync_blocked(db_admin) for db_admin in db_admins}
+
+        # Read before the commit, which expires the loaded admins.
+        usernames = [db_admin.username for db_admin in db_admins]
+        target_username = target.username if target is not None else None
+
+        removal = await remove_admins_with_users(db, [db_admin.id for db_admin in db_admins], action, target)
+
+        # Nodes are updated once the database change is committed.
+        if removal.node_removals:
+            await sync_remove_users(removal.node_removals)
+        if target is not None and removal.transferred_user_ids:
+            await sync_transferred_users(db, target, target_was_blocked, sources_blocked, removal.transferred_user_ids)
+
+        by_note = f' by admin "{current_admin.username}"' if current_admin else ""
+        for username in usernames:
+            logger.info(f'Admin "{username}" deleted{by_note}')
+            if current_admin:
+                asyncio.create_task(notification.remove_admin(username, current_admin.username))
+        if removal.users_count:
+            target_note = f' to admin "{target_username}"' if target_username else ""
+            logger.info(
+                f"Users action '{action.value}' applied to {removal.users_count} users of deleted admin(s) "
+                f"{', '.join(usernames)}{target_note}{by_note}"
+            )
+        return removal.users_count
 
     async def get_admins(self, db: AsyncSession, query: AdminListQuery, admin: AdminDetails) -> AdminsResponse:
         """Retrieve a list of admins with optional filters and pagination."""
@@ -408,22 +494,15 @@ class AdminOperation(BaseOperation):
         )
 
     async def bulk_remove_admins(
-        self, db: AsyncSession, bulk_admins: BulkAdminSelection, admin: AdminDetails
+        self, db: AsyncSession, bulk_admins: BulkAdminRemove, admin: AdminDetails
     ) -> RemoveAdminsResponse:
-        """Remove multiple admins by ID."""
+        """Remove multiple admins by ID, applying users_action to their users."""
         db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
-        if any(self._is_owner_admin(db_admin) for db_admin in db_admins):
-            await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
-
         usernames = [a.username for a in db_admins]
-        admin_ids = [a.id for a in db_admins]
-        await remove_admins(db, admin_ids)
-
-        for username in usernames:
-            logger.info(f'Admin "{username}" deleted by admin "{admin.username}"')
-            asyncio.create_task(notification.remove_admin(username, admin.username))
-
-        return RemoveAdminsResponse(admins=usernames, count=len(db_admins))
+        users_count = await self._remove_admins(db, db_admins, bulk_admins, admin)
+        return RemoveAdminsResponse(
+            admins=usernames, count=len(db_admins), users_action=bulk_admins.users_action, users_count=users_count
+        )
 
     @staticmethod
     def _build_bulk_action_response(admins: list) -> BulkAdminsActionResponse:

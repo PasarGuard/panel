@@ -871,6 +871,18 @@
     "editAdmin": "编辑管理员",
     "profileSection": "资料与联系方式",
     "deleteAdmin": "删除管理员",
+    "deleteUsers": {
+      "question": "该管理员拥有 {{count}} 个用户。如何处理这些用户？",
+      "bulkQuestion": "所选管理员共拥有 {{count}} 个用户。如何处理这些用户？",
+      "transfer": "转移给其他管理员",
+      "transferDescription": "用户将在所选管理员名下继续使用，其已用流量将计入该管理员的用量。",
+      "selectTarget": "选择管理员",
+      "disable": "禁用用户",
+      "disableDescription": "活跃和等待中的用户将被禁用，并保留为无所属用户。之后可在 设置 → 清理 中删除。",
+      "delete": "删除用户",
+      "deleteDescription": "用户及其数据将被永久删除。",
+      "deleteConfirm": "我了解 {{count}} 个用户将被永久删除。"
+    },
     "username": "用户名",
     "password": "密码",
     "dataLimit": "管理员数据限制",

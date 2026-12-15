@@ -578,6 +578,19 @@ export interface AdminSimple {
 }
 
 /**
+ * What happens to the users of an admin that is being deleted.
+ */
+export type AdminUsersAction = typeof AdminUsersAction[keyof typeof AdminUsersAction];
+
+
+export const AdminUsersAction = {
+  keep: 'keep',
+  transfer: 'transfer',
+  disable: 'disable',
+  delete: 'delete',
+} as const;
+
+/**
  * Response model for admins list with pagination and statistics.
  */
 export interface AdminsResponse {
@@ -992,6 +1005,16 @@ export interface BodyAdminToken {
  * Model for bulk API key selection by IDs.
  */
 export interface BulkAPIKeySelection {
+  ids?: number[];
+}
+
+/**
+ * Model for bulk admin deletion, with what to do with their users.
+ */
+export interface BulkAdminRemove {
+  users_action?: AdminUsersAction;
+  /** ID of the admin that receives the users; required when users_action is transfer. */
+  transfer_to?: number | null;
   ids?: number[];
 }
 
@@ -2272,6 +2295,9 @@ export interface RemoveAPIKeysResponse {
 export interface RemoveAdminsResponse {
   admins: string[];
   count: number;
+  users_action?: AdminUsersAction;
+  /** Number of users the users_action was applied to. */
+  users_count?: number;
 }
 
 /**
@@ -2826,6 +2852,21 @@ export interface WorkersHealth {
 }
 
 export type Health200 = { [key: string]: unknown };
+
+export type RemoveAdminParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+};
+
+export type RemoveAdminByUsernameParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+};
+
+export type RemoveAdminByIdParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+};
 
 export type GetAdminsParams = {
 ids?: number[] | null;
@@ -3835,21 +3876,37 @@ export const useModifyAdmin = <TError = ErrorType<Unauthorized | Forbidden | Not
       return useMutation(getModifyAdminMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminUrl = (username: string,) => {
+export const getRemoveAdminUrl = (username: string,
+    params?: RemoveAdminParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/${username}`
+  return stringifiedParams.length > 0 ? `/api/admin/${username}?${stringifiedParams}` : `/api/admin/${username}`
 }
 
 /**
- * Remove an admin from the database.
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `disable`: active and on_hold users are disabled, then kept without an owner (needs `admins.update`)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * @summary Remove Admin
  */
-export const removeAdmin = async (username: string, options?: RequestInit): Promise<void> => {
+export const removeAdmin = async (username: string,
+    params?: RemoveAdminParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminUrl(username),
+  return orvalFetcher<void>(getRemoveAdminUrl(username,params),
   {
     ...options,
     method: 'DELETE'
@@ -3862,9 +3919,9 @@ export const removeAdmin = async (username: string, options?: RequestInit): Prom
 
 
 
-export const getRemoveAdminMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext> => {
+export const getRemoveAdminMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string;params?: RemoveAdminParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string;params?: RemoveAdminParams}, TContext> => {
 
 const mutationKey = ['removeAdmin'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -3876,10 +3933,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdmin>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdmin>>, {username: string;params?: RemoveAdminParams}> = (props) => {
+          const {username,params} = props ?? {};
 
-          return  removeAdmin(username,requestOptions)
+          return  removeAdmin(username,params,requestOptions)
         }
 
 
@@ -3891,17 +3948,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdmin>>>
 
-    export type RemoveAdminMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin
  */
-export const useRemoveAdmin = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdmin = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string;params?: RemoveAdminParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdmin>>,
         TError,
-        {username: string},
+        {username: string;params?: RemoveAdminParams},
         TContext
       > => {
       return useMutation(getRemoveAdminMutationOptions(options), queryClient);
@@ -3979,20 +4036,37 @@ export const useModifyAdminByUsername = <TError = ErrorType<Unauthorized | Forbi
       return useMutation(getModifyAdminByUsernameMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminByUsernameUrl = (username: string,) => {
+export const getRemoveAdminByUsernameUrl = (username: string,
+    params?: RemoveAdminByUsernameParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/by-username/${username}`
+  return stringifiedParams.length > 0 ? `/api/admin/by-username/${username}?${stringifiedParams}` : `/api/admin/by-username/${username}`
 }
 
 /**
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `disable`: active and on_hold users are disabled, then kept without an owner (needs `admins.update`)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * @summary Remove Admin By Username
  */
-export const removeAdminByUsername = async (username: string, options?: RequestInit): Promise<void> => {
+export const removeAdminByUsername = async (username: string,
+    params?: RemoveAdminByUsernameParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminByUsernameUrl(username),
+  return orvalFetcher<void>(getRemoveAdminByUsernameUrl(username,params),
   {
     ...options,
     method: 'DELETE'
@@ -4005,9 +4079,9 @@ export const removeAdminByUsername = async (username: string, options?: RequestI
 
 
 
-export const getRemoveAdminByUsernameMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext> => {
+export const getRemoveAdminByUsernameMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext> => {
 
 const mutationKey = ['removeAdminByUsername'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -4019,10 +4093,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminByUsername>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminByUsername>>, {username: string;params?: RemoveAdminByUsernameParams}> = (props) => {
+          const {username,params} = props ?? {};
 
-          return  removeAdminByUsername(username,requestOptions)
+          return  removeAdminByUsername(username,params,requestOptions)
         }
 
 
@@ -4034,17 +4108,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminByUsernameMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdminByUsername>>>
 
-    export type RemoveAdminByUsernameMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminByUsernameMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin By Username
  */
-export const useRemoveAdminByUsername = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdminByUsername = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdminByUsername>>,
         TError,
-        {username: string},
+        {username: string;params?: RemoveAdminByUsernameParams},
         TContext
       > => {
       return useMutation(getRemoveAdminByUsernameMutationOptions(options), queryClient);
@@ -4122,20 +4196,37 @@ export const useModifyAdminById = <TError = ErrorType<Unauthorized | Forbidden |
       return useMutation(getModifyAdminByIdMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminByIdUrl = (adminId: number,) => {
+export const getRemoveAdminByIdUrl = (adminId: number,
+    params?: RemoveAdminByIdParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/by-id/${adminId}`
+  return stringifiedParams.length > 0 ? `/api/admin/by-id/${adminId}?${stringifiedParams}` : `/api/admin/by-id/${adminId}`
 }
 
 /**
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `disable`: active and on_hold users are disabled, then kept without an owner (needs `admins.update`)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * @summary Remove Admin By Id
  */
-export const removeAdminById = async (adminId: number, options?: RequestInit): Promise<void> => {
+export const removeAdminById = async (adminId: number,
+    params?: RemoveAdminByIdParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminByIdUrl(adminId),
+  return orvalFetcher<void>(getRemoveAdminByIdUrl(adminId,params),
   {
     ...options,
     method: 'DELETE'
@@ -4148,9 +4239,9 @@ export const removeAdminById = async (adminId: number, options?: RequestInit): P
 
 
 
-export const getRemoveAdminByIdMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext> => {
+export const getRemoveAdminByIdMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext> => {
 
 const mutationKey = ['removeAdminById'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -4162,10 +4253,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminById>>, {adminId: number}> = (props) => {
-          const {adminId} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminById>>, {adminId: number;params?: RemoveAdminByIdParams}> = (props) => {
+          const {adminId,params} = props ?? {};
 
-          return  removeAdminById(adminId,requestOptions)
+          return  removeAdminById(adminId,params,requestOptions)
         }
 
 
@@ -4177,17 +4268,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminByIdMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdminById>>>
 
-    export type RemoveAdminByIdMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminByIdMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin By Id
  */
-export const useRemoveAdminById = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdminById = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdminById>>,
         TError,
-        {adminId: number},
+        {adminId: number;params?: RemoveAdminByIdParams},
         TContext
       > => {
       return useMutation(getRemoveAdminByIdMutationOptions(options), queryClient);
@@ -5642,16 +5733,19 @@ export const getBulkDeleteAdminsUrl = () => {
 
 /**
  * Delete selected admins by ID.
+ *
+ * **users_action** and **transfer_to** decide what happens to their users, as for a single admin deletion.
+ * `transfer_to` cannot be one of the deleted admins.
  * @summary Bulk Delete Admins
  */
-export const bulkDeleteAdmins = async (bulkAdminSelection: BulkAdminSelection, options?: RequestInit): Promise<RemoveAdminsResponse> => {
+export const bulkDeleteAdmins = async (bulkAdminRemove: BulkAdminRemove, options?: RequestInit): Promise<RemoveAdminsResponse> => {
 
   return orvalFetcher<RemoveAdminsResponse>(getBulkDeleteAdminsUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkAdminSelection)
+    body: JSON.stringify(bulkAdminRemove)
   }
 );}
 
@@ -5660,8 +5754,8 @@ export const bulkDeleteAdmins = async (bulkAdminSelection: BulkAdminSelection, o
 
 
 export const getBulkDeleteAdminsMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext> => {
 
 const mutationKey = ['bulkDeleteAdmins'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5673,7 +5767,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteAdmins>>, {data: BodyType<BulkAdminSelection>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteAdmins>>, {data: BodyType<BulkAdminRemove>}> = (props) => {
           const {data} = props ?? {};
 
           return  bulkDeleteAdmins(data,requestOptions)
@@ -5687,18 +5781,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type BulkDeleteAdminsMutationResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteAdmins>>>
-    export type BulkDeleteAdminsMutationBody = BodyType<BulkAdminSelection>
+    export type BulkDeleteAdminsMutationBody = BodyType<BulkAdminRemove>
     export type BulkDeleteAdminsMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Bulk Delete Admins
  */
 export const useBulkDeleteAdmins = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof bulkDeleteAdmins>>,
         TError,
-        {data: BodyType<BulkAdminSelection>},
+        {data: BodyType<BulkAdminRemove>},
         TContext
       > => {
       return useMutation(getBulkDeleteAdminsMutationOptions(options), queryClient);

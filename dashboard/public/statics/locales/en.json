@@ -882,6 +882,18 @@
     "editAdmin": "Modify Admin",
     "profileSection": "Profile & contact",
     "deleteAdmin": "Remove Admin",
+    "deleteUsers": {
+      "question": "This admin owns {{count}} users. What should happen to them?",
+      "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
+      "transfer": "Transfer to another admin",
+      "transferDescription": "Users keep working under the selected admin, and their used traffic is added to that admin's usage.",
+      "selectTarget": "Select an admin",
+      "disable": "Disable users",
+      "disableDescription": "Active and on-hold users are disabled and kept without an owner. You can remove them later from Settings → Cleanup.",
+      "delete": "Delete users",
+      "deleteDescription": "Users and their data are deleted permanently.",
+      "deleteConfirm": "I understand that {{count}} users will be deleted permanently."
+    },
     "username": "Username",
     "password": "Password",
     "dataLimit": "Admin data limit",
