@@ -31,6 +31,7 @@ export function parseUserAgent(userAgent: string | null | undefined): ClientInfo
     { pattern: /v2rayn/, name: 'v2rayN', iconType: 'desktop' as const },
     { pattern: /stash/, name: 'Stash', iconType: 'mobile' as const },
     { pattern: /shadowrocket/, name: 'Shadowrocket', iconType: 'mobile' as const },
+    { pattern: /\bnimb\//, name: 'Nimb', iconType: 'mobile' as const },
     { pattern: /quantumult/, name: 'Quantumult', iconType: 'mobile' as const },
     { pattern: /surge/, name: 'Surge', iconType: 'mobile' as const },
     { pattern: /shadowsocks/, name: 'Shadowsocks', iconType: 'desktop' as const },

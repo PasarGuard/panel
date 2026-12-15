@@ -53,6 +53,19 @@ const defaultApplicationsData: { operatingSystems: DefaultOperatingSystem[] } = 
           zhDescription: '基于规则的 iOS 代理工具客户端。',
           downloadLink: 'https://apps.apple.com/us/app/shadowrocket/id932747118',
         },
+        {
+          name: 'Nimb',
+          logo: 'https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/d9/35/e5/d935e57a-9828-766b-183f-5f62ce068131/AppIcon-0-0-1x_U007emarketing-0-11-0-0-85-220.png/460x0w.webp',
+          description:
+            'Free Xray client for iPhone and iPad with automatic server selection and failover, widgets, no ads and no accounts. Supports VLESS(Reality), VMess, Trojan, Shadowsocks, Socks, Hysteria2, Wireguard.',
+          faDescription:
+            'کلاینت رایگان Xray برای آیفون و آی‌پد با انتخاب خودکار سرور و جابه‌جایی هنگام قطعی، ابزارک‌ها، بدون تبلیغات و حساب کاربری. پشتیبانی از VLESS(Reality)، VMess، Trojan، Shadowsocks، Socks، Hysteria2، WireGuard.',
+          ruDescription:
+            'Бесплатный клиент Xray для iPhone и iPad: автовыбор сервера и переключение при сбое, виджеты, без рекламы и аккаунтов. Поддерживаются VLESS(Reality), VMess, Trojan, Shadowsocks, Socks, Hysteria2, Wireguard.',
+          zhDescription: '免费的 iPhone 和 iPad Xray 客户端，支持自动选择服务器和故障切换、小组件，无广告、无需账号。支持 VLESS(Reality)、VMess、Trojan、Shadowsocks、Socks、Hysteria2、Wireguard。',
+          configLink: 'nimb://import/{url}',
+          downloadLink: 'https://apps.apple.com/us/app/nimb/id6835415042',
+        },
       ],
     },
     {
