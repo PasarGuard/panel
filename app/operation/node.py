@@ -729,7 +729,7 @@ class NodeOperation(BaseOperation):
         if modified_node.core_config_id is not None:
             await self.get_validated_core_config(db, modified_node.core_config_id)
 
-        updates = modified_node.model_dump(exclude_none=True)
+        updates = modified_node.model_dump(exclude_none=True, exclude_unset=True)
         current = {field: getattr(db_node, field) for field in NODE_RESTART_FIELDS}
         # A node without a core runs the default core; sending it is not a core change.
         current["core_config_id"] = current["core_config_id"] or 1

@@ -517,7 +517,7 @@ async def modify_node(db: AsyncSession, db_node: Node, modify: NodeModify) -> No
         Node: The modified Node object.
     """
 
-    node_data = modify.model_dump(exclude_none=True)
+    node_data = modify.model_dump(exclude_none=True, exclude_unset=True)
     if "certificate_sha256" in modify.model_fields_set:
         node_data["certificate_sha256"] = modify.certificate_sha256
     if "proxy_url" in modify.model_fields_set and modify.proxy_url is None:
