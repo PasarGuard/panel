@@ -42,7 +42,7 @@ import { RollupSettingsCard } from '@/features/cleanup/components/rollup-setting
 import { useSettingsContext } from './_dashboard.settings'
 
 const PAGE_SIZE = 20
-type CleanupDeleteTarget = 'expired' | 'limited' | 'on_hold' | 'disabled' | 'inactive'
+type CleanupDeleteTarget = 'expired' | 'limited' | 'on_hold' | 'disabled' | 'inactive' | 'ownerless'
 
 export default function CleanupSettings() {
   const { t, i18n } = useTranslation()
@@ -139,9 +139,12 @@ export default function CleanupSettings() {
     const target = deleteTarget
     const params: any = { target, dry_run: isDryRun }
 
-    if (statusChangedAfter && target !== 'inactive') params.expired_after = startOfDay(statusChangedAfter).toISOString()
-    if (statusChangedBefore) params.expired_before = endOfDay(statusChangedBefore).toISOString()
-    if (selectedAdmin) params.admin_username = selectedAdmin.username
+    // Ownerless users have no admin to filter by and no date to filter on.
+    if (target !== 'ownerless') {
+      if (statusChangedAfter && target !== 'inactive') params.expired_after = startOfDay(statusChangedAfter).toISOString()
+      if (statusChangedBefore) params.expired_before = endOfDay(statusChangedBefore).toISOString()
+      if (selectedAdmin) params.admin_username = selectedAdmin.username
+    }
 
     const successKeyMap: Record<CleanupDeleteTarget, string> = {
       expired: 'settings.cleanup.expiredUsers.deleteSuccess',
@@ -149,6 +152,7 @@ export default function CleanupSettings() {
       on_hold: 'settings.cleanup.expiredUsers.deleteOnHoldSuccess',
       disabled: 'settings.cleanup.expiredUsers.deleteDisabledSuccess',
       inactive: 'settings.cleanup.expiredUsers.deleteInactiveSuccess',
+      ownerless: 'settings.cleanup.expiredUsers.deleteOwnerlessSuccess',
     }
     const failKeyMap: Record<CleanupDeleteTarget, string> = {
       expired: 'settings.cleanup.expiredUsers.deleteFailed',
@@ -156,6 +160,7 @@ export default function CleanupSettings() {
       on_hold: 'settings.cleanup.expiredUsers.deleteOnHoldFailed',
       disabled: 'settings.cleanup.expiredUsers.deleteDisabledFailed',
       inactive: 'settings.cleanup.expiredUsers.deleteInactiveFailed',
+      ownerless: 'settings.cleanup.expiredUsers.deleteOwnerlessFailed',
     }
 
     // Set preview state if this is a dry run
@@ -345,7 +350,7 @@ export default function CleanupSettings() {
           <CardDescription className="text-xs sm:text-sm">{t('settings.cleanup.expiredUsers.description')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 p-4 pt-0 sm:space-y-4 sm:px-6">
-          <div className="relative mb-3 w-full max-w-xs sm:mb-4 sm:max-w-sm lg:max-w-md" dir={dir}>
+          <div className={cn('relative mb-3 w-full max-w-xs sm:mb-4 sm:max-w-sm lg:max-w-md', deleteTarget === 'ownerless' && 'hidden')} dir={dir}>
             <Popover open={dropdownOpen} onOpenChange={setDropdownOpen}>
               <PopoverTrigger asChild>
                 <Button variant="outline" className={cn('hover:bg-muted/50 h-8 w-full justify-between px-2 transition-colors sm:h-9 sm:px-3', 'min-w-0 text-xs font-medium sm:text-sm')}>
@@ -438,11 +443,14 @@ export default function CleanupSettings() {
                 <SelectItem value="inactive" className="text-xs sm:text-sm">
                   {t('settings.cleanup.expiredUsers.targets.inactive')}
                 </SelectItem>
+                <SelectItem value="ownerless" className="text-xs sm:text-sm">
+                  {t('settings.cleanup.expiredUsers.targets.ownerless')}
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
+          <div className={cn('grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2', deleteTarget === 'ownerless' && 'hidden')}>
             {deleteTarget !== 'inactive' && (
               <div className="space-y-2">
                 <DatePicker
@@ -489,7 +497,9 @@ export default function CleanupSettings() {
               ? t('settings.cleanup.expiredUsers.selectDateRange')
               : deleteTarget === 'inactive'
                 ? t('settings.cleanup.expiredUsers.selectInactiveDate')
-                : t('settings.cleanup.expiredUsers.selectStatusChangedDateRange')}
+                : deleteTarget === 'ownerless'
+                  ? t('settings.cleanup.expiredUsers.ownerlessHint')
+                  : t('settings.cleanup.expiredUsers.selectStatusChangedDateRange')}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -518,6 +528,7 @@ export default function CleanupSettings() {
                           on_hold: 'settings.cleanup.expiredUsers.deleteOnHold',
                           disabled: 'settings.cleanup.expiredUsers.deleteDisabled',
                           inactive: 'settings.cleanup.expiredUsers.deleteInactive',
+                          ownerless: 'settings.cleanup.expiredUsers.deleteOwnerless',
                         }
                         return t(buttonKeyMap[deleteTarget])
                       })()}
@@ -534,6 +545,7 @@ export default function CleanupSettings() {
                         on_hold: 'settings.cleanup.expiredUsers.confirmDeleteOnHold',
                         disabled: 'settings.cleanup.expiredUsers.confirmDeleteDisabled',
                         inactive: 'settings.cleanup.expiredUsers.confirmDeleteInactive',
+                        ownerless: 'settings.cleanup.expiredUsers.confirmDeleteOwnerless',
                       }
                       return t(confirmKeyMap[deleteTarget])
                     })()}
@@ -546,6 +558,7 @@ export default function CleanupSettings() {
                         on_hold: 'settings.cleanup.expiredUsers.confirmDeleteOnHoldMessage',
                         disabled: 'settings.cleanup.expiredUsers.confirmDeleteDisabledMessage',
                         inactive: 'settings.cleanup.expiredUsers.confirmDeleteInactiveMessage',
+                        ownerless: 'settings.cleanup.expiredUsers.confirmDeleteOwnerlessMessage',
                       }
                       return t(messageKeyMap[deleteTarget])
                     })()}
@@ -565,6 +578,7 @@ export default function CleanupSettings() {
                         on_hold: 'settings.cleanup.expiredUsers.deleteOnHold',
                         disabled: 'settings.cleanup.expiredUsers.deleteDisabled',
                         inactive: 'settings.cleanup.expiredUsers.deleteInactive',
+                        ownerless: 'settings.cleanup.expiredUsers.deleteOwnerless',
                       }
                       return t(buttonKeyMap[deleteTarget])
                     })()}

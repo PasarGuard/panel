@@ -1638,11 +1638,12 @@ class UserOperation(BaseOperation):
         """
         Get users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - If both dates are omitted, returns all users matching target.
         """
 
@@ -1667,11 +1668,12 @@ class UserOperation(BaseOperation):
         """
         Delete users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - **dry_run**: if true, returns the list of users that would be deleted without deleting them.
         """
 
