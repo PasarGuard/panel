@@ -36,6 +36,8 @@ from app.models.node import (
 from app.models.ordering import ReorderRequest
 from app.models.stats import (
     NodeOutboundsLatencyResponse,
+    NodeOutboundTestRequest,
+    NodeOutboundTestResponse,
     NodeOutboundUsageStatsList,
     NodeRealtimeStats,
     NodeStatsList,
@@ -443,6 +445,18 @@ async def node_outbounds_latency(
 ):
     """Retrieve outbound latency for one outbound or all outbounds of a node."""
     return await node_operator.get_outbounds_latency(node_id=node_id, name=name, timeout=timeout)
+
+
+@router.post("/{node_id}/outbounds_test", response_model=NodeOutboundTestResponse)
+async def test_node_outbounds(
+    node_id: int,
+    request: NodeOutboundTestRequest,
+    _: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # The node runs the submitted outbounds, so the admin must be allowed to change what nodes run.
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Test outbounds live from a node, in a temporary core. They do not have to be saved."""
+    return await node_operator.test_outbounds(node_id=node_id, request=request)
 
 
 @router.get("s/realtime_stats", response_model=dict[int, NodeRealtimeStats | None])

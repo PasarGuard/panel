@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import ClassVar
 
@@ -60,6 +61,8 @@ from app.models.node import (
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
     NodeOutboundsLatencyResponse,
+    NodeOutboundTestRequest,
+    NodeOutboundTestResponse,
     NodeOutboundUsageStatsList,
     NodeRealtimeStats,
     NodeStatsList,
@@ -120,6 +123,9 @@ logger = get_logger("node-operation")
 # (5 minute deadline; the bridge itself allows 330 s). The default node RPC timeout (30 s) is far too short.
 _MAINTENANCE_RPC_TIMEOUT = 340.0
 
+# The bridge gives a node 20 s on top of the test timeout, so the node worker answers within that.
+_OUTBOUND_TEST_RPC_MARGIN = 25.0
+
 
 # The node gives telemt up to 90 s to start and keeps starting after the panel's call times out.
 MTPROTO_START_TIMEOUT = 100
@@ -179,6 +185,7 @@ class NodeOperation(BaseOperation):
             self._get_node_stats_impl = self._get_node_system_stats_local
             self._get_nodes_stats_impl = self._get_nodes_system_stats_local
             self._get_outbounds_latency_impl = self._get_outbounds_latency_local
+            self._test_outbounds_impl = self._test_outbounds_local
             self._get_user_online_stats_impl = self._get_user_online_stats_local
             self._get_user_ip_list_impl = self._get_user_ip_list_local
             self._get_user_ip_list_all_impl = self._get_user_ip_list_all_local
@@ -198,6 +205,7 @@ class NodeOperation(BaseOperation):
             self._get_node_stats_impl = self._get_node_system_stats_remote
             self._get_nodes_stats_impl = self._get_nodes_system_stats_remote
             self._get_outbounds_latency_impl = self._get_outbounds_latency_remote
+            self._test_outbounds_impl = self._test_outbounds_remote
             self._get_user_online_stats_impl = self._get_user_online_stats_remote
             self._get_user_ip_list_impl = self._get_user_ip_list_remote
             self._get_user_ip_list_all_impl = self._get_user_ip_list_all_remote
@@ -942,6 +950,9 @@ class NodeOperation(BaseOperation):
     ) -> NodeOutboundsLatencyResponse:
         return await self._get_outbounds_latency_impl(node_id, name, timeout)
 
+    async def test_outbounds(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
+        return await self._test_outbounds_impl(node_id, request)
+
     async def _get_node_stats_safe(self, node_id: int) -> NodeRealtimeStats | None:
         """Wrapper method that returns None instead of raising exceptions"""
         try:
@@ -1365,6 +1376,40 @@ class NodeOperation(BaseOperation):
                 timeout=timeout,
             )
             return NodeOutboundsLatencyResponse.model_validate(data)
+        except RuntimeError as exc:
+            await self.handle_rpc_error(exc)
+
+    async def _test_outbounds_local(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
+        node = await node_manager.get_node(node_id)
+
+        if node is None:
+            await self.raise_error(message="Node not found", code=404)
+
+        try:
+            response = await node.test_outbounds(
+                outbounds=json.dumps(request.outbounds),
+                tags=request.tags,
+                mode=request.mode.value,
+                url=str(request.url),
+                dns=json.dumps(request.dns) if request.dns else "",
+                test_timeout=request.timeout,
+            )
+        except NodeAPIError as e:
+            # Over REST an older node has no such route, over gRPC no such method.
+            if e.code == 404 or "unknown method" in e.detail:
+                await self.raise_error(message="This node is too old to test outbounds. Update it first.", code=501)
+            await self.raise_error(message=e.detail, code=e.code)
+
+        return NodeOutboundTestResponse.model_validate(response)
+
+    async def _test_outbounds_remote(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
+        try:
+            data = await node_nats_client.request(
+                "test_outbounds",
+                {"node_id": node_id, "request": request.model_dump(mode="json")},
+                timeout=request.timeout + _OUTBOUND_TEST_RPC_MARGIN,
+            )
+            return NodeOutboundTestResponse.model_validate(data)
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
