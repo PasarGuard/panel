@@ -1,8 +1,12 @@
 """A non-owner admin must not grant, or manage, more privileges than it holds itself."""
 
-from fastapi import status
+import asyncio
 
-from tests.api import client
+from fastapi import status
+from sqlalchemy import update
+
+from app.db.models import Admin
+from tests.api import TestSession, client
 from tests.api.helpers import OPERATOR_ROLE_ID, auth_headers, create_admin, strong_password, unique_name
 
 ADMINISTRATOR_ROLE_ID = 2
@@ -19,6 +23,15 @@ RESELLER_PERMISSIONS = {
     },
     "users": {"create": True, "read": {"scope": 1}, "update": {"scope": 1}, "delete": {"scope": 1}},
 }
+
+
+def _set_data_limit(username: str, data_limit: int) -> None:
+    async def _update() -> None:
+        async with TestSession() as session:
+            await session.execute(update(Admin).where(Admin.username == username).values(data_limit=data_limit))
+            await session.commit()
+
+    asyncio.run(_update())
 
 
 def _login(username: str, password: str) -> dict[str, str]:
@@ -161,6 +174,33 @@ def test_reseller_with_data_limit_cannot_create_unlimited_admin(access_token):
     assert _post_admin(headers, role["id"])[0] == status.HTTP_403_FORBIDDEN
     assert _post_admin(headers, role["id"], data_limit=20 * 1024**3)[0] == status.HTTP_403_FORBIDDEN
     assert _post_admin(headers, role["id"], data_limit=5 * 1024**3)[0] == status.HTTP_201_CREATED
+
+
+def test_zero_or_negative_data_limit_counts_as_unlimited(access_token):
+    # Only a positive data_limit is enforced: 0 and negative values mean unlimited and must not pass the ceiling.
+    role = _create_role(access_token, RESELLER_PERMISSIONS)
+    reseller = create_admin(access_token, role_id=role["id"])
+    child = create_admin(access_token, role_id=role["id"])
+    owner_headers = auth_headers(access_token)
+    for admin_id in (reseller["id"], child["id"]):
+        response = client.put(f"/api/admin/by-id/{admin_id}", headers=owner_headers, json={"data_limit": 1024**3})
+        assert response.status_code == status.HTTP_200_OK, response.text
+    headers = _login(reseller["username"], reseller["password"])
+
+    for data_limit in (0, -1):
+        assert _post_admin(headers, role["id"], data_limit=data_limit)[0] == status.HTTP_403_FORBIDDEN, data_limit
+        response = client.put(f"/api/admin/by-id/{child['id']}", headers=headers, json={"data_limit": data_limit})
+        assert response.status_code == status.HTTP_403_FORBIDDEN, data_limit
+
+
+def test_negative_stored_data_limit_of_the_acting_admin_is_unlimited(access_token):
+    role = _create_role(access_token, RESELLER_PERMISSIONS)
+    reseller = create_admin(access_token, role_id=role["id"])
+    _set_data_limit(reseller["username"], -1)
+    headers = _login(reseller["username"], reseller["password"])
+
+    # An unlimited admin may hand out an unlimited admin of an equal role.
+    assert _post_admin(headers, role["id"])[0] == status.HTTP_201_CREATED
 
 
 def test_reseller_cannot_promote_an_admin(access_token):

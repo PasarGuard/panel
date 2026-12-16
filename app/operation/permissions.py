@@ -194,6 +194,11 @@ _UPPER_BOUND_LIMITS = ("max_users", "data_limit_max", "expire_max", "max_hwid_pe
 _LOWER_BOUND_LIMITS = ("data_limit_min", "expire_min", "min_hwid_per_user", "on_hold_timeout_min")
 
 
+def _traffic_quota(data_limit: int | None) -> int | None:
+    """The enforced traffic quota: only a positive data_limit limits traffic, anything else is unlimited."""
+    return data_limit if data_limit is not None and data_limit > 0 else None
+
+
 def _granted_level(value) -> PermissionScope:
     """The access an action value actually grants, mirroring enforce_permission and get_scope_admin_id:
     a falsy value or scope NONE denies, scope OWN restricts to own resources, anything else is unrestricted."""
@@ -275,7 +280,8 @@ def is_within_privileges(
 ) -> bool:
     """
     Return True if an admin with the given role and per-admin settings holds no more than `admin` does.
-    `limits` must already include the target's per-admin overrides. A data_limit of None or 0 means unlimited.
+    `limits` must already include the target's per-admin overrides. A data_limit of None, 0 or below means
+    unlimited, as in update_admin and the runtime quota checks, which only enforce positive values.
     The owner is unrestricted.
     """
     if admin.is_owner:
@@ -294,4 +300,8 @@ def is_within_privileges(
     if not _limits_within(limits, get_effective_limits(admin)):
         return False
     # An admin with a traffic quota cannot hand out an unlimited or larger one.
-    return not (admin.data_limit and (not data_limit or data_limit > admin.data_limit))
+    quota = _traffic_quota(admin.data_limit)
+    if quota is None:
+        return True
+    target_quota = _traffic_quota(data_limit)
+    return target_quota is not None and target_quota <= quota
