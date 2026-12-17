@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import useDirDetection from '@/hooks/use-dir-detection'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
-import { CoresSimpleResponse, DataLimitResetStrategy, getNode, NodeConnectionType, NodeResponse, useCreateNode, useGetNode, useModifyNode } from '@/service/api'
+import { CoresSimpleResponse, DataLimitResetStrategy, getNode, pinExistingNode, NodeConnectionType, NodeResponse, useCreateNode, useGetNode, useModifyNode } from '@/service/api'
 import { formatBytes, gbToBytes } from '@/utils/formatByte'
 import { queryClient } from '@/utils/query-client'
 import { AlertTriangle, Loader2, RefreshCw, Settings, Server, Pencil } from 'lucide-react'
@@ -22,7 +22,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { LoaderButton } from '@/components/ui/loader-button'
 import { inferNodeVerification, nodeVerificationPayload, type NodeFormValues } from '@/features/nodes/forms/node-form'
 import type { CoreSimple } from '@/service/api'
-import { CertificateFingerprintButton } from '@/components/common/certificate-fingerprint-button'
+import { NodeInstallation } from './node-installation'
 
 // A node without a core runs the default core (id 1, which cannot be deleted).
 // Editing must show and send that core, not the first one in the admin's order.
@@ -71,10 +71,11 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
   )
 
   const currentNode = node || initialNodeData
-  const fingerprintAddress = form.watch('address')
-  const fingerprintPort = form.watch('port')
-  const fingerprintRequest =
-    fingerprintAddress?.trim() && Number.isInteger(fingerprintPort) && fingerprintPort >= 1 && fingerprintPort <= 65535 ? { server: fingerprintAddress, port: fingerprintPort } : undefined
+  const [manual, setManual] = useState(false)
+  const [pinning, setPinning] = useState(false)
+  useEffect(() => {
+    if (!isDialogOpen) setManual(false)
+  }, [isDialogOpen])
   const lastSyncedNodeRef = useRef<NodeResponse | null>(null)
 
   useEffect(() => {
@@ -383,6 +384,26 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
     }
   }
 
+  const finishEnrollment = () => {
+    for (const path of ['/api/nodes', '/api/nodes/simple']) queryClient.invalidateQueries({ queryKey: [path] })
+    if (editingNodeId) queryClient.invalidateQueries({ queryKey: [`/api/node/${editingNodeId}`] })
+    onSuccess?.()
+    onOpenChange(false)
+  }
+
+  if (!editingNode && !manual)
+    return (
+      <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
+        <DialogContent dir={dir} className="sm:max-w-[520px]" onOpenAutoFocus={e => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle>{t('nodeModal.title')}</DialogTitle>
+            <DialogDescription>{t('nodeModal.description')}</DialogDescription>
+          </DialogHeader>
+          <NodeInstallation cores={cores ?? []} manual={() => setManual(true)} done={finishEnrollment} />
+        </DialogContent>
+      </Dialog>
+    )
+
   return (
     <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
       <DialogContent className="h-full max-w-full focus:outline-none sm:h-auto sm:max-w-[640px]" onOpenAutoFocus={e => e.preventDefault()}>
@@ -394,7 +415,11 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
           <DialogDescription className="sr-only">{t('nodeModal.description', { defaultValue: 'Configure node settings and connection details.' })}</DialogDescription>
         </DialogHeader>
 
-        {/* Status Check Results - Positioned at the top of the modal */}
+        {!editingNode && (
+          <Button variant="outline" type="button" onClick={() => setManual(false)}>
+            {t('enrollment.back')}
+          </Button>
+        )}
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -605,7 +630,32 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                   {form.watch('verification') === 'pem' && (
                     <div role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-200">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <p className="text-sm font-medium">{t('nodeModal.legacyPemWarning')}</p>
+                      <div>
+                        <p className="text-sm font-medium">{t('nodeModal.legacyPemWarning')}</p>
+                        {editingNodeId && currentNode?.server_ca && !currentNode.certificate_sha256 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-2"
+                            disabled={pinning || form.formState.isDirty}
+                            onClick={async () => {
+                              setPinning(true)
+                              try {
+                                await pinExistingNode(editingNodeId)
+                                toast.success(t('enrollment.pinned'))
+                                finishEnrollment()
+                              } catch {
+                                toast.error(t('enrollment.pinError'))
+                              } finally {
+                                setPinning(false)
+                              }
+                            }}
+                          >
+                            {t('enrollment.pin')}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   )}
                   {form.watch('verification') === 'fingerprint' && (
@@ -622,11 +672,6 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                             <FormMessage />
                           </FormItem>
                         )}
-                      />
-                      <CertificateFingerprintButton
-                        request={fingerprintRequest}
-                        label={t('nodeModal.fetchFingerprint')}
-                        onFingerprint={fingerprint => form.setValue('certificate_sha256', fingerprint, { shouldDirty: true, shouldTouch: true, shouldValidate: true })}
                       />
                       <p className="text-muted-foreground text-sm">{t('nodeModal.fingerprintHelp')}</p>
                     </>
@@ -688,7 +733,9 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                               name="api_port"
                               render={({ field }) => (
                                 <FormItem className="flex-1">
-                                  <FormLabel>{t('nodeModal.apiPort')}</FormLabel>
+                                  <FormLabel>
+                                    {t('nodeModal.apiPort')} ({t('enrollment.zero')})
+                                  </FormLabel>
                                   <FormControl>
                                     <Input
                                       isError={!!form.formState.errors.api_port}
@@ -702,7 +749,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                                           field.onChange(null)
                                         } else {
                                           const numValue = parseInt(value)
-                                          if (!isNaN(numValue) && numValue > 0) {
+                                          if (!isNaN(numValue) && numValue >= 0) {
                                             field.onChange(numValue)
                                           }
                                         }

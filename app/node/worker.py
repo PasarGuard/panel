@@ -18,6 +18,7 @@ from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
 from app.operation import OperatorType
 from app.operation.node import NodeOperation
+from app.operation.node_enrollment import verify_legacy
 from app.utils.logger import get_logger
 from config import nats_settings, runtime_settings
 
@@ -52,6 +53,7 @@ class NodeWorkerService(BaseRpcService):
         self.register_command_handler("disconnect_node", self._disconnect_node)
         self.register_command_handler("sync_node_users", self._sync_node_users)
 
+        self.register_rpc_handler("verify_legacy_node", self._verify_legacy_node)
         self.register_rpc_handler("get_node_system_stats", self._get_node_system_stats)
         self.register_rpc_handler("get_nodes_system_stats", self._get_nodes_system_stats)
         self.register_rpc_handler("get_outbounds_latency", self._get_outbounds_latency)
@@ -216,6 +218,11 @@ class NodeWorkerService(BaseRpcService):
         await core_manager._reload_from_cache()
         async with GetDB() as db:
             await self._node_operator.sync_node_users(db, node_id=node_id, flush_users=flush_users)
+
+    async def _verify_legacy_node(self, data: dict) -> dict:
+        async with GetDB() as db:
+            node = await get_node_by_id(db, data["node_id"], load_usage_logs=False)
+            return {"matched": bool(node and await verify_legacy(node, data["fingerprint"]))}
 
     async def _get_node_system_stats(self, data: dict) -> dict:
         node_id = data.get("node_id")

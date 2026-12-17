@@ -109,6 +109,7 @@ def _hide_node_secrets(node: NodeResponse) -> NodeResponse:
 # Cap parallel start/attach so ~100 nodes don't stampede NATS lifecycle KV.
 CONNECT_CONCURRENCY = 10
 NODE_RESTART_FIELDS = frozenset({"core_config_id", "keep_alive"})
+MAINTENANCE_WARNING = "Maintenance port unreachable or not trusted. Updates from the panel will fail."
 WIREGUARD_BATCHED_START_THRESHOLD = 1000
 WIREGUARD_START_BATCH_SIZE = 100
 type CoreUsers = list | Callable[[], Awaitable[list]]
@@ -564,7 +565,8 @@ class NodeOperation(BaseOperation):
         # drops it. An admin restart or core apply (force_start) starts a fresh sequence.
         mtproto_start_timeouts = 0 if force_start else NodeOperation._mtproto_start_timeouts.get(db_node.id, 0)
         NodeOperation._mtproto_start_timeouts.pop(db_node.id, None)
-        if not force_start:
+        verify_maintenance = getattr(db_node, "verify_maintenance", False) is True and db_node.api_port
+        if not force_start and not verify_maintenance:
             try:
                 if await pg_node.get_health() == Health.HEALTHY:
                     if old_status == NodeStatus.connected:
@@ -597,6 +599,10 @@ class NodeOperation(BaseOperation):
         NodeOperation._in_flight_connects.add(db_node.id)
 
         try:
+            # The first maintenance check only warns: node traffic does not depend on it.
+            warning = ""
+            if verify_maintenance and not await pg_node.check_connectivity():
+                warning = MAINTENANCE_WARNING
             info = await NodeOperation._start_or_attach_node(
                 pg_node, db_node, core, users, type, force_start=force_start, stop_first=stop_first
             )
@@ -605,11 +611,13 @@ class NodeOperation(BaseOperation):
 
             log = logger.info if force_start or old_status != NodeStatus.connected else logger.debug
             log(f'Connected to "{db_node.name}" node v{info.node_version}, core run on v{info.core_version}')
+            if warning:
+                logger.warning(f'"{db_node.name}" node: {warning}')
 
             return {
                 "node_id": db_node.id,
                 "status": NodeStatus.connected,
-                "message": "",
+                "message": warning,
                 "xray_version": info.core_version,
                 "node_version": info.node_version,
                 "old_status": old_status,
@@ -709,6 +717,9 @@ class NodeOperation(BaseOperation):
             db_node = await create_node(db, new_node)
         except IntegrityError:
             await self.raise_error(message=f'Node "{new_node.name}" already exists', code=409, db=db)
+        return await self.activate_created_node(db, db_node, admin.username)
+
+    async def activate_created_node(self, db: AsyncSession, db_node: Node, username: str) -> NodeResponse:
         self._warn_short_keep_alive(db_node.name, db_node.keep_alive)
 
         try:
@@ -717,10 +728,10 @@ class NodeOperation(BaseOperation):
         except NodeAPIError as e:
             await self._update_single_node_status(db, db_node.id, NodeStatus.error, message=e.detail)
 
-        logger.info(f'New node "{db_node.name}" with id "{db_node.id}" added by admin "{admin.username}"')
+        logger.info(f'New node "{db_node.name}" with id "{db_node.id}" added by admin "{username}"')
 
         node = NodeResponse.model_validate(db_node)
-        asyncio.create_task(notification.create_node(node, admin.username))
+        asyncio.create_task(notification.create_node(node, username))
 
         return node
 
@@ -989,20 +1000,25 @@ class NodeOperation(BaseOperation):
         except Exception as e:
             await self.raise_error(code=400, message=f"Deletion failed due to server error: {e!s}")
 
+    async def _require_maintenance(self, db: AsyncSession, node_id: int) -> None:
+        node = await self.get_validated_node(db, node_id, load_usage_logs=False)
+        if node.api_port == 0:
+            await self.raise_error(message="Maintenance service is disabled", code=409)
+
     async def hard_reset_node(self, db: AsyncSession, node_id: int) -> dict:
-        await self.get_validated_node(db, node_id, load_usage_logs=False)
+        await self._require_maintenance(db, node_id)
         return await self._hard_reset_node_impl(db, node_id)
 
     async def update_node(self, db: AsyncSession, node_id: int) -> dict:
-        await self.get_validated_node(db, node_id, load_usage_logs=False)
+        await self._require_maintenance(db, node_id)
         return await self._update_node_api_impl(db, node_id)
 
     async def update_core(self, db: AsyncSession, node_id: int, node_core_update: NodeCoreUpdate) -> dict:
-        await self.get_validated_node(db, node_id, load_usage_logs=False)
+        await self._require_maintenance(db, node_id)
         return await self._update_core_impl(db, node_id, node_core_update)
 
     async def update_geofiles(self, db: AsyncSession, node_id: int, node_geofiles_update: NodeGeoFilesUpdate) -> dict:
-        await self.get_validated_node(db, node_id, load_usage_logs=False)
+        await self._require_maintenance(db, node_id)
         return await self._update_geofiles_impl(db, node_id, node_geofiles_update)
 
     async def _update_node_local(self, db_node: Node) -> None:
