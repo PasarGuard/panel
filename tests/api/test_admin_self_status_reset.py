@@ -104,7 +104,8 @@ def test_a_non_owner_admin_cannot_bulk_reset_its_own_usage(access_token):
 
 def test_a_non_owner_admin_can_still_bulk_reset_other_admins(access_token):
     role, admin, headers = _reseller(access_token)
-    other = create_admin(access_token)
+    # Same role as the acting admin: a non-owner may only manage admins that hold no more than it does.
+    other = create_admin(access_token, role_id=role["id"])
     try:
         _set_stored(admin["username"], used_traffic=1024**3)
         _set_stored(other["username"], used_traffic=1024**3)
