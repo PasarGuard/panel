@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { accentThemes, baseColorOrder, baseSwatches, colorThemeOrder, radiusPresets, themeStylePresets, type BaseColor, type ThemeStyle } from '@/constants/color-themes'
 import { ColorDotPicker } from '@/features/theme/color-dot-picker'
+import { NavigationStylePicker } from '@/features/theme/navigation-style-picker'
 import { SegmentedControl } from '@/features/theme/segmented-control'
 import { ThemePreview } from '@/features/theme/theme-preview'
 import useDirDetection from '@/hooks/use-dir-detection'
@@ -19,7 +20,7 @@ import {
   type ChartViewType,
   type DatePickerPreference,
 } from '@/utils/userPreferenceStorage'
-import { BarChart3, CalendarClock, Check, FileJson2, Languages, Monitor, Moon, Palette, RotateCcw, Ruler, Sun, SunMoon, SwatchBook, TrendingUp } from 'lucide-react'
+import { BarChart3, CalendarClock, Check, FileJson2, Languages, Monitor, Moon, Palette, PanelLeft, RotateCcw, Ruler, Sun, SunMoon, SwatchBook, TrendingUp } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -207,6 +208,10 @@ export default function ThemeSettings() {
               { value: 'system', label: t('theme.system'), icon: <Monitor className="h-4 w-4" /> },
             ]}
           />
+        </Section>
+
+        <Section icon={<PanelLeft className="text-primary size-4" />} title={t('theme.navigation.title')} description={t('theme.navigation.description')}>
+          <NavigationStylePicker value={customization.navigation} onChange={navigation => setCustomization({ navigation })} />
         </Section>
 
         <Section icon={<Ruler className="text-primary h-4 w-4" />} title={t('theme.style')} description={t('theme.styleDescription')}>

@@ -9,8 +9,12 @@ import TopbarAd from '@/components/common/topbar-ad'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Outlet } from 'react-router'
 import { CommandPalette } from '@/components/layout/command-palette'
+import { useTheme } from '@/app/providers/theme-provider'
+import { cn } from '@/lib/utils'
 
 export default function DashboardLayout() {
+  const { customization: { navigation } } = useTheme()
+
   return (
     <SidebarProvider>
       <RouteGuard>
@@ -19,7 +23,7 @@ export default function DashboardLayout() {
         <CommandPalette />
         <div className="flex w-full flex-col lg:flex-row">
           <AppSidebar />
-          <SidebarInset className="dashboard-scroll scroll-smooth">
+          <SidebarInset className={cn('dashboard-scroll scroll-smooth', navigation !== 'classic' && 'max-lg:pb-[calc(5rem+env(safe-area-inset-bottom))]')}>
             <TopbarAd />
             <VersionUpdateBanner />
             <div className="flex min-h-0 w-full flex-1 flex-col justify-between gap-y-4">
