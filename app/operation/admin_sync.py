@@ -1,8 +1,14 @@
 import asyncio
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from app.db import AsyncSession, GetDB
-from app.db.crud.admin import get_active_to_limited_admins, update_admin_status
+from app.db.crud.admin import (
+    disable_expired_admin,
+    get_active_to_limited_admins,
+    get_admins_due_to_expire,
+    update_admin_status,
+)
 from app.db.crud.admin_role import get_role
 from app.db.crud.user import get_admin_users_for_node_sync, get_role_users_for_node_sync
 from app.db.models import Admin, AdminRole, AdminStatus, UserStatus
@@ -116,6 +122,14 @@ def schedule_role_users_block_sync(role_id: int, statuses: Sequence[AdminStatus]
     _role_sync_tasks.add(task)
     task.add_done_callback(_role_sync_tasks.discard)
     return task
+
+
+async def expire_due_admins(db: AsyncSession) -> None:
+    now = datetime.now(UTC)
+    for admin in await get_admins_due_to_expire(db, now):
+        was_blocked = await admin_users_sync_blocked(admin)
+        if await disable_expired_admin(db, admin, now):
+            await sync_admin_users_for_block_transition(db, admin, was_blocked)
 
 
 async def limit_exceeded_admins(db: AsyncSession, logger=None) -> int:

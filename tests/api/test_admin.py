@@ -1535,3 +1535,28 @@ def test_admins_list_includes_limited_count(access_token):
         assert data["limited"] >= 1
     finally:
         delete_admin(access_token, admin["username"])
+
+
+def test_admin_expiration_blocks_login_and_existing_session(access_token):
+    admin = create_admin(access_token)
+    credentials = {"username": admin["username"], "password": admin["password"], "grant_type": "password"}
+    endpoint = f"/api/admin/by-id/{admin['id']}"
+    owner_headers = auth_headers(access_token)
+    try:
+        login = client.post("/api/admin/token", data=credentials)
+        assert login.status_code == 200
+        admin_headers = auth_headers(login.json()["access_token"])
+
+        deadline = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        response = client.put(endpoint, json={"expires_at": deadline}, headers=owner_headers)
+        assert response.status_code == 200
+        assert datetime.fromisoformat(response.json()["expires_at"]) == datetime.fromisoformat(deadline)
+        assert client.get("/api/admin", headers=admin_headers).status_code == 403
+        assert client.post("/api/admin/token", data=credentials).status_code == 403
+
+        response = client.put(endpoint, json={"expires_at": None, "status": "active"}, headers=owner_headers)
+        assert response.status_code == 200
+        assert response.json()["expires_at"] is None
+        assert client.post("/api/admin/token", data=credentials).status_code == 200
+    finally:
+        delete_admin(access_token, admin["username"])

@@ -1,6 +1,6 @@
 import asyncio
 import warnings
-from datetime import datetime as dt
+from datetime import UTC, datetime as dt
 
 from sqlalchemy.exc import IntegrityError
 
@@ -147,6 +147,21 @@ class AdminOperation(BaseOperation):
                 current_admin.data_limit or 0
             ):
                 await self.raise_error(message="You're not allowed to change your own data limit.", code=403)
+
+        if "expires_at" in modified_admin.model_fields_set:
+            if is_owner_target and modified_admin.expires_at is not None:
+                await self.raise_error(message="The owner account cannot expire.", code=403)
+            if is_self and not is_owner_target:
+                await self.raise_error(message="You cannot change your own account expiration.", code=403)
+
+        if modified_admin.status == AdminStatus.active:
+            if "expires_at" in modified_admin.model_fields_set:
+                deadline = modified_admin.expires_at
+                has_expired = deadline is not None and deadline <= dt.now(UTC)
+            else:
+                has_expired = db_admin.has_expired
+            if has_expired:
+                await self.raise_error(message="Clear or extend the expiration before enabling this admin.", code=400)
 
         if modified_admin.telegram_id:
             existing_admins = await find_admins_by_telegram_id(
@@ -461,6 +476,9 @@ class AdminOperation(BaseOperation):
         for db_admin in db_admins:
             if is_disabled and db_admin.username == current_admin.username:
                 await self.raise_error(message="You're not allowed to disable your own account.", code=403)
+
+        if not is_disabled and any(admin.has_expired for admin in db_admins):
+            await self.raise_error(message="Clear or extend expiration before enabling expired admins.", code=400)
 
         admins_to_update = [a for a in db_admins if a.status != target_status]
         old_sync_blocked = {a.id: await admin_users_sync_blocked(a) for a in admins_to_update}

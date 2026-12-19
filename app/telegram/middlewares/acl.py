@@ -6,7 +6,6 @@ from aiogram.types import Update
 
 from app.db import GetDB
 from app.db.crud.admin import build_admin_details, get_admin_by_telegram_id
-from app.db.models import AdminStatus
 from app.models.settings import Telegram
 from app.settings import telegram_settings
 
@@ -21,7 +20,7 @@ class ACLMiddleware(BaseMiddleware):
             settings: Telegram = await telegram_settings()
             admin = await get_admin_by_telegram_id(db, user_id)
             if admin:
-                if admin.status == AdminStatus.disabled:
+                if admin.is_disabled or admin.has_expired:
                     if settings.for_admins_only:
                         return
                     data["admin"] = None

@@ -23,7 +23,7 @@ from app.db.models import Admin, AdminNotificationReminder, ReminderType
 from app.models.admin import AdminDetails, AdminRoleData
 from app.models.admin_role import RoleLimits
 from app.models.validators import ListValidator
-from app.operation.admin_sync import limit_exceeded_admins
+from app.operation.admin_sync import expire_due_admins, limit_exceeded_admins
 from app.settings import notification_enable
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
@@ -114,8 +114,9 @@ async def _send_usage_limit_warning_notifications(db):
 
 
 async def limit_admins_job():
-    """Send warning notifications and flip active admins to limited when they exceed data_limit."""
+    """Enforce admin expiration deadlines and traffic limits."""
     async with GetDB() as db:
+        await expire_due_admins(db)
         await _send_usage_limit_warning_notifications(db)
         await limit_exceeded_admins(db, logger=logger)
 

@@ -142,6 +142,7 @@ export default function AdminsPage() {
     form.reset({
       username: admin.username,
       role_id: roleId,
+      expires_at: admin.expires_at ? new Date(admin.expires_at).toISOString().slice(0, 16) : '',
       status: (admin.status || (admin.is_disabled ? 'disabled' : 'active')) === 'disabled' ? 'disabled' : 'active',
       data_limit: admin.data_limit ?? null,
       is_disabled: admin.status === 'disabled' || admin.is_disabled || undefined,

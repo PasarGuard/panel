@@ -30,7 +30,7 @@ from app.db.crud.passkey import (
     save_passkey_challenge,
     update_passkey_sign_count,
 )
-from app.db.models import Admin, AdminStatus
+from app.db.models import Admin
 from app.models.admin import AdminDetails, Token
 from app.models.passkey import PasskeyAuthenticationRequest, PasskeyOptionsRequest, PasskeyRegistrationRequest
 from app.operation import BaseOperation
@@ -144,7 +144,7 @@ class PasskeyOperation(BaseOperation):
         passkeys = []
         if username:
             admin = await get_passkey_admin(db, username=username)
-            if admin is None or admin.status == AdminStatus.disabled:
+            if admin is None or (admin.is_disabled or admin.has_expired):
                 await self.raise_error(message="Incorrect username or passkey", code=401)
             passkeys = await get_admin_passkeys(db, admin.id)
             if not passkeys:
@@ -169,7 +169,7 @@ class PasskeyOperation(BaseOperation):
         admin = None
         if username:
             admin = await get_passkey_admin(db, username=username)
-            if admin is None or admin.status == AdminStatus.disabled:
+            if admin is None or (admin.is_disabled or admin.has_expired):
                 await self.raise_error(message="Incorrect username or passkey", code=401)
         credential_id = await self._credential_id(body.credential)
         passkey = await get_passkey_by_credential(db, credential_id, admin.id if admin else None)
@@ -177,7 +177,7 @@ class PasskeyOperation(BaseOperation):
             await self.raise_error(message="Passkey is not registered for this account", code=401)
         if admin is None:
             admin = await get_passkey_admin(db, admin_id=passkey.admin_id)
-            if admin is None or admin.status == AdminStatus.disabled:
+            if admin is None or (admin.is_disabled or admin.has_expired):
                 await self.raise_error(message="Incorrect username or passkey", code=401)
         client_data = json.loads(base64.urlsafe_b64decode(body.credential["response"]["clientDataJSON"] + "=="))
         challenge_bytes = base64.urlsafe_b64decode(client_data["challenge"] + "==")

@@ -2,6 +2,7 @@ import asyncio
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal
 
@@ -130,6 +131,7 @@ class AdminDetails(AdminContactInfo):
     used_traffic: int = 0
     data_limit: int | None = None
     status: AdminStatus = AdminStatus.active
+    expires_at: OptionalAwareDatetime = None
     sub_template: str | None = None
     lifetime_used_traffic: int | None = None
     note: str | None = None
@@ -146,6 +148,10 @@ class AdminDetails(AdminContactInfo):
     @property
     def custom_api_key_id(self) -> int | None:
         return self._custom_api_key_id
+
+    @property
+    def has_expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at <= datetime.now(UTC)
 
     @computed_field
     @property
@@ -169,6 +175,7 @@ class AdminModify(BaseModel):
     telegram_id: int | None = None
     discord_webhook: str | None = None
     status: AdminStatusModify | None = None
+    expires_at: OptionalAwareDatetime = None
     data_limit: int | None = None
     sub_template: str | None = None
     sub_domain: str | None = None
@@ -179,6 +186,11 @@ class AdminModify(BaseModel):
     notification_enable: OwnerNotificationEnable | None = None
     role_id: int | None = None
     permission_overrides: RoleLimits | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def normalize_expiration(cls, value: datetime | None) -> datetime | None:
+        return value.astimezone(UTC) if value is not None else None
 
     @field_validator("discord_webhook")
     @classmethod
