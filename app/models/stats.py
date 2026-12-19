@@ -1,8 +1,9 @@
 import math
 from datetime import datetime, timedelta
 from enum import Enum
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from .validators import AwareDatetime, NumericValidatorMixin
 
@@ -146,6 +147,51 @@ class NodeOutboundLatency(BaseModel):
 
 class NodeOutboundsLatencyResponse(BaseModel):
     latencies: list[NodeOutboundLatency]
+
+
+class OutboundTestMode(str, Enum):
+    tcp = "tcp"  # connect to the server of the outbound
+    http = "http"  # time a request over an open connection, and look up the exit address
+    real = "real"  # time the first request, with everything it takes to connect
+
+
+class NodeOutboundTestRequest(BaseModel):
+    outbounds: list[dict[str, Any]] = Field(
+        description="All outbounds of the core config, saved or not. One outbound can connect through another."
+    )
+    tags: list[str] = Field(min_length=1, max_length=16, description="Outbounds to test")
+    mode: OutboundTestMode = OutboundTestMode.http
+    url: HttpUrl = HttpUrl("https://www.google.com/generate_204")
+    dns: dict[str, Any] | None = Field(default=None, description="DNS section of the core config")
+    timeout: int = Field(default=10, ge=1, le=30, description="Seconds per outbound")
+
+
+class NodeOutboundTestResult(BaseModel):
+    """Delays are in milliseconds. A value the test did not measure is 0 or empty."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tag: str
+    success: bool
+    error: str
+    mode: str = Field(
+        description=(
+            "Test that ran: http instead of tcp when the outbound has no TCP port to dial, background when this is "
+            "the last observatory result because a live test would cut a WireGuard tunnel of the running core"
+        )
+    )
+    delay: int
+    tls_delay: int
+    first_byte_delay: int
+    http_status: int
+    exit_ip: str
+    exit_country: str
+
+
+class NodeOutboundTestResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    results: list[NodeOutboundTestResult]
 
 
 class NodeStats(PeriodStartStat):
