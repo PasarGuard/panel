@@ -2,7 +2,6 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from sqlalchemy import (
     BigInteger,
@@ -14,6 +13,7 @@ from sqlalchemy import (
     cast,
     delete,
     desc,
+    exists,
     func,
     insert,
     literal,
@@ -61,6 +61,7 @@ from app.models.stats import (
     validate_user_count_metric_scope,
 )
 from app.models.user import (
+    CleanupTarget,
     ExpiredUsersQuery,
     UserCreate,
     UserListQuery,
@@ -798,8 +799,13 @@ def _cleanup_target_user_conditions(
     expired_after: datetime | None = None,
     expired_before: datetime | None = None,
     admin_id: int | None = None,
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = "expired",
+    target: CleanupTarget = "expired",
 ):
+    if target == "ownerless":
+        # Users without an admin, e.g. left behind when their admin was deleted. SQLite does not enforce
+        # foreign keys, so a user can also point at an admin that no longer exists.
+        return [or_(User.admin_id.is_(None), ~exists().where(Admin.id == User.admin_id))]
+
     if target == "expired":
         # Time-expired users: date range filters on the expiration date.
         conditions = [User.is_expired]
@@ -841,7 +847,7 @@ async def remove_expired_users(
     expired_after: datetime | None = None,
     expired_before: datetime | None = None,
     admin_id: int | None = None,
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = "expired",
+    target: CleanupTarget = "expired",
     dry_run: bool = False,
 ) -> tuple[list[str], list[Row]]:
     """
