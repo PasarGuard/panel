@@ -11,11 +11,13 @@ from app.models.admin import (
     AdminDetails,
     AdminListQuery,
     AdminModify,
+    AdminRemovalOptions,
     AdminSimpleListQuery,
     AdminsResponse,
     AdminsSimpleResponse,
     AdminStatus,
     AdminUsageQuery,
+    BulkAdminRemove,
     BulkAdminsActionResponse,
     BulkAdminSelection,
     RemoveAdminsResponse,
@@ -35,7 +37,12 @@ from .authentication import (
     validate_admin,
     validate_mini_app_admin,
 )
-from .dependencies import get_admin_list_query, get_admin_simple_list_query, get_admin_usage_query
+from .dependencies import (
+    get_admin_list_query,
+    get_admin_removal_options,
+    get_admin_simple_list_query,
+    get_admin_usage_query,
+)
 
 router = APIRouter(tags=["Admin"], prefix="/api/admin", responses={401: responses._401, 403: responses._403})
 admin_operator = AdminOperation(operator_type=OperatorType.API)
@@ -143,34 +150,62 @@ async def modify_admin_by_id(
     )
 
 
-@router.delete("/{username}", status_code=status.HTTP_204_NO_CONTENT)
+_REMOVE_ADMIN_DOC = """Remove an admin.
+
+- **users_action**: what happens to the admin's users
+  - `keep` (default): they stay as they are, without an owner
+  - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+  - `disable`: active and on_hold users are disabled, then kept without an owner (needs `admins.update`)
+  - `delete`: they are deleted
+- **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
+"""
+
+
+@router.delete(
+    "/{username}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description=_REMOVE_ADMIN_DOC,
+    responses={400: responses._400, 404: responses._404},
+)
 async def remove_admin(
     username: str,
+    options: Annotated[AdminRemovalOptions, Depends(get_admin_removal_options)],
     db: AsyncSession = Depends(get_db),
     current_admin: AdminDetails = Depends(require_permission("admins", "delete")),
 ):
-    """Remove an admin from the database."""
-    await admin_operator.remove_admin(db, username=username, current_admin=current_admin)
+    await admin_operator.remove_admin(db, username=username, current_admin=current_admin, options=options)
     return {}
 
 
-@router.delete("/by-username/{username}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/by-username/{username}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description=_REMOVE_ADMIN_DOC,
+    responses={400: responses._400, 404: responses._404},
+)
 async def remove_admin_by_username(
     username: str,
+    options: Annotated[AdminRemovalOptions, Depends(get_admin_removal_options)],
     db: AsyncSession = Depends(get_db),
     current_admin: AdminDetails = Depends(require_permission("admins", "delete")),
 ):
-    await admin_operator.remove_admin(db, username=username, current_admin=current_admin)
+    await admin_operator.remove_admin(db, username=username, current_admin=current_admin, options=options)
     return {}
 
 
-@router.delete("/by-id/{admin_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/by-id/{admin_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description=_REMOVE_ADMIN_DOC,
+    responses={400: responses._400, 404: responses._404},
+)
 async def remove_admin_by_id(
     admin_id: int,
+    options: Annotated[AdminRemovalOptions, Depends(get_admin_removal_options)],
     db: AsyncSession = Depends(get_db),
     current_admin: AdminDetails = Depends(require_permission("admins", "delete")),
 ):
-    await admin_operator.remove_admin_by_id(db, admin_id=admin_id, current_admin=current_admin)
+    await admin_operator.remove_admin_by_id(db, admin_id=admin_id, current_admin=current_admin, options=options)
     return {}
 
 
@@ -375,11 +410,15 @@ async def reset_admin_usage_by_id(
     responses={400: responses._400, 403: responses._403, 404: responses._404},
 )
 async def bulk_delete_admins(
-    bulk_admins: BulkAdminSelection,
+    bulk_admins: BulkAdminRemove,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("admins", "delete")),
 ):
-    """Delete selected admins by ID."""
+    """Delete selected admins by ID.
+
+    **users_action** and **transfer_to** decide what happens to their users, as for a single admin deletion.
+    `transfer_to` cannot be one of the deleted admins.
+    """
     return await admin_operator.bulk_remove_admins(db, bulk_admins, admin)
 
 

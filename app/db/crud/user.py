@@ -380,6 +380,18 @@ async def get_admin_users_for_node_sync(
     return await _get_users_for_node_sync(db, User.admin_id == admin_id, statuses=statuses)
 
 
+async def get_users_for_node_sync_by_ids(
+    db: AsyncSession,
+    user_ids: Sequence[int],
+    *,
+    statuses: Sequence[UserStatus] | None = None,
+) -> list[User]:
+    """Load the given users for node dispatch, without response-only fields or history."""
+    if not user_ids:
+        return []
+    return await _get_users_for_node_sync(db, _explicit_ids(User.id, user_ids), statuses=statuses)
+
+
 async def get_role_users_for_node_sync(
     db: AsyncSession,
     role_id: int,
@@ -836,6 +848,16 @@ def _cleanup_target_user_conditions(
     return conditions
 
 
+async def delete_users_by_ids(db: AsyncSession, user_ids: Sequence[int], chunk_size: int = 1000) -> None:
+    """Delete users with their dependent rows and WireGuard allocations, in chunks. Does not commit."""
+    user_ids = list(user_ids)
+    for start in range(0, len(user_ids), chunk_size):
+        chunk = user_ids[start : start + chunk_size]
+        await release_allocations_by_user_ids(db, chunk)
+        await _delete_user_dependencies(db, chunk)
+        await db.execute(delete(User).where(User.id.in_(chunk)))
+
+
 async def remove_expired_users(
     db: AsyncSession,
     expired_after: datetime | None = None,
@@ -861,13 +883,7 @@ async def remove_expired_users(
     if dry_run:
         return usernames, []
 
-    user_ids = [row.id for row in rows]
-
-    for start in range(0, len(user_ids), 1000):
-        chunk = user_ids[start : start + 1000]
-        await release_allocations_by_user_ids(db, chunk)
-        await _delete_user_dependencies(db, chunk)
-        await db.execute(delete(User).where(User.id.in_(chunk)))
+    await delete_users_by_ids(db, [row.id for row in rows])
     await db.commit()
 
     return usernames, [row for row in rows if row.status in (UserStatus.active, UserStatus.on_hold)]
