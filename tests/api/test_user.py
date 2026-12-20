@@ -2572,6 +2572,94 @@ def test_role_requiring_template_cannot_manually_create_user(access_token):
         cleanup_groups(access_token, core, groups)
 
 
+def test_template_users_respect_role_hwid_limits(access_token):
+    core, groups = setup_groups(access_token, 1)
+    above_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=5)
+    unlimited_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=0)
+    allowed_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=2)
+    role = _create_limited_user_creator_role(access_token)
+    admin = create_admin(access_token, role_id=role["id"])
+    admin_token = _login(admin["username"], admin["password"])
+    owner_user_id = None
+
+    try:
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(admin_token),
+            json={"username": unique_name("tmpl_hwid_above"), "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(admin_token),
+            json={"username": unique_name("tmpl_hwid_unlimited"), "user_template_id": unlimited_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot be unlimited; maximum is 3"
+
+        response = client.post(
+            "/api/users/bulk/from_template",
+            headers=auth_headers(admin_token),
+            json={"count": 2, "strategy": "random", "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+        listed = client.get("/api/users", params={"admin": [admin["username"]]}, headers=auth_headers(access_token))
+        assert listed.json()["total"] == 0
+
+        user_ids = []
+        for _ in range(2):
+            response = client.post(
+                "/api/user/from_template",
+                headers=auth_headers(admin_token),
+                json={"username": unique_name("tmpl_hwid_allowed"), "user_template_id": allowed_template["id"]},
+            )
+            assert response.status_code == status.HTTP_201_CREATED
+            user = response.json()
+            assert user["hwid_limit"] == 2
+            user_ids.append(user["id"])
+
+        response = client.put(
+            f"/api/user/from_template/{user_ids[0]}",
+            headers=auth_headers(admin_token),
+            json={"user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        response = client.post(
+            "/api/users/bulk/apply_template",
+            headers=auth_headers(admin_token),
+            json={"ids": user_ids, "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        for user_id in user_ids:
+            response = client.get(f"/api/user/{user_id}", headers=auth_headers(access_token))
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["hwid_limit"] == 2
+
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(access_token),
+            json={"username": unique_name("owner_unlimited_hwid"), "user_template_id": unlimited_template["id"]},
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        owner_user_id = response.json()["id"]
+    finally:
+        if owner_user_id is not None:
+            client.delete(f"/api/user/{owner_user_id}", headers=auth_headers(access_token))
+        client.delete(f"/api/admin/by-id/{admin['id']}/users", headers=auth_headers(access_token))
+        delete_admin(access_token, admin["username"])
+        _delete_role(access_token, role["id"])
+        for template in (above_template, unlimited_template, allowed_template):
+            delete_user_template(access_token, template["id"])
+        cleanup_groups(access_token, core, groups)
+
+
 @pytest.mark.parametrize("mode", ["manual", "from_template", "bulk_from_template"])
 def test_parallel_creates_respect_role_max_users(access_token, mode):
     if ":memory:" in DATABASE_URL:
