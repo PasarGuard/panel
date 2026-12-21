@@ -41,7 +41,7 @@ dependencies = [
     "typer>=0.29.3",
     "pasarguard-node-bridge>=0.11.2",
     "nats-py>=2.17.0",
-    "opentelemetry-api>=1.46.1",
+    "opentelemetry-api>=1.46.2",
     "webauthn>=3.0.1",
 ]
 
