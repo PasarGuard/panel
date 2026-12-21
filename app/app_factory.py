@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
 from app.db.base import database_pool_summary
 from app.lifecycle import on_shutdown, on_startup
@@ -162,7 +162,7 @@ async def _ignore_worker_sync_message(_: dict):
     return None
 
 
-async def database_operational_error_handler(request: Request, exc: DBAPIError):
+async def database_operational_error_handler(request: Request, exc: DBAPIError | PoolTimeoutError):
     orig = getattr(exc, "orig", None)
     error_summary = f"{type(orig).__name__}: {orig}" if orig else type(exc).__name__
     logger.warning(f"Database unavailable while handling {request.method} {request.url.path}: {error_summary}")
@@ -408,6 +408,12 @@ def create_app() -> FastAPI:
     _register_scheduler_hooks()
     _register_jobs()
 
+    from app.notification.dedup import close_notification_dedup
+
+    # Every role can send notifications. Hooks registered at startup (node loops) still run after this one;
+    # anything they send by then falls back to the per-worker dedup.
+    on_shutdown(close_notification_dedup)
+
     _use_route_names_as_operation_ids(app)
 
     on_startup(lambda: logger.info(f"PasarGuard v{__version__} ({runtime_settings.role.value})"))
@@ -424,6 +430,8 @@ def create_app() -> FastAPI:
         )
 
     app.add_exception_handler(DBAPIError, database_operational_error_handler)
+    # Pool exhaustion is not a DBAPIError; it is the same "try again shortly" condition.
+    app.add_exception_handler(PoolTimeoutError, database_operational_error_handler)
 
     from app.operation.permissions import LimitExceeded, PermissionDenied
 

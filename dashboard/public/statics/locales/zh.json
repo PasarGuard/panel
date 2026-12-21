@@ -217,8 +217,8 @@
         "node": "节点",
         "user": "用户",
         "userTemplate": "模板",
-        "daysLeft": "到期时间",
-        "percentageReached": "使用限制"
+        "daysLeft": "到期提醒",
+        "percentageReached": "用量提醒"
       },
       "subPermissions": {
         "create": "创建",
@@ -261,6 +261,12 @@
         "description": "覆盖特定通知事件的默认目标。留空以继承全局配置。",
         "hint": "留空以恢复此事件的主要通知设置。"
       },
+      "reminders": {
+        "expiryDescription": "当活跃用户剩余此天数时，在 Telegram 和 Discord 发送摘要。Webhook 使用单独的列表。",
+        "usageDescription": "当活跃用户达到此用量时，在 Telegram 和 Discord 发送摘要。Webhook 使用单独的列表。",
+        "days": "天",
+        "remove": "移除"
+      },
       "usageLimitWarnings": {
         "thresholds": "预警阈值",
         "description": "当管理员数据用量达到这些百分比时发送限制预警。",
@@ -300,6 +306,8 @@
         "disableSubTemplateDescription": "禁用后，浏览器请求将返回 API 响应而不是 HTML 订阅页面",
         "randomizeOrder": "随机化订阅顺序",
         "randomizeOrderDescription": "每次请求订阅时，随机打乱配置顺序",
+        "externalLinks": "外部链接",
+        "externalLinksDescription": "分享链接（vmess、vless、trojan、ss），每行一个，添加到每个订阅的主机之后。链接格式按原样包含；Xray JSON、sing-box 和 Clash 包含由链接生成的配置。某格式不支持的链接不会加入该格式。",
         "clientsLimit": "每位用户保留的更新数",
         "clientsLimitDescription": "每位用户保留多少条最近的订阅更新（客户端应用）。0 或更小表示全部保留"
       },
@@ -1613,7 +1621,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "复制噪声"
     },
-    "fragmentNoiseDeprecated": "`noise` 和 `fragment` 将在新版本中移除 — 请改用 `finalMask`。",
     "finalmask": {
       "title": "FinalMask 设置",
       "enable": "启用 FinalMask",
@@ -2299,6 +2306,11 @@
   },
   "name": "名称",
   "nodeModal": {
+    "hardReset": "硬重置",
+    "hardResetPrompt": "确定硬重置节点“{{name}}”吗？这将重启节点容器并暂时中断连接。",
+    "hardResetting": "正在重启节点...",
+    "hardResetSuccess": "节点重启成功。正在重新连接...",
+    "hardResetFailed": "重启节点失败：{{message}}",
     "title": "添加节点",
     "description": "添加新节点到您的网络",
     "name": "节点名称",
@@ -2319,6 +2331,15 @@
     "seconds": "秒",
     "certificate": "证书",
     "certificatePlaceholder": "输入证书",
+    "generateApiKey": "生成 API 密钥",
+    "verification": "证书验证",
+    "verificationTrusted": "受信任的证书",
+    "verificationFingerprint": "SHA-256 指纹",
+    "verificationPem": "旧版 PEM 证书",
+    "legacyPemWarning": "PEM 验证已弃用，请使用 SHA-256。",
+    "fetchFingerprint": "从节点获取 SHA256",
+    "fingerprintHelp": "粘贴或获取证书的 SHA-256 指纹。节点的两个端口必须使用同一证书。",
+    "systemTrust": "使用系统信任的证书颁发机构进行验证。",
     "status": {
       "connected": "已连接",
       "error": "错误",
@@ -2661,6 +2682,12 @@
     "mtprotoHint": "MTProto (telemt) 核心。保存前请将 censorship.tls_domain 设置为真实域名：之后再更改会使所有已分享的 ee 链接失效。请为每个 MTProto 核心设置独立的 inbound_tag。"
   },
   "coreEditor": {
+    "certificateFingerprint": {
+      "calculate": "计算 SHA256",
+      "failed": "无法获取证书指纹。",
+      "pathUnavailable": "面板服务器无法读取此证书路径。请将 PEM 粘贴到 TLS 证书字段中，或手动输入指纹。",
+      "missingSource": "请为入站配置 TLS 证书，或为出站配置服务器地址和端口。"
+    },
     "nameRequired": "名称为必填项",
     "fixValidation": "保存前请修复校验错误",
     "validationErrors": "校验错误",
@@ -2700,8 +2727,11 @@
       "portListPlaceholder": "例如 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "突发连接观测",
+      "log": "日志",
       "label": "分区",
       "api": "API",
+      "geodata": "地理数据",
       "inbounds": "入站",
       "outbounds": "出站",
       "routing": "路由",
@@ -2712,9 +2742,28 @@
       "interface": "接口",
       "mtproto": "MTProto 代理"
     },
+    "burstObservatory": {
+      "enable": "启用突发连接观测",
+      "destinationHint": "返回 HTTP 204 的探测 URL。",
+      "connectivityHint": "可选的本地网络连通性检查，仅在目标探测失败时执行。"
+    },
+    "log": {
+      "configure": "配置日志",
+      "access": "访问日志路径",
+      "error": "错误日志路径",
+      "pathHint": "输入文件路径，或输入 none 禁用该日志。留空时输出到标准输出。",
+      "level": "日志级别",
+      "defaultLevel": "默认（warning）",
+      "maskAddress": "IP 地址掩码",
+      "maskAddressHint": "使用 quarter、half、full 或自定义掩码（例如 /16+/32）。留空时显示完整地址。",
+      "dnsLog": "记录 DNS 查询"
+    },
     "sectionDesc": {
+      "burstObservatory": "配置出站代理的可用性探测",
+      "log": "配置 Xray 的访问、错误和 DNS 日志",
       "wgInterface": "WireGuard 接口与密钥",
       "api": "Xray gRPC API 服务",
+      "geodata": "安排 Xray 下载和重新加载地理数据的时间",
       "advanced": "JSON 编辑与诊断工具",
       "inbounds": "入站监听与协议配置",
       "outbounds": "出站连接与上游路由",
@@ -2755,6 +2804,23 @@
       "webSecretMode": "密钥模式",
       "webSecretModeDd": "dd（推荐）",
       "webSecretModePlain": "普通",
+      "adTagTemplateHint": "输入 32 位标签或自定义变量，例如 {AD_TAG}。每位管理员的值必须解析为 32 位十六进制标签。用户标签优先。",
+      "adTagTemplateInvalid": "请输入 32 位十六进制字符或大写自定义变量，例如 {AD_TAG}。",
+      "settingsGroups": { "connection": "连接", "traffic": "流量与身份", "limits": "用户限制" },
+      "advancedHint": "配置有效时，JSON 更改会更新表单。",
+      "diffInvalid": "请先修复 JSON，然后比较配置。",
+      "diffNew": "与初始配置比较",
+      "diffHint": "绿色和红色行分别表示添加和删除。",
+      "webSetupWarning": "WEB 模式需要公共域名和 HTTPS 反向代理。",
+      "webDomainExample": "示例：将 proxy.example.com 指向您的服务器，配置 TLS 证书，并将 HTTPS 流量转发到 WEB 监听器。请将示例域名替换为您自己的域名。",
+      "switchKindTitle": "更改核心类型？",
+      "switchKindDescription": "MTProto 配置更改将被丢弃，核心名称会保留。",
+      "switchKindConfirm": "丢弃更改并切换类型",
+      "disableWebTitle": "关闭 WEB 模式？",
+      "disableWebDescription": "这会从草稿中移除 WEB 配置和监听器。重新启用时将使用新的默认设置。",
+      "disableWebConfirm": "移除 WEB 设置",
+      "invalidJsonReadOnly": "JSON 无效。请在高级设置中修复后再编辑表单。",
+      "sniActions": { "drop": "丢弃", "mask": "伪装", "accept": "接受", "reject_handshake": "拒绝握手" },
       "config": "配置（JSON）",
       "invalidJson": "配置不是有效的 JSON。",
       "issue": {
@@ -2767,7 +2833,112 @@
         "webListener": "WEB 需要 web.enabled 以及一个 transport 为 \"web\" 的监听器，它位于回环或私有 IP 上，并使用与服务器端口不同的独立端口。",
         "webBasePath": "每个域名路径必须为空，或最多 128 个字符，由以 \"/\" 分隔的若干部分组成，只能包含英文字母、数字、\"-\" 和 \"_\"，每部分以字母或数字开头，开头和结尾不能有 \"/\"（例如 tg 或 my-app/web）。",
         "webVhost": "WEB 至少需要一个域名，每个都要有域名和位于回环或私有 IP 上的诱饵站点 URL。"
+      },
+      "otherIssues": "保存前请在 JSON 中修正以下问题：",
+      "tabHasIssues": "有问题",
+      "fixSettings": "保存前请修正标出的设置。",
+      "addEntry": "添加",
+      "listeners": "监听地址",
+      "listenersEmpty": "请删除或填写空地址。",
+      "tab": {
+        "proxy": "代理",
+        "settings": "设置",
+        "upstreams": "上游"
+      },
+      "sectionDesc": {
+        "settings": "此核心所有用户的 telemt 设置。其余设置在 JSON 中。",
+        "upstreams": "节点连接 Telegram 的方式"
+      },
+      "settingIssue": {
+        "type": "此值类型错误，请在 JSON 中修正。",
+        "range": "必须是 {{min}} 到 {{max}} 之间的整数。",
+        "option": "不是允许的值，请从列表中选择。",
+        "pattern": "必须是 32 个十六进制字符。"
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "使用中间代理",
+          "ad_tag": "广告标签"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "伪装非代理流量",
+          "unknown_sni_action": "未知 SNI 的处理方式"
+        },
+        "server": {
+          "proxy_protocol": "接受 PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "每用户最大连接数",
+          "user_max_unique_ips_global_each": "每用户最大 IP 数"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "来自 @MTProxybot 的 32 个十六进制字符"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "不限制",
+          "user_max_unique_ips_global_each": "不限制"
+        }
+      },
+      "upstreams": {
+        "empty": "没有上游：节点直接连接 Telegram。",
+        "type": "类型",
+        "types": {
+          "direct": "直连",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "启用",
+        "address": "地址（host:port）",
+        "userId": "用户 ID（可选）",
+        "username": "用户名（可选）",
+        "password": "密码（可选）",
+        "url": "Shadowsocks URL",
+        "weight": "权重",
+        "add": "添加上游",
+        "issue": {
+          "list": "upstreams 必须是对象列表，请在 JSON 中修正。",
+          "type": "请选择类型：direct、socks4、socks5 或 shadowsocks。",
+          "address": "SOCKS 需要 host:port 格式的地址。",
+          "url": "Shadowsocks 需要以 ss:// 开头的 URL。",
+          "weight": "权重必须是 0 到 65535 之间的整数。"
+        }
       }
+    },
+    "geodata": {
+      "configure": "配置地理数据",
+      "cron": "重新加载计划",
+      "cronHint": "使用 Xray 节点所在时区的五字段 cron 表达式。留空可禁用定时重新加载。",
+      "cronMode": {
+        "disabled": "已禁用",
+        "daily": "每天",
+        "weekly": "每周",
+        "hours": "每 N 小时",
+        "custom": "自定义（cron）"
+      },
+      "cronDay": "星期几",
+      "cronTime": "时间",
+      "cronHour": "小时",
+      "cronMinute": "分钟",
+      "cronEveryHours_other": "每 {{count}} 小时",
+      "cronServerTime": "服务器时间",
+      "cronInvalid": "请输入有效的 Xray cron 计划。",
+      "cronFrequentWarning": "运行频率高于每小时一次。重新加载地理数据会占用内存，在低内存设备上请谨慎使用。",
+      "outbound": "下载出站标签",
+      "outboundHint": "留空时使用 Xray 路由。",
+      "noOutbound": "无出站标签",
+      "assets": "下载文件",
+      "assetsHint": "使用 .dat 或 .dat.gz 文件的 HTTPS 网址。目标文件必须已存在于 Xray 资源目录中。如果未添加下载文件，Xray 将重新加载现有文件。",
+      "addAsset": "添加自定义文件",
+      "addPreset": "添加地区文件",
+      "url": "下载网址",
+      "file": "目标文件",
+      "removeAsset": "移除第 {{number}} 个文件"
     },
     "api": {
       "title": "API 服务",
@@ -2807,6 +2978,7 @@
       "flow": "流 (Flow)",
       "sendThrough": "发送经过",
       "sendThroughLabel": "发送经过（本地 IP）",
+      "sendThroughHint": "支持 IPv4、IPv6、IPv6 CIDR、origin 或 srcip。留空时使用默认值（0.0.0.0）。",
       "serverAddress": "地址",
       "uuid": "UUID",
       "encryption": "加密",
@@ -3289,6 +3461,8 @@
         "h2ParamsInvalid": "HTTP/2 参数必须是有效的 JSON 对象。"
       },
       "sniffing": {
+        "domainsExcluded": "排除的域名",
+        "ipsExcluded": "排除的 IP",
         "section": "流量嗅探",
         "enabled": "启用",
         "destOverride": "目标覆盖",
@@ -3319,6 +3493,8 @@
       "finishCurrentDescription": "请先加入列表，或关闭对话框并丢弃草稿，再开始另一个入站。"
     },
     "outbound": {
+      "reverseSection": "反向代理",
+      "reverseTag": "反向代理入站标签",
       "add": "添加出站",
       "addToList": "添加到列表",
       "dialogTitleAdd": "添加出站",
@@ -3493,6 +3669,7 @@
         "transportLayerHint": "同时代理传输层流"
       },
       "validation": {
+        "reverseTagRequired": "请输入反向代理的入站标签。",
         "tagRequired": "请为此出站输入标签。",
         "addressRequired": "服务器地址为必填项。",
         "portInvalid": "请输入有效端口（1–65535）。",
@@ -3777,7 +3954,15 @@
     "editError": "更新用户 «{{name}}» 失败",
     "createError": "创建用户 «{{name}}» 失败",
     "selectStatus": "选择状态",
-    "selectedTemplates": "已选择 {{count}} 个模板"
+    "selectedTemplates": "已选择 {{count}} 个模板",
+    "proxySettings.mtprotoAdTag": "MTProto 广告标签",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 个十六进制字符，留空使用核心的广告标签",
+    "proxySettings.mtprotoAdTagInvalid": "必须为空或 32 个十六进制字符",
+    "proxySettings.mtprotoMaxTcpConns": "MTProto 最大连接数",
+    "proxySettings.mtprotoMaxUniqueIps": "MTProto 最大 IP 数",
+    "proxySettings.mtprotoLimitPlaceholder": "核心默认值",
+    "proxySettings.mtprotoLimitInvalid": "必须是 0 到 4294967295 之间的整数",
+    "proxySettings.mtprotoLimitsHint": "留空则使用 MTProto 核心的设置。限制在每个节点上分别生效。"
   },
   "userSettings": {
     "subscriptionUrlCopied": "订阅链接已复制到剪贴板"
@@ -3861,6 +4046,8 @@
   "statistics.waitingForDataDescription": "实时统计数据将在数据流开始后显示在这里。",
   "statistics.noDataInRange": "所选范围内无数据",
   "statistics.noDataInRangeDescription": "在所选时间段内未找到流量数据。请尝试选择不同的日期范围。",
+  "statistics.perNodeBreakdownUnavailable": "无法按节点细分",
+  "statistics.perNodeBreakdownUnavailableDescription": "使用量 API 在此范围内仅返回合计值，因此该流量无法归属到各个节点。上方显示的合计值是实测值。",
   "statistics.selectNodeToView": "选择一个节点以查看详细统计信息",
   "statistics.userStatisticsDescription": "用户账户状态和活动概览",
   "errors.connectionFailed": "连接失败。请检查您的网络并重试。",

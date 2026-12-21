@@ -59,7 +59,6 @@ from app.db.crud.wireguard import ensure_wireguard_subnet_pools
 from app.db.models import User, UserStatus, UserTemplate
 from app.models.admin import AdminDetails
 from app.models.proxy import ProxyTable
-from app.models.settings import HWIDSettings
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
     Period,
@@ -116,10 +115,11 @@ from app.operation.permissions import (
 )
 from app.settings import general_settings, hwid_settings, subscription_settings
 from app.utils.helpers import fix_datetime_timezone
-from app.utils.hwid import resolve_effective_hwid_settings
+from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_settings
 from app.utils.jwt import create_subscription_token
 from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
+from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
 from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
 from config import subscription_env_settings
@@ -193,21 +193,6 @@ def _resolve_enabled_user_status(user: User) -> UserStatus:
 
 
 class UserOperation(BaseOperation):
-    @staticmethod
-    def _is_non_blocking_sync_operator(operator_type: OperatorType) -> bool:
-        return operator_type in (OperatorType.API, OperatorType.WEB)
-
-    @staticmethod
-    def _resolve_effective_hwid_limit(
-        hwid_limit: int | None,
-        effective_hwid_conf: HWIDSettings | None,
-    ) -> int | None:
-        if hwid_limit is not None:
-            return hwid_limit
-        if effective_hwid_conf is None or not effective_hwid_conf.enabled:
-            return None
-        return effective_hwid_conf.fallback_limit
-
     @staticmethod
     def _apply_explicit_null_hwid_limit(db_user: User, modified_user: UserModify) -> None:
         if "hwid_limit" in modified_user.model_fields_set and modified_user.hwid_limit is None:
@@ -318,16 +303,6 @@ class UserOperation(BaseOperation):
 
         return users
 
-    async def _filter_existing_usernames(self, db: AsyncSession, new_users: list[UserCreate]) -> list[UserCreate]:
-        if not new_users:
-            return []
-
-        existing_usernames = await get_existing_usernames(db, [user.username for user in new_users])
-        if not existing_usernames:
-            return new_users
-
-        return [user for user in new_users if user.username not in existing_usernames]
-
     async def _enforce_bulk_create_quota(
         self, db: AsyncSession, admin: AdminDetails, users_to_create_count: int
     ) -> None:
@@ -409,8 +384,8 @@ class UserOperation(BaseOperation):
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
         if not commit:
-            for user in db_users:
-                await load_user_attrs(user, load_admin_role=True)
+            # One batched load for the whole batch instead of a few lazy loads per user
+            db_users = await get_users_by_ids(db, [user.id for user in db_users], load_admin_role=True)
         if sync:
             await sync_users(db_users)
 
@@ -697,7 +672,7 @@ class UserOperation(BaseOperation):
         await self._enforce_user_limits(
             db,
             admin,
-            hwid_limit=self._resolve_effective_hwid_limit(user_template.hwid_limit, effective_hwid_conf),
+            hwid_limit=resolve_effective_hwid_limit(user_template.hwid_limit, effective_hwid_conf),
             require_finite_data_limit=False,
             require_finite_expire=False,
             require_finite_on_hold_timeout=False,
@@ -721,7 +696,7 @@ class UserOperation(BaseOperation):
             admin.role.hwid if admin.role is not None else None,
         )
 
-        effective_hwid_limit = self._resolve_effective_hwid_limit(new_user.hwid_limit, effective_hwid_conf)
+        effective_hwid_limit = resolve_effective_hwid_limit(new_user.hwid_limit, effective_hwid_conf)
 
         if not skip_role_limits:
             await self._enforce_user_limits(
@@ -795,7 +770,7 @@ class UserOperation(BaseOperation):
                 global_hwid_conf,
                 admin.role.hwid if admin.role is not None else None,
             )
-            effective_hwid_limit = self._resolve_effective_hwid_limit(modified_user.hwid_limit, effective_hwid_conf)
+            effective_hwid_limit = resolve_effective_hwid_limit(modified_user.hwid_limit, effective_hwid_conf)
 
         if hwid_limit_was_changed and effective_hwid_limit is not None and effective_hwid_limit > 0:
             current_count = await get_user_hwid_count(db, db_user.id)
@@ -1254,61 +1229,6 @@ class UserOperation(BaseOperation):
 
         return self._build_bulk_action_response(users)
 
-    async def _bulk_set_user_status(
-        self, db: AsyncSession, db_users: list[User], status: UserStatus, admin: AdminDetails
-    ) -> list[UserNotificationResponse]:
-        if not db_users:
-            return []
-
-        prepared_updates = []
-        previous = self._notification_snapshots(db_users)
-        for db_user in db_users:
-            original_status = db_user.status
-            modified_user = UserModify(status=status)
-            validated_groups = await self._prepare_modified_user(db, db_user, modified_user, admin)
-            prepared_updates.append((db_user, modified_user, validated_groups, original_status))
-
-        modified_user_ids: list[int] = []
-        try:
-            for db_user, modified_user, validated_groups, _ in prepared_updates:
-                await crud_modify_user(
-                    db,
-                    db_user,
-                    modified_user,
-                    groups=validated_groups,
-                    commit=False,
-                )
-                if db_user.id is not None:
-                    modified_user_ids.append(db_user.id)
-
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
-
-        modified_db_users = await self._load_users_by_ids(db, modified_user_ids)
-        await sync_users(modified_db_users)
-
-        users = [await self.validate_user(db_user) for db_user in modified_db_users]
-        users_by_id = {user.id: user for user in users}
-        modified: list[UserNotificationResponse] = []
-        status_changed: list[UserNotificationResponse] = []
-        for db_user, _, _, original_status in prepared_updates:
-            user = users_by_id.get(db_user.id)
-            if user is None:
-                continue
-            modified.append(user)
-            logger.info(f'User "{user.username}" with id "{user.id}" modified by admin "{admin.username}"')
-            if user.status != original_status:
-                status_changed.append(user)
-                old_status_value = getattr(original_status, "value", original_status)
-                new_status_value = getattr(user.status, "value", user.status)
-                logger.info(f'User "{user.username}" status changed from "{old_status_value}" to "{new_status_value}"')
-        asyncio.create_task(notification.bulk_modify_users(modified, admin, previous))
-        asyncio.create_task(notification.bulk_user_status_change(status_changed, admin))
-
-        return users
-
     async def _bulk_set_users_disabled(
         self, db: AsyncSession, db_users: list[User], disabled: bool, admin: AdminDetails
     ) -> list[UserNotificationResponse]:
@@ -1595,8 +1515,8 @@ class UserOperation(BaseOperation):
         )
 
         if query.load_sub:
-            tasks = [self.generate_subscription_url(user) for user in users]
-            urls = await asyncio.gather(*tasks)
+            with phase("users.subscription_urls"):
+                urls = await asyncio.gather(*(self.generate_subscription_url(user) for user in users))
 
             for user, url in zip(users, urls):
                 user.subscription_url = url

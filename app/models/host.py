@@ -2,13 +2,14 @@ from copy import deepcopy
 from enum import Enum
 from ipaddress import ip_address, ip_network
 from string import Formatter
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     field_serializer,
     field_validator,
@@ -69,15 +70,6 @@ class ECHSettings(BaseModel):
     sing_box: ClientECHSettings | None = Field(default=None)
 
 
-class XrayFragmentSettings(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    packets: str = Field(pattern=r"^(:?tlshello|[\d-]{1,16})$")
-    length: str = Field(pattern=r"^[\d-]{1,16}$")
-    interval: str = Field(pattern=r"^[\d-]{1,16}$", validation_alias=AliasChoices("interval", "delay"))
-    max_split: str | None = Field(default=None, alias="maxSplit")
-
-
 class SingBoxFragmentSettings(BaseModel):
     fragment: bool = Field(default=False)
     fragment_fallback_delay: str = Field("", pattern=r"^$|^\d+ms$")
@@ -85,22 +77,7 @@ class SingBoxFragmentSettings(BaseModel):
 
 
 class FragmentSettings(BaseModel):
-    xray: XrayFragmentSettings | None = Field(default=None)
     sing_box: SingBoxFragmentSettings | None = Field(default=None)
-
-
-class XrayNoiseSettings(BaseModel):
-    type: str = Field(pattern=r"^$|^(:?rand|str|base64|hex)$")
-    packet: str | list[int] | None = Field(default=None)
-    delay: str | int | None = Field(default=None)
-    apply_to: str = Field(default="ip", pattern=r"ip|ipv4|ipv6")
-    rand: int | str | None = Field(default=None)
-
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-
-class NoiseSettings(BaseModel):
-    xray: list[XrayNoiseSettings] | None = Field(default=None)
 
 
 class FinalMaskBaseModel(BaseModel):
@@ -868,13 +845,16 @@ def validate_format_variables(value: str, allow_quoting: bool = True) -> str:
     return value
 
 
+WIREGUARD_MAX_KEEPALIVE_SECONDS = 65535
+
+
 class WireGuardHostOverrides(BaseModel):
     """Optional per-host values merged into WireGuard subscription output."""
 
     allowed_ips: list[str] | None = None
     mtu: int | None = Field(default=None, ge=576, le=9000)
     reserved: str | None = Field(default=None, max_length=64)
-    keepalive_seconds: int | None = Field(default=None, ge=0, le=86400)
+    keepalive_seconds: int | None = Field(default=None, ge=0, le=WIREGUARD_MAX_KEEPALIVE_SECONDS)
     dns: list[str] | None = Field(default=None)
 
     @field_validator("reserved", mode="before")
@@ -897,6 +877,26 @@ class WireGuardHostOverrides(BaseModel):
                 continue
             normalized.append(str(ip_network(cidr.strip(), strict=False)))
         return normalized or None
+
+
+_STORED_KEEPALIVE = TypeAdapter(int)
+
+
+def _clamp_stored_wireguard_keepalive(value):
+    if not isinstance(value, dict):
+        return value
+    try:
+        keepalive = _STORED_KEEPALIVE.validate_python(value.get("keepalive_seconds"))
+    except ValidationError:
+        return value
+    if keepalive > WIREGUARD_MAX_KEEPALIVE_SECONDS:
+        return {**value, "keepalive_seconds": WIREGUARD_MAX_KEEPALIVE_SECONDS}
+    return value
+
+
+StoredWireGuardHostOverrides = Annotated[
+    WireGuardHostOverrides | None, BeforeValidator(_clamp_stored_wireguard_keepalive)
+]
 
 
 class SubscriptionTemplates(BaseModel):
@@ -928,7 +928,6 @@ class BaseHost(BaseModel):
     transport_settings: TransportSettings | None = Field(default=None)
     mux_settings: MuxSettings | None = Field(default=None)
     fragment_settings: FragmentSettings | None = Field(default=None)
-    noise_settings: NoiseSettings | None = Field(default=None)
     random_user_agent: bool = Field(default=False)
     use_sni_as_host: bool = Field(default=False)
     vless_route: str | None = Field(default=None, pattern=r"^$|^[0-9a-fA-F]{4}$")
@@ -937,7 +936,7 @@ class BaseHost(BaseModel):
     ech: ECHSettings | None = Field(default=None)
     pinned_peer_cert_sha256: str | None = Field(default=None)
     verify_peer_cert_by_name: set[str] | None = Field(default_factory=set)
-    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+    wireguard_overrides: StoredWireGuardHostOverrides = Field(None)
     subscription_templates: SubscriptionTemplates | None = Field(None)
     final_mask_settings: FinalMask | None = Field(None)
     cipher_suites: str | None = Field(None)
@@ -965,6 +964,8 @@ class BaseHost(BaseModel):
 
 
 class CreateHost(BaseHost):
+    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+
     @field_validator("remark", mode="after")
     def validate_remark(cls, v):
         if not v:
@@ -992,6 +993,11 @@ class CreateHost(BaseHost):
     @field_validator("path", mode="after")
     def validate_path(cls, v):
         return validate_format_variables(v, allow_quoting=False) if v else v
+
+
+class HostPriorityUpdate(BaseModel):
+    id: int
+    priority: int
 
 
 class BulkHostSelection(BaseModel):

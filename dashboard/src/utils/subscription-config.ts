@@ -136,10 +136,6 @@ export const resolveSubscriptionPanelBaseUrl = (subscribeUrl: string | null | un
   }
 }
 
-export const resolveSubscriptionFetchBaseUrl = (subscribeUrl: string | null | undefined) => {
-  return resolveSubscriptionPanelBaseUrl(subscribeUrl)
-}
-
 export const buildSubscriptionFormatUrl = (subscribeUrl: string | null | undefined, format: string) => {
   const baseUrl = resolveSubscriptionPanelBaseUrl(subscribeUrl)
   return baseUrl ? `${baseUrl}/${format}` : ''
@@ -168,12 +164,7 @@ const fetchSubscriptionResource = async <T>(url: string, parser: (response: Resp
   }
 }
 
-export const fetchSubscriptionContentFromUrl = (url: string, timeoutMs = 8000) => fetchSubscriptionResource(url, response => response.text(), timeoutMs)
-
 export const fetchSubscriptionBlobFromUrl = (url: string, timeoutMs = 8000) => fetchSubscriptionResource(url, response => response.blob(), timeoutMs)
-
-export const fetchSubscriptionContent = (subscribeUrl: string, format: SubscriptionContentFormat, timeoutMs = 8000) =>
-  fetchSubscriptionContentFromUrl(buildSubscriptionFormatUrl(subscribeUrl, format), timeoutMs)
 
 export const fetchUserSubscriptionContent = (userId: number, format: SubscriptionContentFormat, timeoutMs = 8000) =>
   $fetch<string, 'text'>(`/api/user/${userId}/subscription/${format}`, {

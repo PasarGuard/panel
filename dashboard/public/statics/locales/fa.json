@@ -97,8 +97,8 @@
         "node": "گره‌ها",
         "user": "کاربران",
         "userTemplate": "قالب‌ها",
-        "daysLeft": "انقضاها",
-        "percentageReached": "محدودیت‌های مصرف"
+        "daysLeft": "یادآوری انقضا",
+        "percentageReached": "یادآوری مصرف"
       },
       "subPermissions": {
         "create": "ایجاد",
@@ -144,6 +144,12 @@
         "description": "تنظیم مقصد پیش‌فرض برای رویدادهای اعلان‌های خاص. هر فیلد را خالی بگذارید تا تنظیمات عمومی را دریافت کنید.",
         "hint": "هر فیلد را خالی بگذارید تا تنظیمات عمومی را دریافت کنید."
       },
+      "reminders": {
+        "expiryDescription": "ارسال خلاصه در تلگرام و دیسکورد وقتی این تعداد روز از اشتراک کاربر فعال مانده باشد. وب‌هوک‌ها فهرست جداگانه دارند.",
+        "usageDescription": "ارسال خلاصه در تلگرام و دیسکورد وقتی مصرف کاربر فعال به این مقدار برسد. وب‌هوک‌ها فهرست جداگانه دارند.",
+        "days": "روز",
+        "remove": "حذف"
+      },
       "usageLimitWarnings": {
         "thresholds": "آستانه‌های هشدار",
         "description": "وقتی مصرف مدیر به این درصدها رسید، هشدار محدودیت داده ارسال می‌شود.",
@@ -183,6 +189,8 @@
         "disableSubTemplateDescription": "هنگام غیرفعال بودن، درخواست‌های مرورگر به جای صفحات HTML اشتراک، پاسخ‌های API برمی‌گردانند",
         "randomizeOrder": "تصادفی‌سازی ترتیب اشتراک",
         "randomizeOrderDescription": "در هر درخواست اشتراک، ترتیب کانفیگ‌ها به‌صورت تصادفی جابه‌جا می‌شود",
+        "externalLinks": "لینک‌های خارجی",
+        "externalLinksDescription": "لینک‌های اشتراک‌گذاری (vmess، vless، trojan، ss)، هر کدام در یک خط، پس از هاست‌ها به هر اشتراک اضافه می‌شوند. قالب لینک‌ها آن‌ها را بدون تغییر دریافت می‌کند؛ Xray JSON، sing-box و Clash کانفیگی ساخته‌شده از لینک را دریافت می‌کنند. لینک‌هایی که یک قالب پشتیبانی نمی‌کند در آن قرار نمی‌گیرند.",
         "clientsLimit": "تعداد به‌روزرسانی‌های نگه‌داری‌شده برای هر کاربر",
         "clientsLimitDescription": "چند به‌روزرسانی اخیر اشتراک (برنامه‌های کلاینت) برای هر کاربر نگه داشته شود. 0 یا کمتر یعنی همه نگه داشته شوند"
       },
@@ -1473,7 +1481,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "تکثیر نویز"
     },
-    "fragmentNoiseDeprecated": "`noise` و `fragment` در نسخه‌های جدیدتر حذف می‌شوند — به‌جای آن از `finalMask` استفاده کنید.",
     "finalmask": {
       "title": "تنظیمات FinalMask",
       "enable": "فعال‌سازی FinalMask",
@@ -2138,6 +2145,11 @@
   },
   "name": "نام",
   "nodeModal": {
+    "hardReset": "بازنشانی سخت",
+    "hardResetPrompt": "نود «{{name}}» بازنشانی سخت شود؟ کانتینر نود راه‌اندازی مجدد می‌شود و اتصال‌ها موقتاً قطع می‌شوند.",
+    "hardResetting": "در حال راه‌اندازی مجدد نود...",
+    "hardResetSuccess": "نود با موفقیت راه‌اندازی مجدد شد. در حال اتصال مجدد...",
+    "hardResetFailed": "راه‌اندازی مجدد نود ناموفق بود: {{message}}",
     "title": "افزودن گره",
     "description": "افزودن یک گره جدید به شبکه",
     "name": "نام گره",
@@ -2158,6 +2170,15 @@
     "seconds": "ثانیه",
     "certificate": "گواهی",
     "certificatePlaceholder": "گواهی را وارد کنید",
+    "generateApiKey": "تولید کلید API",
+    "verification": "اعتبارسنجی گواهی",
+    "verificationTrusted": "گواهی معتبر",
+    "verificationFingerprint": "اثر انگشت SHA-256",
+    "verificationPem": "گواهی PEM قدیمی",
+    "legacyPemWarning": "اعتبارسنجی PEM قدیمی است. از SHA-256 استفاده کنید.",
+    "fetchFingerprint": "دریافت SHA256 از نود",
+    "fingerprintHelp": "اثر انگشت SHA-256 گواهی را وارد یا دریافت کنید. هر دو پورت نود باید از یک گواهی یکسان استفاده کنند.",
+    "systemTrust": "اعتبارسنجی با مراجع صدور گواهی مورد اعتماد سیستم.",
     "status": "وضعیت گره",
     "statusCheckSuccess": "گره با موفقیت متصل شد",
     "statusCheckFailed": "اتصال به گره با شکست مواجه شد",
@@ -2618,6 +2639,12 @@
     "mtprotoHint": "هسته MTProto (telemt). پیش از ذخیره، censorship.tls_domain را روی یک دامنه واقعی تنظیم کنید: تغییر آن در آینده همه لینک‌های ee را که پیش‌تر به اشتراک گذاشته شده‌اند از کار می‌اندازد. برای هر هسته MTProto یک inbound_tag جداگانه تعیین کنید."
   },
   "coreEditor": {
+    "certificateFingerprint": {
+      "calculate": "محاسبه SHA256",
+      "failed": "دریافت اثر انگشت گواهی ناموفق بود.",
+      "pathUnavailable": "این مسیر گواهی روی سرور پنل در دسترس نیست. PEM را در فیلدهای گواهی TLS وارد کنید یا اثر انگشت را دستی بنویسید.",
+      "missingSource": "برای ورودی گواهی TLS و برای خروجی آدرس و پورت سرور را تنظیم کنید."
+    },
     "nameRequired": "نام الزامی است",
     "fixValidation": "قبل از ذخیره خطاهای اعتبارسنجی را برطرف کنید",
     "validationErrors": "خطاهای اعتبارسنجی",
@@ -2657,8 +2684,11 @@
       "portListPlaceholder": "مثلاً 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "پایش دوره‌ای",
+      "log": "گزارش‌ها",
       "label": "بخش",
       "api": "API",
+      "geodata": "داده‌های جغرافیایی",
       "inbounds": "ورودی‌ها",
       "outbounds": "خروجی‌ها",
       "routing": "مسیریابی",
@@ -2669,9 +2699,28 @@
       "interface": "رابط",
       "mtproto": "پروکسی MTProto"
     },
+    "burstObservatory": {
+      "enable": "فعال‌سازی پایش دوره‌ای",
+      "destinationHint": "نشانی بررسی که پاسخ HTTP 204 برمی‌گرداند.",
+      "connectivityHint": "بررسی اختیاری اتصال محلی که در صورت ناموفق بودن بررسی مقصد اجرا می‌شود."
+    },
+    "log": {
+      "configure": "تنظیم گزارش‌گیری",
+      "access": "مسیر گزارش دسترسی",
+      "error": "مسیر گزارش خطا",
+      "pathHint": "مسیر فایل را وارد کنید یا برای غیرفعال کردن گزارش از none استفاده کنید. برای خروجی استاندارد خالی بگذارید.",
+      "level": "سطح گزارش",
+      "defaultLevel": "پیش‌فرض (warning)",
+      "maskAddress": "پوشاندن نشانی IP",
+      "maskAddressHint": "از quarter، half، full یا الگویی مانند /16+/32 استفاده کنید. برای نمایش کامل نشانی‌ها خالی بگذارید.",
+      "dnsLog": "ثبت درخواست‌های DNS"
+    },
     "sectionDesc": {
+      "burstObservatory": "تنظیم بررسی سلامت پراکسی‌های خروجی",
+      "log": "تنظیم گزارش‌های دسترسی، خطا و DNS در Xray",
       "wgInterface": "تنظیمات رابط و کلیدهای وایرگارد",
       "api": "سرویس‌های gRPC API مربوط به Xray",
+      "geodata": "زمان‌بندی دریافت و بارگذاری مجدد داده‌های جغرافیایی در Xray",
       "advanced": "ویرایش JSON و ابزارهای کمکی",
       "inbounds": "شنونده‌ها و پروتکل‌های ورودی",
       "outbounds": "اتصالات خروجی و سرور بالادست",
@@ -2712,6 +2761,23 @@
       "webSecretMode": "حالت کلید مخفی",
       "webSecretModeDd": "dd (پیشنهادی)",
       "webSecretModePlain": "ساده",
+      "adTagTemplateHint": "یک تگ ۳۲ کاراکتری یا متغیری مانند {AD_TAG} وارد کنید. مقدار هر ادمین باید به یک تگ هگزادسیمال ۳۲ کاراکتری تبدیل شود. تگ کاربر اولویت دارد.",
+      "adTagTemplateInvalid": "۳۲ کاراکتر هگزادسیمال یا متغیری با حروف بزرگ مانند {AD_TAG} وارد کنید.",
+      "settingsGroups": { "connection": "اتصال", "traffic": "ترافیک و هویت", "limits": "محدودیت‌های کاربران" },
+      "advancedHint": "وقتی پیکربندی معتبر باشد، تغییرات JSON فرم را به‌روزرسانی می‌کنند.",
+      "diffInvalid": "برای مقایسه پیکربندی‌ها، JSON را اصلاح کنید.",
+      "diffNew": "مقایسه با پیکربندی اولیه",
+      "diffHint": "خطوط سبز و قرمز موارد اضافه‌شده و حذف‌شده را نشان می‌دهند.",
+      "webSetupWarning": "حالت WEB به یک دامنه عمومی و یک پراکسی معکوس HTTPS نیاز دارد.",
+      "webDomainExample": "مثال: دامنه proxy.example.com را به سرور خود متصل کنید، گواهی TLS آن را تنظیم کنید و ترافیک HTTPS را به شنونده WEB بفرستید. به جای دامنه نمونه از دامنه خود استفاده کنید.",
+      "switchKindTitle": "نوع هسته تغییر کند؟",
+      "switchKindDescription": "تغییرات پیکربندی MTProto حذف می‌شوند. نام هسته حفظ می‌شود.",
+      "switchKindConfirm": "حذف تغییرات و تغییر نوع",
+      "disableWebTitle": "حالت WEB خاموش شود؟",
+      "disableWebDescription": "پیکربندی و شنونده‌های WEB از این پیش‌نویس حذف می‌شوند. با روشن کردن دوباره، مقادیر پیش‌فرض جدید استفاده می‌شوند.",
+      "disableWebConfirm": "حذف تنظیمات WEB",
+      "invalidJsonReadOnly": "JSON نامعتبر است. برای ویرایش فرم آن را در بخش پیشرفته اصلاح کنید.",
+      "sniActions": { "drop": "حذف", "mask": "استتار", "accept": "پذیرش", "reject_handshake": "رد دست‌دهی" },
       "config": "پیکربندی (JSON)",
       "invalidJson": "پیکربندی یک JSON معتبر نیست.",
       "issue": {
@@ -2724,7 +2790,113 @@
         "webListener": "WEB به web.enabled و یک شنونده با transport \"web\" روی یک IP از نوع loopback یا خصوصی نیاز دارد که پورت مخصوص خودش را داشته باشد و با پورت سرور متفاوت باشد.",
         "webBasePath": "مسیر هر دامنه باید خالی باشد یا حداکثر ۱۲۸ نویسه از حروف انگلیسی، رقم، \"-\" و \"_\" در بخش‌هایی که با \"/\" جدا می‌شوند داشته باشد؛ هر بخش با حرف یا رقم شروع شود و \"/\" در ابتدا یا انتها نباشد (مثلاً tg یا my-app/web).",
         "webVhost": "WEB دست‌کم به یک دامنه نیاز دارد که هر کدام یک نام دامنه و یک URL استتار روی یک IP از نوع loopback یا خصوصی داشته باشد."
+      },
+      "otherIssues": "پیش از ذخیره، این موارد را در JSON اصلاح کنید:",
+      "tabHasIssues": "مشکل دارد",
+      "fixSettings": "پیش از ذخیره، تنظیمات مشخص‌شده را اصلاح کنید.",
+      "addEntry": "افزودن",
+      "listeners": "آدرس‌های شنود",
+      "listenersEmpty": "آدرس‌های خالی را حذف یا پر کنید.",
+      "tab": {
+        "proxy": "پروکسی",
+        "settings": "تنظیمات",
+        "upstreams": "مسیرهای خروجی"
+      },
+      "sectionDesc": {
+        "settings": "تنظیمات telemt برای همه کاربران این هسته. بقیه در JSON هستند.",
+        "upstreams": "نحوه اتصال نود به تلگرام"
+      },
+      "settingIssue": {
+        "type": "نوع این مقدار نادرست است. آن را در JSON اصلاح کنید.",
+        "range": "باید عدد صحیحی از {{min}} تا {{max}} باشد.",
+        "option": "جزو مقادیر مجاز نیست. یکی را از فهرست انتخاب کنید.",
+        "pattern": "باید ۳۲ کاراکتر هگز باشد."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "استفاده از پروکسی میانی",
+          "ad_tag": "تگ تبلیغ"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "پوشاندن ترافیک غیرپروکسی",
+          "unknown_sni_action": "رفتار با SNI ناشناخته"
+        },
+        "server": {
+          "proxy_protocol": "پذیرش PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "حداکثر اتصال هر کاربر",
+          "user_max_unique_ips_global_each": "حداکثر IP هر کاربر"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "۳۲ کاراکتر هگز از @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "بدون محدودیت",
+          "user_max_unique_ips_global_each": "بدون محدودیت"
+        }
+      },
+      "upstreams": {
+        "empty": "مسیر خروجی ندارد: نود مستقیم به تلگرام وصل می‌شود.",
+        "type": "نوع",
+        "types": {
+          "direct": "مستقیم",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "فعال",
+        "address": "آدرس (host:port)",
+        "userId": "شناسه کاربر (اختیاری)",
+        "username": "نام کاربری (اختیاری)",
+        "password": "رمز عبور (اختیاری)",
+        "url": "آدرس Shadowsocks",
+        "weight": "وزن",
+        "add": "افزودن مسیر خروجی",
+        "issue": {
+          "list": "upstreams باید فهرستی از آبجکت‌ها باشد. آن را در JSON اصلاح کنید.",
+          "type": "یک نوع انتخاب کنید: direct، socks4، socks5 یا shadowsocks.",
+          "address": "SOCKS به آدرسی به شکل host:port نیاز دارد.",
+          "url": "Shadowsocks به آدرسی نیاز دارد که با ss:// شروع شود.",
+          "weight": "وزن باید عدد صحیحی از ۰ تا 65535 باشد."
+        }
       }
+    },
+    "geodata": {
+      "configure": "پیکربندی داده‌های جغرافیایی",
+      "cron": "زمان‌بندی بارگذاری مجدد",
+      "cronHint": "عبارت cron پنج‌بخشی در منطقهٔ زمانی نود Xray. برای غیرفعال کردن بارگذاری زمان‌بندی‌شده، خالی بگذارید.",
+      "cronMode": {
+        "disabled": "غیرفعال",
+        "daily": "روزانه",
+        "weekly": "هفتگی",
+        "hours": "هر چند ساعت",
+        "custom": "سفارشی (cron)"
+      },
+      "cronDay": "روز هفته",
+      "cronTime": "زمان",
+      "cronHour": "ساعت",
+      "cronMinute": "دقیقه",
+      "cronEveryHours_one": "هر {{count}} ساعت",
+      "cronEveryHours_other": "هر {{count}} ساعت",
+      "cronServerTime": "به وقت سرور",
+      "cronInvalid": "یک زمان‌بندی cron معتبر برای Xray وارد کنید.",
+      "cronFrequentWarning": "بیش از یک بار در ساعت اجرا می‌شود. بارگذاری مجدد داده‌های جغرافیایی حافظه مصرف می‌کند؛ در دستگاه‌های کم‌حافظه احتیاط کنید.",
+      "outbound": "برچسب خروجی دریافت",
+      "outboundHint": "برای استفاده از مسیریابی Xray خالی بگذارید.",
+      "noOutbound": "بدون برچسب خروجی",
+      "assets": "فایل‌های دریافت",
+      "assetsHint": "از نشانی HTTPS برای فایل‌های .dat یا .dat.gz استفاده کنید. فایل مقصد باید از قبل در پوشهٔ منابع Xray وجود داشته باشد. بدون فایل دریافت، Xray فایل‌های موجود را دوباره بارگذاری می‌کند.",
+      "addAsset": "افزودن فایل سفارشی",
+      "addPreset": "افزودن فایل‌های منطقه‌ای",
+      "url": "نشانی دریافت",
+      "file": "فایل مقصد",
+      "removeAsset": "حذف فایل {{number}}"    
     },
     "api": {
       "title": "سرویس‌های API",
@@ -2764,6 +2936,7 @@
       "flow": "جریان (Flow)",
       "sendThrough": "ارسال از طریق",
       "sendThroughLabel": "ارسال از طریق (IP محلی)",
+      "sendThroughHint": "IPv4، IPv6، محدودهٔ IPv6 به صورت CIDR، origin یا srcip. برای استفاده از مقدار پیش‌فرض (0.0.0.0) خالی بگذارید.",
       "serverAddress": "آدرس",
       "uuid": "UUID",
       "encryption": "رمزنگاری",
@@ -3246,6 +3419,8 @@
         "h2ParamsInvalid": "پارامترهای HTTP/2 باید یک شیء JSON معتبر باشد."
       },
       "sniffing": {
+        "domainsExcluded": "دامنه‌های مستثنا",
+        "ipsExcluded": "آدرس‌های IP مستثنا",
         "section": "شنود ترافیک",
         "enabled": "فعال",
         "destOverride": "بازنویسی مقصد",
@@ -3276,6 +3451,8 @@
       "finishCurrentDescription": "آن را به فهرست اضافه کنید، یا دیالوگ را ببندید و پیش‌نویس را دور بیندازید، قبل از شروع ورودی دیگر."
     },
     "outbound": {
+      "reverseSection": "پراکسی معکوس",
+      "reverseTag": "برچسب ورودی معکوس",
       "add": "افزودن خروجی",
       "addToList": "افزودن به فهرست",
       "dialogTitleAdd": "افزودن خروجی",
@@ -3450,6 +3627,7 @@
         "transportLayerHint": "لایهٔ حمل استریم را نیز پروکسی کنید"
       },
       "validation": {
+        "reverseTagRequired": "برچسب ورودی پراکسی معکوس را وارد کنید.",
         "tagRequired": "یک برچسب برای این خروجی وارد کنید.",
         "addressRequired": "آدرس سرور الزامی است.",
         "portInvalid": "یک پورت معتبر وارد کنید (۱–۶۵۵۳۵).",
@@ -3768,7 +3946,15 @@
     "editError": "خطا در ویرایش کاربر «{{name}}»",
     "createError": "خطا در ایجاد کاربر «{{name}}»",
     "selectStatus": "انتخاب وضعیت",
-    "selectedTemplates": "{{count}} قالب انتخاب شده"
+    "selectedTemplates": "{{count}} قالب انتخاب شده",
+    "proxySettings.mtprotoAdTag": "تگ تبلیغ MTProto",
+    "proxySettings.mtprotoAdTagPlaceholder": "۳۲ کاراکتر هگز، یا خالی برای تگ تبلیغ هسته",
+    "proxySettings.mtprotoAdTagInvalid": "باید خالی یا ۳۲ کاراکتر هگز باشد",
+    "proxySettings.mtprotoMaxTcpConns": "حداکثر اتصال MTProto",
+    "proxySettings.mtprotoMaxUniqueIps": "حداکثر IP در MTProto",
+    "proxySettings.mtprotoLimitPlaceholder": "پیش‌فرض هسته",
+    "proxySettings.mtprotoLimitInvalid": "باید عدد صحیحی از 0 تا 4294967295 باشد",
+    "proxySettings.mtprotoLimitsHint": "اگر خالی باشد، تنظیمات هسته MTProto اعمال می‌شود. محدودیت‌ها روی هر نود جداگانه اعمال می‌شوند."
   },
   "userSettings": {
     "subscriptionUrlCopied": "لینک اشتراک در کلیپ‌بورد کپی شد"
@@ -3852,6 +4038,8 @@
   "statistics.waitingForDataDescription": "آمار لحظه‌ای در اینجا نمایش داده می‌شود پس از شروع جریان داده‌ها.",
   "statistics.noDataInRange": "داده‌ای در بازه انتخابی وجود ندارد",
   "statistics.noDataInRangeDescription": "هیچ داده ترافیکی برای دوره زمانی انتخابی یافت نشد. بازه زمانی متفاوتی را انتخاب کنید.",
+  "statistics.perNodeBreakdownUnavailable": "تفکیک بر اساس نود در دسترس نیست",
+  "statistics.perNodeBreakdownUnavailableDescription": "API مصرف برای این بازه فقط یک مجموع ترکیبی برگرداند، بنابراین این ترافیک قابل انتساب به نودهای جداگانه نیست. مجموع نمایش‌داده‌شده در بالا اندازه‌گیری‌شده است.",
   "statistics.selectNodeToView": "یک گره را انتخاب کنید تا آمار دقیق را مشاهده کنید",
   "statistics.userStatisticsDescription": "نمای کلی از وضعیت و فعالیت حساب‌های کاربری",
   "errors.connectionFailed": "اتصال با خطا مواجه شد. لطفاً شبکه خود را بررسی کنید و دوباره تلاش کنید.",

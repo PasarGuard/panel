@@ -230,7 +230,6 @@ async def _prepare_subscription_inbound_data(
             wireguard_reserved=reserved,
             wireguard_dns=dns,
             fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-            noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
             finalmask=final_mask_settings,
             finalmask_link=finalmask_link,
             priority=host.priority,
@@ -526,7 +525,9 @@ async def _prepare_subscription_inbound_data(
             hole_timeout_ms=inbound_config.get("xdrive_hole_timeout_ms"),
             template=inbound_config.get("xdrive_template"),
             s3=inbound_config.get("xdrive_s3"),
-            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True) if xs and xs.xmux else inbound_config.get("xdrive_xmux"),
+            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True)
+            if xs and xs.xmux
+            else inbound_config.get("xdrive_xmux"),
         )
     elif network in ("ws", "websocket", "httpupgrade"):
         ws = ts.websocket_settings if ts else None
@@ -594,7 +595,6 @@ async def _prepare_subscription_inbound_data(
         random_user_agent=host.random_user_agent,
         use_sni_as_host=host.use_sni_as_host,
         fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-        noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
         finalmask=final_mask_settings,
         finalmask_link=finalmask_link,
         priority=host.priority,
@@ -612,7 +612,8 @@ class HostManager:
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
-    STATE_CACHE_KEY = "state_v6"
+    # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
+    STATE_CACHE_KEY = "state_v8"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
@@ -801,7 +802,9 @@ class HostManager:
                     self._hosts[host_id] = host_data
             await self._reset_cache()
 
-    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+    async def _prepare_host_updates(
+        self, db: AsyncSession, hosts: list[BaseHost]
+    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
         serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
@@ -815,7 +818,11 @@ class HostManager:
                 prepared_hosts.append(result)
             else:
                 hosts_to_remove.append(host.id)
+        return prepared_hosts, hosts_to_remove
 
+    async def _apply_host_updates(
+        self, prepared_hosts: list[tuple[int, SubscriptionInboundData]], hosts_to_remove: list[int]
+    ):
         await self._add_prepared_hosts_local(prepared_hosts)
 
         async with self._lock:
@@ -824,20 +831,12 @@ class HostManager:
 
         await self._persist_state()
 
-    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
-        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
-        inbounds_list = await core_manager.get_inbounds()
-        await upsert_inbounds(db, inbounds_list)
-        await db.commit()
+    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
 
-        prepared_hosts = []
-        hosts_to_remove = []
-        for host in serialized_hosts:
-            result = await self._prepare_host_entry(db, host, inbounds_list)
-            if result:
-                prepared_hosts.append(result)
-            else:
-                hosts_to_remove.append(host.id)
+    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
 
         # Publish messages - all workers will process via listener
         for host_id, host_data in prepared_hosts:
@@ -848,13 +847,7 @@ class HostManager:
             await self._publish({"action": "remove", "host_id": host_id})
 
         # Keep local state in sync immediately, while still broadcasting via NATS.
-        await self._add_prepared_hosts_local(prepared_hosts)
-        async with self._lock:
-            for host_id in hosts_to_remove:
-                self._hosts.pop(host_id, None)
-
-        # Persist state to NATS KV
-        await self._persist_state()
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
         await self._reset_cache()
 
     async def remove_host(self, id: int):
@@ -869,14 +862,6 @@ class HostManager:
     async def _remove_host_nats(self, id: int):
         await self._publish({"action": "remove", "host_id": id})
         await self._remove_host_local(id)
-
-    async def get_host(self, id: int) -> dict | None:
-        async with self._lock:
-            host_data = self._hosts.get(id)
-            if host_data is None:
-                return None
-            # Convert model to dict for API compatibility
-            return host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data
 
     @cached(ttl=10)
     async def get_hosts(self) -> dict[int, SubscriptionInboundData]:
