@@ -22,7 +22,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "python-dateutil>=4.0.0",
-    "python-multipart>=0.0.34",
+    "python-multipart>=0.0.37",
     "qrcode>=8.3.1",
     "rich>=15.0.0",
     "uvicorn==0.58.0",
