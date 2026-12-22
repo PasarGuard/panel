@@ -24,7 +24,7 @@ interface BannerStorage {
 export function VersionUpdateBanner() {
   const { t } = useTranslation()
   const isRTL = useDirDetection() === 'rtl'
-  const { resolvedTheme, colorTheme } = useTheme()
+  const { resolvedTheme, colorTheme, customization } = useTheme()
   const isDark = resolvedTheme === 'dark'
   const { copy } = useClipboard()
   const { admin } = useAdmin()
@@ -126,6 +126,7 @@ export function VersionUpdateBanner() {
     <div
       className={cn(
         'fixed bottom-3 z-[50] max-w-[calc(100vw-1rem)] sm:bottom-4 sm:max-w-sm',
+        customization.navigation !== 'classic' && 'max-lg:bottom-[calc(5rem+env(safe-area-inset-bottom))]',
         isRTL ? 'right-2 left-2 sm:right-auto sm:left-4 sm:w-96' : 'right-2 left-2 sm:right-4 sm:left-auto sm:w-96',
         'overflow-hidden rounded-lg shadow-xl backdrop-blur-md',
         gradientBg,

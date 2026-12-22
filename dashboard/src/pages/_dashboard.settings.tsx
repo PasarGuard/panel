@@ -67,14 +67,13 @@ export default function Settings() {
 
   const queryClient = useQueryClient()
 
-  // Only fetch settings for sudo admins (non-sudo admins only need theme settings which are client-side)
   const {
     data: settings,
     isLoading,
     error,
   } = useGetSettings({
     query: {
-      enabled: canReadSettings,
+      enabled: canReadSettings && activeTab !== 'theme' && activeTab !== 'general',
     },
   })
   const { mutateAsync: modifySettingsAsync, isPending: isSaving } = useModifySettings({
