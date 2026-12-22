@@ -1233,8 +1233,9 @@ def test_create_admin_with_custom_role(access_token):
         client.delete(f"/api/admin-role/{role['id']}", headers={"Authorization": f"Bearer {access_token}"})
 
 
-def test_custom_role_with_admin_update_can_modify_administrator(access_token):
-    """A custom role with admins.update can modify role_id=2 admins."""
+def test_custom_role_with_admin_update_cannot_modify_administrator(access_token):
+    """A custom role with only admins.update cannot modify role_id=2 admins: the administrator
+    holds more privileges, and editing it (e.g. its password) would hand them over."""
     role_response = client.post(
         "/api/admin-role",
         headers=auth_headers(access_token),
@@ -1267,8 +1268,7 @@ def test_custom_role_with_admin_update_can_modify_administrator(access_token):
             headers=auth_headers(actor_token),
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        assert response.json()["note"] == "custom-role-update"
+        assert response.status_code == status.HTTP_403_FORBIDDEN
     finally:
         delete_admin(access_token, actor["username"])
         delete_admin(access_token, target["username"])
