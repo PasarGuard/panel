@@ -1,3 +1,4 @@
+import { isObservableOutbound } from '../../kit/xray-burst-observatory'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
@@ -96,7 +97,7 @@ const PROXY_ENDPOINT_PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsoc
 const OUTBOUND_NO_GENERIC_STREAM_UI = new Set<string>(['freedom', 'blackhole', 'dns'])
 
 /** Parity manifest noise (not user-facing Xray JSON) — omit from the outbound settings grid. */
-const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed'])
+const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed', 'multiplex'])
 
 /**
  * Kit parity keys to hide in the outbound form (we render dedicated controls instead), or omit from JSON.
@@ -244,11 +245,8 @@ function uniqueOutboundTags(outbounds: Outbound[] | undefined): string[] {
   return [...new Set((outbounds ?? []).map(outbound => String(outbound.tag ?? '').trim()).filter(Boolean))]
 }
 
-/** Outbound protocols that should never be auto-included as observation subjects (no useful probe target). */
-const OBSERVATION_EXCLUDED_PROTOCOLS = new Set(['blackhole', 'dns', 'loopback'])
-
 function uniqueObservableOutboundTags(outbounds: Outbound[] | undefined): string[] {
-  return uniqueOutboundTags((outbounds ?? []).filter(outbound => !OBSERVATION_EXCLUDED_PROTOCOLS.has(outbound.protocol as string)))
+  return uniqueOutboundTags((outbounds ?? []).filter(isObservableOutbound))
 }
 
 function readStringArray(value: unknown): string[] {
@@ -611,7 +609,9 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
   const showOutboundStackedAccordions = useMemo(
     () =>
-      !!ob && ob.protocol !== 'unmanaged' && (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || 'mux' in ob || 'proxySettings' in ob),
+      !!ob &&
+      ob.protocol !== 'unmanaged' &&
+      (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || ob.protocol === 'vless' || ob.protocol === 'vmess' || 'proxySettings' in ob),
     [ob, showOutboundStreamSettingsAccordion, showStandaloneOutboundSockoptAccordion, showOutboundFinalmaskAccordion],
   )
 
@@ -2331,13 +2331,16 @@ interface OutboundAdvancedAccordionProps {
 }
 
 function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAccordionProps) {
-  const mux = (ob as { mux?: Record<string, unknown> }).mux ?? null
+  const settings = flattenOutboundSettings(ob)
+  const mux = settings.multiplex as Record<string, unknown> | undefined
   const proxySettings = (ob as { proxySettings?: Record<string, unknown> }).proxySettings ?? null
 
   const patchMux = (patch: Record<string, unknown> | null) => {
     const base = { ...(ob as Record<string, unknown>) }
-    if (patch == null) delete base.mux
-    else base.mux = patch
+    delete base.mux
+    if (patch == null) delete settings.multiplex
+    else settings.multiplex = patch
+    base.settings = settings
     patchOutbound(stripSparseOutboundEnvelope(base) as Outbound)
   }
 
@@ -2356,13 +2359,13 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
   ]
 
   const muxBlock =
-    'mux' in ob ? (
+    ob.protocol === 'vless' || ob.protocol === 'vmess' ? (
       <AccordionItem key="mux" value="mux" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
         <AccordionTrigger>
           <div className="flex flex-wrap items-center gap-2">
             <RefreshCw className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
             <span>{t('coreEditor.outbound.muxSection', { defaultValue: 'Multiplexing (Mux)' })}</span>
-            {mux?.enabled === true && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
+            {mux !== undefined && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
           </div>
         </AccordionTrigger>
         <AccordionContent className="px-2 pb-4">
@@ -2372,47 +2375,26 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
                 <p className="text-sm font-medium">{t('coreEditor.outbound.mux.enabled', { defaultValue: 'Enable Mux' })}</p>
                 <p className="text-muted-foreground text-xs">{t('coreEditor.outbound.mux.enabledHint', { defaultValue: 'Multiplex multiple streams over one connection' })}</p>
               </div>
-              <Switch checked={mux?.enabled === true} onCheckedChange={checked => patchMux(checked ? { ...(mux ?? {}), enabled: true } : mux ? { ...mux, enabled: false } : null)} />
+              <Switch checked={mux !== undefined} onCheckedChange={checked => patchMux(checked ? { maxInnerConns: 128 } : null)} />
             </div>
 
-            {mux?.enabled === true && (
+            {mux !== undefined && (
               <>
                 <Separator />
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <FieldRow label={t('coreEditor.outbound.mux.concurrency', { defaultValue: 'Concurrency' })}>
-                    <Input
-                      key={String(mux.concurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.concurrency !== undefined ? String(mux.concurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, concurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
-                  <FieldRow label={t('coreEditor.outbound.mux.xudpConcurrency', { defaultValue: 'XUDP Concurrency' })}>
-                    <Input
-                      key={String(mux.xudpConcurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.xudpConcurrency !== undefined ? String(mux.xudpConcurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, xudpConcurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
+                  {(['maxInnerConns', 'xudpMaxInnerConns', 'maxReuseTimes', 'xudpMaxReuseTimes'] as const).map(key => (
+                    <FieldRow key={key} label={t('hostsDialog.' + key, { defaultValue: key })}>
+                      <Input
+                        type="number"
+                        dir="ltr"
+                        min={0}
+                        max={key.endsWith('Conns') ? 32767 : 2147483647}
+                        placeholder={key.endsWith('Conns') ? '0' : '1024'}
+                        value={String(mux[key] ?? '')}
+                        onChange={e => patchMux({ ...mux, [key]: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      />
+                    </FieldRow>
+                  ))}
                   <FieldRow label={t('coreEditor.outbound.mux.xudpProxyUDP443', { defaultValue: 'UDP Port 443 Handling' })} wide>
                     <Select
                       dir="ltr"

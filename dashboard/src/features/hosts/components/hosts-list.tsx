@@ -30,8 +30,10 @@ function mapHostMuxSettings(settings: BaseHost['mux_settings']) {
         xray: settings.xray
           ? {
               enabled: settings.xray.enabled ?? false,
-              concurrency: settings.xray.concurrency ?? null,
-              xudp_concurrency: settings.xray.xudpConcurrency ?? null,
+              maxInnerConns: settings.xray.maxInnerConns ?? (settings.xray.xudpMaxInnerConns != null ? 0 : (settings.xray.concurrency ?? 0) < 0 ? 0 : Math.max(128, settings.xray.concurrency ?? 0)),
+              xudpMaxInnerConns: settings.xray.xudpMaxInnerConns ?? Math.max(0, settings.xray.xudpConcurrency ?? 0),
+              maxReuseTimes: settings.xray.maxReuseTimes,
+              xudpMaxReuseTimes: settings.xray.xudpMaxReuseTimes,
               xudp_proxy_443: settings.xray.xudpProxyUDP443 ?? 'reject',
             }
           : undefined,

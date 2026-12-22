@@ -858,6 +858,10 @@ export const Xudp = {
 } as const;
 
 export interface XrayMuxSettingsOutput {
+  maxInnerConns?: number | null;
+  xudpMaxInnerConns?: number | null;
+  maxReuseTimes?: number | null;
+  xudpMaxReuseTimes?: number | null;
   enabled?: boolean;
   concurrency?: number | null;
   xudpConcurrency?: number | null;
@@ -1342,6 +1346,10 @@ export interface CoresSimpleResponse {
 export type CreateHostHttpHeaders = {[key: string]: string} | null;
 
 export interface XrayMuxSettingsInput {
+  maxInnerConns?: number | null;
+  xudpMaxInnerConns?: number | null;
+  maxReuseTimes?: number | null;
+  xudpMaxReuseTimes?: number | null;
   enabled?: boolean;
   concurrency?: number | null;
   xudp_concurrency?: number | null;
@@ -1362,7 +1370,21 @@ export const FinalMaskTcpType = {
   fragment: 'fragment',
   sudoku: 'sudoku',
   xmc: 'xmc',
+  'proxy-protocol': 'proxy-protocol',
 } as const;
+
+export type FinalMaskProxyProtocolSettingsVersion = typeof FinalMaskProxyProtocolSettingsVersion[keyof typeof FinalMaskProxyProtocolSettingsVersion];
+
+
+export const FinalMaskProxyProtocolSettingsVersion = {
+  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const;
+
+export interface FinalMaskProxyProtocolSettings {
+  version?: FinalMaskProxyProtocolSettingsVersion;
+  [key: string]: unknown;
+ }
 
 export interface FinalMaskTcpHeaderCustomItem {
   type?: string | null;
@@ -1398,6 +1420,31 @@ export interface FinalMaskSudokuSettings {
   [key: string]: unknown;
  }
 
+export type FinalMaskXmcPaddingDirection = typeof FinalMaskXmcPaddingDirection[keyof typeof FinalMaskXmcPaddingDirection];
+
+
+export const FinalMaskXmcPaddingDirection = {
+  c2s: 'c2s',
+  s2c: 's2c',
+} as const;
+
+export interface FinalMaskXmcPadding {
+  direction: FinalMaskXmcPaddingDirection;
+  /** @pattern ^\d+(-\d+)?$ */
+  length: string;
+  delay?: string | null;
+  [key: string]: unknown;
+ }
+
+export interface FinalMaskYggdrasil {
+  /** @pattern ^https?://[^/?#\s]+(/[^?#\s]*)?$ */
+  api: string;
+  username?: string | null;
+  password?: string | null;
+  player?: string | null;
+  [key: string]: unknown;
+ }
+
 export interface FinalMaskXmcProfile {
   username: string;
   uuid: string;
@@ -1407,6 +1454,12 @@ export interface FinalMaskXmcProfile {
  }
 
 export interface FinalMaskXmcSettings {
+  paddings?: FinalMaskXmcPadding[] | null;
+  noPadding?: boolean | null;
+  protocolVersion?: number | null;
+  dataChannel?: string | null;
+  paddingChannel?: string | null;
+  yggdrasil?: FinalMaskYggdrasil | null;
   hostname?: string | null;
   password?: string | null;
   profiles?: FinalMaskXmcProfile[] | null;
@@ -1414,7 +1467,7 @@ export interface FinalMaskXmcSettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskTcpLayerSettings = FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskSudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
+export type FinalMaskTcpLayerSettings = FinalMaskProxyProtocolSettings | FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskSudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
 
 export interface FinalMaskTcpLayer {
   type: FinalMaskTcpType;
@@ -1432,6 +1485,7 @@ export const FinalMaskUdpType = {
   salamander: 'salamander',
   sudoku: 'sudoku',
   xdns: 'xdns',
+  turn: 'turn',
   xicmp: 'xicmp',
   realm: 'realm',
   udphop: 'udphop',
@@ -1444,6 +1498,26 @@ export const FinalMaskUdpType = {
   'mkcp-original': 'mkcp-original',
   'mkcp-aes128gcm': 'mkcp-aes128gcm',
 } as const;
+
+export interface FinalMaskTurnServer {
+  /** @minLength 1 */
+  server: string;
+  /** @minLength 1 */
+  username: string;
+  /** @minLength 1 */
+  password: string;
+  [key: string]: unknown;
+ }
+
+export interface FinalMaskTurnSettings {
+  /** @minItems 1 */
+  servers: FinalMaskTurnServer[];
+  timeout?: number | null;
+  lifetime?: number | null;
+  idle?: number | null;
+  noChannelBind?: boolean | null;
+  [key: string]: unknown;
+ }
 
 export interface FinalMaskUdpHeaderCustomItem {
   type?: string | null;
@@ -1470,6 +1544,7 @@ export interface FinalMaskDomainSettings {
  }
 
 export interface FinalMaskXdnsDomain {
+  alphabet?: string | null;
   names?: string[];
   lenLimit?: number | null;
   labelLimit?: number | null;
@@ -1551,7 +1626,7 @@ export interface FinalMaskMkcpLegacySettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskUdpLayerSettings = FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskSudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
+export type FinalMaskUdpLayerSettings = FinalMaskTurnSettings | FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskSudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
 
 export interface FinalMaskUdpLayer {
   type: FinalMaskUdpType;
@@ -1796,6 +1871,11 @@ export interface HostNotificationEnable {
   modify?: boolean;
   delete?: boolean;
   modify_hosts?: boolean;
+}
+
+export interface HostPriorityUpdate {
+  id: number;
+  priority: number;
 }
 
 export interface HysteriaSettings {
@@ -11735,6 +11815,78 @@ export const useBulkEnableHosts = <TError = ErrorType<HTTPException | Unauthoriz
         TContext
       > => {
       return useMutation(getBulkEnableHostsMutationOptions(options), queryClient);
+    }
+
+export const getUpdateHostPrioritiesUrl = () => {
+
+
+
+
+  return `/api/hosts/priorities`
+}
+
+/**
+ * Update host priorities without rewriting host settings.
+ * @summary Update Host Priorities
+ */
+export const updateHostPriorities = async (hostPriorityUpdate: HostPriorityUpdate[], options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getUpdateHostPrioritiesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPriorityUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateHostPrioritiesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext> => {
+
+const mutationKey = ['updateHostPriorities'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateHostPriorities>>, {data: BodyType<HostPriorityUpdate[]>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateHostPriorities(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateHostPrioritiesMutationResult = NonNullable<Awaited<ReturnType<typeof updateHostPriorities>>>
+    export type UpdateHostPrioritiesMutationBody = BodyType<HostPriorityUpdate[]>
+    export type UpdateHostPrioritiesMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Update Host Priorities
+ */
+export const useUpdateHostPriorities = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateHostPriorities>>,
+        TError,
+        {data: BodyType<HostPriorityUpdate[]>},
+        TContext
+      > => {
+      return useMutation(getUpdateHostPrioritiesMutationOptions(options), queryClient);
     }
 
 export const getGetNodeSettingsUrl = () => {

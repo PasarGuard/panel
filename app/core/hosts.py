@@ -107,7 +107,17 @@ def _client_finalmask(finalmask):
         if not isinstance(layers, list):
             continue
         kept = [layer for layer in layers if not _is_server_only_finalmask_layer(layer)]
-        if len(kept) == len(layers):
+        # Server authorization and login data must never be copied into a client subscription.
+        changed = len(kept) != len(layers)
+        for i, layer in enumerate(kept):
+            if not isinstance(layer, dict) or layer.get("type") != "xmc":
+                continue
+            settings = layer.get("settings")
+            if isinstance(settings, dict) and isinstance(settings.get("yggdrasil"), dict):
+                client = {"api": settings["yggdrasil"].get("api")}
+                kept[i] = {**layer, "settings": {**settings, "yggdrasil": client}}
+                changed = True
+        if not changed:
             continue
         if result is None:
             result = dict(finalmask)
@@ -138,6 +148,12 @@ def _normalize_finalmask_link(final_mask_settings: FinalMask | dict | str | None
             fms = dump_final_mask_for_xray(fms)
 
     if isinstance(fms, dict):
+        # Empty paddings explicitly disables the XMC preset, unlike an absent list.
+        for layer in fms.get("tcp") or []:
+            if isinstance(layer, dict) and layer.get("type") == "xmc":
+                settings = layer.get("settings")
+                if isinstance(settings, dict) and settings.get("paddings") == []:
+                    settings["noPadding"] = True
         fms = normalize_and_remove_none_values(fms)
 
     if fms:
@@ -613,7 +629,8 @@ class HostManager:
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
-    STATE_CACHE_KEY = "state_v8"
+    # v9: native multiplex and client-only FinalMask projection.
+    STATE_CACHE_KEY = "state_v9"
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):

@@ -37,6 +37,16 @@ def test_core_create(access_token):
     delete_core(access_token, core["id"])
 
 
+def test_preserve_legacy_core_on_create(access_token):
+    legacy = deepcopy(xray_config)
+    legacy["outbounds"][1] = {"protocol": "blackhole", "tag": "BLOCK"}
+    core = create_core(access_token, name=unique_name("legacy"), config=legacy)
+    try:
+        assert core["config"] == legacy
+    finally:
+        delete_core(access_token, core["id"])
+
+
 def test_wireguard_core_create(access_token):
     """Test that a WireGuard core can be created."""
 

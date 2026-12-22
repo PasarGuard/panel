@@ -4834,6 +4834,15 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                       )}
                     />
 
+                    <label className="space-y-2 text-sm">
+                      Wintun GUID
+                      <Input
+                        dir="ltr"
+                        value={inbound.guid ?? ''}
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        onChange={e => patchInbound({ guid: e.target.value.trim() || undefined } as Partial<Inbound>)}
+                      />
+                    </label>
                     <FormField
                       control={form.control}
                       name="tunMtu"
