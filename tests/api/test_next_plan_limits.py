@@ -6,6 +6,7 @@ from fastapi import status
 from sqlalchemy import update
 
 from app.db.models import User
+from app.models.user import NextPlanModel
 from tests.api import TestSession, client
 from tests.api.helpers import (
     auth_headers,
@@ -74,7 +75,6 @@ REJECTED_PLANS = [
     pytest.param({"data_limit": 500 * GB, "expire": DAY}, "data limit cannot exceed", id="data-above-max"),
     pytest.param({"data_limit": 0, "expire": DAY}, "data limit cannot be unlimited", id="data-zero"),
     pytest.param({"expire": DAY}, "data limit cannot be unlimited", id="data-null"),
-    pytest.param({"data_limit": -1, "expire": DAY}, "data limit cannot be unlimited", id="data-negative"),
     pytest.param(
         {"data_limit": 0, "expire": DAY, "add_remaining_traffic": True},
         "data limit cannot be unlimited",
@@ -99,6 +99,27 @@ def test_next_plan_outside_role_limits_is_rejected(capped, plan, message):
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
     assert message in response.json()["detail"]
     assert client.get(f"/api/user/{user['id']}", headers=capped["headers"]).json()["next_plan"] is None
+
+
+@pytest.mark.parametrize("actor", ["owner", "capped"])
+def test_negative_next_plan_data_limit_is_rejected_for_everyone(access_token, capped, actor):
+    """Activating it would store a negative data limit, which means unlimited and breaks the users list."""
+    headers = auth_headers(access_token) if actor == "owner" else capped["headers"]
+    plan = {"data_limit": -1, "expire": DAY, "add_remaining_traffic": True}
+
+    response = client.post(
+        "/api/user",
+        headers=headers,
+        json={"username": unique_name("negative_plan"), "group_ids": [capped["group_id"]], "next_plan": plan},
+    )
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+
+    user = capped["create"]().json()
+    response = client.put(f"/api/user/{user['id']}", headers=headers, json={"next_plan": plan})
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, response.text
+
+    # Responses reuse the model, so a row stored before this check must still load.
+    assert NextPlanModel(data_limit=-1).data_limit == -1
 
 
 def test_next_plan_within_role_limits_is_accepted_and_activates(capped):
