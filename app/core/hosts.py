@@ -667,10 +667,11 @@ class HostManager:
         }
         state_bytes = json.dumps(serializable_state).encode("utf-8")
         try:
+            # Keep evidence of rollback writes until the replacement snapshot is stored.
+            await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
             # Force older versions to load current hosts from the database on rollback.
             for key in self.LEGACY_STATE_CACHE_KEYS:
                 await self._kv.delete(key)
-            await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
 

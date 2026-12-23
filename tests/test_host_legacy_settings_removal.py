@@ -29,6 +29,29 @@ async def test_persist_host_state_invalidates_snapshots_used_on_rollback():
     assert json.loads(snapshots[manager.STATE_CACHE_KEY]) == {}
 
 
+async def test_failed_host_snapshot_write_preserves_rollback_evidence():
+    manager = HostManager()
+    snapshots = {
+        manager.STATE_CACHE_KEY: SimpleNamespace(value=b"{}", revision=2),
+        "state_v10": SimpleNamespace(value=b"{}", revision=3),
+    }
+
+    def get_snapshot(key):
+        if key not in snapshots:
+            raise KeyNotFoundError
+        return snapshots[key]
+
+    manager._kv = SimpleNamespace(
+        get=AsyncMock(side_effect=get_snapshot),
+        put=AsyncMock(side_effect=TimeoutError),
+        delete=AsyncMock(side_effect=lambda key: snapshots.pop(key, None)),
+    )
+
+    await manager._persist_state()
+
+    assert not await manager._load_state_from_cache(check_legacy=True)
+
+
 @pytest.mark.parametrize(
     ("legacy_key", "legacy_revision", "rebuild"),
     [
