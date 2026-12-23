@@ -92,6 +92,23 @@ def test_on_startup_first_runs_before_existing_hooks(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.asyncio
+async def test_last_shutdown_hook_runs_after_hooks_added_during_startup(monkeypatch: pytest.MonkeyPatch):
+    from app import lifecycle
+
+    for name in ("startup_functions", "shutdown_functions", "last_shutdown_functions"):
+        monkeypatch.setattr(lifecycle, name, [])
+    ran = []
+    lifecycle.on_shutdown(lambda: ran.append("guard"), last=True)
+    lifecycle.on_startup(lambda: lifecycle.on_shutdown(lambda: ran.append("nodes")))
+    lifecycle.on_shutdown(lambda: ran.append("scheduler"))
+
+    async with lifecycle.lifespan(None):
+        assert ran == []
+
+    assert ran == ["scheduler", "nodes", "guard"]
+
+
+@pytest.mark.asyncio
 async def test_process_guard_is_noop_without_nats(monkeypatch: pytest.MonkeyPatch):
     from app.nats import process_registry
 

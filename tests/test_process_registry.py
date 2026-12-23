@@ -74,9 +74,9 @@ def test_older_version_loses():
     assert [(c.reason, c.self_loses) for c in conflicts] == [("version", False)]
 
 
-def test_unparsable_version_does_not_crash():
-    conflicts = find_conflicts(_info("me", version="dev-abc"), [_info("other", version="5.6.0")], NOW)
-    assert [c.reason for c in conflicts] == ["version"]
+@pytest.mark.parametrize(("mine", "other"), [("dev-abc", "5.6.0"), ("5.6.0", "dev-abc"), ("5.6", "5.6.0")])
+def test_unknown_or_equal_version_order_stops_nobody(mine, other):
+    assert find_conflicts(_info("me", version=mine), [_info("other", version=other)], NOW) == []
 
 
 def test_expired_self_and_unknown_role_entries_are_ignored():
@@ -210,7 +210,7 @@ async def test_startup_winner_gives_up_waiting_on_a_stuck_loser():
 
 
 @pytest.mark.asyncio
-async def test_heartbeat_loser_at_runtime_removes_entry_and_calls_on_lose():
+async def test_heartbeat_loser_at_runtime_keeps_its_entry_until_shutdown_ends():
     kv = MemoryCasKv()
     fake = FakeTime(kv)
     lost: list[str] = []
@@ -222,9 +222,15 @@ async def test_heartbeat_loser_at_runtime_removes_entry_and_calls_on_lose():
     await registry.check_startup()
     await _put(kv, _info("panel", "all-in-one"))
 
-    await registry.heartbeat_once()
+    assert await registry.heartbeat_once() is False
+    # A slow shutdown must not let the entry expire while work is still running.
+    fake.now += LEASE_SECONDS - 1
+    assert await registry.heartbeat_once() is False
+    fake.now += LEASE_SECONDS - 1
 
     assert len(lost) == 1 and "all-in-one" in lost[0]
+    assert "me" in {info.instance_id for info in await registry.list_live()}
+    await registry.deregister()
     assert await kv.keys() == [f"{KEY_PREFIX}panel"]
 
 

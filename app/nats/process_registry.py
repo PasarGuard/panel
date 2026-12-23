@@ -42,6 +42,8 @@ KEY_PREFIX = "process."
 LEASE_SECONDS = 15.0
 HEARTBEAT_INTERVAL = 5.0
 WAIT_POLL_INTERVAL = 1.0
+# Entries of killed processes are never deleted, so the bucket expires them.
+ENTRY_TTL_SECONDS = 60.0
 # A loser exits within one heartbeat; past this the winner stops waiting and starts anyway.
 MAX_WAIT_SECONDS = 2 * LEASE_SECONDS
 
@@ -116,11 +118,13 @@ def _duplicate_panels(me: ProcessInfo, other: ProcessInfo) -> bool:
     return me.workers <= 1 or other.workers <= 1
 
 
-def _is_older(version: str, other: str) -> bool:
+def _compare_versions(version: str, other: str) -> int:
+    """-1 if ``version`` is older, 1 if newer, 0 if equal or if the order is unknown."""
     try:
-        return Version(version) < Version(other)
+        a, b = Version(version), Version(other)
     except InvalidVersion:
-        return version < other
+        return 0
+    return (a > b) - (a < b)
 
 
 def find_conflicts(me: ProcessInfo, others: list[ProcessInfo], now: float) -> list[Conflict]:
@@ -138,8 +142,8 @@ def find_conflicts(me: ProcessInfo, others: list[ProcessInfo], now: float) -> li
         if _duplicate_panels(me, other):
             later = (me.started_at, me.group) > (other.started_at, other.group)
             conflicts.append(Conflict(other=other, reason="duplicate", self_loses=later))
-        if other.version != me.version:
-            conflicts.append(Conflict(other=other, reason="version", self_loses=_is_older(me.version, other.version)))
+        if order := _compare_versions(me.version, other.version):
+            conflicts.append(Conflict(other=other, reason="version", self_loses=order < 0))
     return conflicts
 
 
@@ -198,6 +202,7 @@ class ProcessRegistry:
         self._on_lose = on_lose
         self._clock = clock
         self._sleep = sleep
+        self._lost = False
 
     @property
     def _key(self) -> str:
@@ -278,12 +283,18 @@ class ProcessRegistry:
         logger.warning("Conflicting process did not stop within %ss; starting jobs anyway", int(MAX_WAIT_SECONDS))
 
     async def heartbeat_once(self) -> bool:
-        """Renew the entry; on a lost conflict remove it, call on_lose and return False."""
+        """Renew the entry; on the first lost conflict call on_lose. Return False once lost.
+
+        The entry stays, and stays renewed, until stop_process_guard removes it: the process
+        that takes over waits for that before it starts the work we are still finishing.
+        """
         me = await self.register()
+        if self._lost:
+            return False
         losing = [c for c in await self._conflicts(me) if c.self_loses]
         if not losing:
             return True
-        await self.deregister()
+        self._lost = True
         await self._on_lose(conflict_message(me, losing[0]))
         return False
 
@@ -291,8 +302,7 @@ class ProcessRegistry:
         while True:
             await self._sleep(HEARTBEAT_INTERVAL)
             try:
-                if not await self.heartbeat_once():
-                    return
+                await self.heartbeat_once()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -306,14 +316,12 @@ _heartbeat_task: asyncio.Task | None = None
 
 async def _stop_this_process(message: str) -> None:
     """Runtime loss: pause local jobs at once, then shut down through the normal SIGTERM path."""
-    global _heartbeat_task
     logger.error(message)
     if runtime_settings.role.runs_node or runtime_settings.role.runs_scheduler:
         from app.scheduler import scheduler
 
         if scheduler.running:
             scheduler.pause()
-    _heartbeat_task = None
     os.kill(os.getpid(), signal.SIGTERM)
 
 
@@ -326,7 +334,8 @@ async def start_process_guard() -> None:
         if _nc is None:
             return
         js = await get_jetstream_context(_nc)
-        kv = await get_or_create_kv_bucket(js, nats_settings.scheduler_leader_kv_bucket)
+        bucket = f"{nats_settings.scheduler_leader_kv_bucket}_processes"
+        kv = await get_or_create_kv_bucket(js, bucket, ttl=ENTRY_TTL_SECONDS)
         if kv is None:
             return
         group, started_at = _process_group()
@@ -358,7 +367,7 @@ async def start_process_guard() -> None:
 async def stop_process_guard() -> None:
     global _registry, _heartbeat_task
     task, _heartbeat_task = _heartbeat_task, None
-    if task is not None and task is not asyncio.current_task():
+    if task is not None:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task

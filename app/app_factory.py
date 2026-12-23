@@ -361,7 +361,8 @@ def create_app() -> FastAPI:
 
     # Runs before node connect and scheduler start so a conflicting process never polls nodes.
     on_startup(start_process_guard, first=True)
-    on_shutdown(stop_process_guard)
+    # Runs after all other work has stopped: another process may start its jobs once our entry is gone.
+    on_shutdown(stop_process_guard, last=True)
 
     app = FastAPI(
         title="PasarGuardAPI",
