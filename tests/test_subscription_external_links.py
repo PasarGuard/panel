@@ -192,7 +192,7 @@ HOSTS = {
         {"id": UUID},
     ),
     "shadowsocks": (
-        _host("shadowsocks", "tcp", TCPTransportConfig()),
+        _host("shadowsocks", "tcp", TCPTransportConfig(), method="aes-128-gcm"),
         {"method": "chacha20-ietf-poly1305", "password": "secret"},
     ),
     "shadowsocks-2022": (
@@ -204,7 +204,7 @@ HOSTS = {
             method="2022-blake3-aes-128-gcm",
             password="AAAAAAAAAAAAAAAAAAAAAA==",
         ),
-        {"method": "2022-blake3-aes-128-gcm", "password": "user"},
+        {"password": "user"},
     ),
 }
 

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.core.manager import core_manager
+from app.core.xray import XRayConfig
 from app.db import AsyncSession, GetDB
 from app.db.crud.node import (
     bulk_reset_node_usage,
@@ -72,7 +73,7 @@ from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
 from app.nats.node_rpc import node_nats_client
 from app.node import UserSyncPreemptedError, core_users, node_manager
-from app.node.bridge import FullSyncConflictError
+from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
 from app.node.manager_sync import publish_node_sync
 from app.node.nats_memory import clear_bridge_memory_for_node
@@ -451,6 +452,10 @@ class NodeOperation(BaseOperation):
                     # Skip; the next retry cycle will check again once it's done.
                     return
 
+        if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+            info = await pg_node.info()
+            require_inbound_shadowsocks_support(info.node_version if info else "")
+
         # Healthy attachments and in-flight starts do not need a user snapshot.
         # Resolve it only when the remote backend really needs to be started,
         # inside the node's full-sync fence: Start replaces the core's user set
@@ -567,6 +572,8 @@ class NodeOperation(BaseOperation):
         if not force_start:
             try:
                 if await pg_node.get_health() == Health.HEALTHY:
+                    if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+                        require_inbound_shadowsocks_support(await pg_node.node_version())
                     if old_status == NodeStatus.connected:
                         return None
                     node_version, core_version = await pg_node.get_versions()

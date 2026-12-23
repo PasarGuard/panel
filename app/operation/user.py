@@ -17,12 +17,10 @@ from app.db.crud.bulk import (
     BulkUserUpdateConflict,
     count_bulk_datalimit_targets,
     count_bulk_expire_targets,
-    count_bulk_proxy_targets,
     get_bulk_user_limit_targets,
     reset_all_users_data_usage,
     update_users_datalimit,
     update_users_expire,
-    update_users_proxy_settings,
 )
 from app.db.crud.hwid import get_user_hwid_count
 from app.db.crud.user import (
@@ -74,7 +72,6 @@ from app.models.user import (
     BulkUsersApplyTemplate,
     BulkUsersCreateResponse,
     BulkUsersFromTemplate,
-    BulkUsersProxy,
     BulkUsersSelection,
     BulkUsersSetOwner,
     CreateUserFromTemplate,
@@ -1723,16 +1720,6 @@ class UserOperation(BaseOperation):
         return user_args
 
     @staticmethod
-    def apply_settings(user_args: UserCreate | UserModify, template: UserTemplate) -> UserCreate | UserModify:
-        if template.extra_settings:
-            method = template.extra_settings.get("method", None)
-
-            if method is not None:
-                user_args.proxy_settings.shadowsocks.method = method
-
-        return user_args
-
-    @staticmethod
     def _apply_template_username_affixes(username: str, user_template: UserTemplate) -> str:
         return (
             f"{user_template.username_prefix if user_template.username_prefix else ''}"
@@ -1756,8 +1743,6 @@ class UserOperation(BaseOperation):
             new_user = UserCreate(**new_user_args, note=payload.note)
         except ValidationError as e:
             raise HTTPException(status_code=400, detail=self._format_validation_errors(e))
-
-        new_user = self.apply_settings(new_user, user_template)
 
         return new_user
 
@@ -1802,7 +1787,6 @@ class UserOperation(BaseOperation):
             error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
             await self.raise_error(message=error_messages, code=400)
 
-        modify_user = self.apply_settings(modify_user, user_template)
         await self._enforce_template_hwid_limit(db, admin, user_template)
         validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
 
@@ -1939,7 +1923,6 @@ class UserOperation(BaseOperation):
                 error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
                 await self.raise_error(message=error_messages, code=400)
 
-            modify_user = self.apply_settings(modify_user, user_template)
             validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
             prepared_updates.append((db_user, modify_user, validated_groups, original_status))
 
@@ -2067,19 +2050,6 @@ class UserOperation(BaseOperation):
             users, users_count = await update_users_datalimit(db, bulk_model, **constraints)
         except BulkUserUpdateConflict as exc:
             await self.raise_error(message=str(exc), code=409, db=db)
-        await sync_users(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
-
-    async def bulk_modify_proxy_settings(self, db: AsyncSession, bulk_model: BulkUsersProxy):
-        if bulk_model.method is None:
-            await self.raise_error(message="No supported proxy settings were provided", code=400, db=db)
-        if bulk_model.dry_run:
-            n = await count_bulk_proxy_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_users=n)
-        users, users_count = await update_users_proxy_settings(db, bulk_model)
         await sync_users(users)
 
         if self.operator_type in (OperatorType.API, OperatorType.WEB):

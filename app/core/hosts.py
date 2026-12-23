@@ -629,8 +629,11 @@ class HostManager:
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
     # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
-    # v9: native multiplex and client-only FinalMask projection.
-    STATE_CACHE_KEY = "state_v9"
+    # v9: rebuild prepared hosts with the default method for classic Shadowsocks.
+    # v10: rebuild prepared hosts for legacy Shadowsocks inbounds.
+    # v11: rebuild prepared hosts with native multiplex and client-only FinalMask projection.
+    STATE_CACHE_KEY = "state_v11"
+    LEGACY_STATE_CACHE_KEYS = ("state_v8", "state_v9", "state_v10")
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
@@ -664,11 +667,15 @@ class HostManager:
         }
         state_bytes = json.dumps(serializable_state).encode("utf-8")
         try:
+            # Keep evidence of rollback writes until the replacement snapshot is stored.
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
+            # Force older versions to load current hosts from the database on rollback.
+            for key in self.LEGACY_STATE_CACHE_KEYS:
+                await self._kv.delete(key)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
 
-    async def _load_state_from_cache(self) -> bool:
+    async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
             return False
 
@@ -676,6 +683,18 @@ class HostManager:
             entry = await self._kv.get(self.STATE_CACHE_KEY)
             if not entry or not entry.value:
                 return False
+
+            if check_legacy:
+                # JetStream revisions are ordered across keys in the same bucket.
+                for key in self.LEGACY_STATE_CACHE_KEYS:
+                    try:
+                        legacy_entry = await self._kv.get(key)
+                    except Exception as exc:
+                        if is_kv_miss(exc):
+                            continue
+                        raise
+                    if legacy_entry and (legacy_entry.revision or 0) > (entry.revision or 0):
+                        return False
 
             value = entry.value
             # Deserialize state using JSON
@@ -744,7 +763,7 @@ class HostManager:
         if self._nats_enabled:
             self._nc, self._js, self._kv = await setup_nats_kv(self.KV_BUCKET_NAME)
 
-        if await self._load_state_from_cache():
+        if await self._load_state_from_cache(check_legacy=True):
             return
 
         db_hosts = await get_hosts(db)
