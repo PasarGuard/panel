@@ -18,7 +18,7 @@ from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
 from app.operation import OperatorType
 from app.operation.node import NodeOperation
-from app.operation.node_enrollment import verify_legacy
+from app.operation.node_enrollment import connection_digest, verify_legacy
 from app.utils.logger import get_logger
 from config import nats_settings, runtime_settings
 
@@ -174,9 +174,7 @@ class NodeWorkerService(BaseRpcService):
         # Refresh from KV before connecting to avoid stale core cache races.
         await core_manager._reload_from_cache()
         async with GetDB() as db:
-            await self._node_operator.connect_single_node(
-                db, node_id, force_start=bool(data.get("force_start"))
-            )
+            await self._node_operator.connect_single_node(db, node_id, force_start=bool(data.get("force_start")))
 
     async def _connect_nodes_bulk(self, data: dict):
         node_ids = data.get("node_ids")
@@ -222,7 +220,10 @@ class NodeWorkerService(BaseRpcService):
     async def _verify_legacy_node(self, data: dict) -> dict:
         async with GetDB() as db:
             node = await get_node_by_id(db, data["node_id"], load_usage_logs=False)
-            return {"matched": bool(node and await verify_legacy(node, data["fingerprint"]))}
+            # The panel must get an answer about the settings it read, not about a concurrent edit.
+            if not node or connection_digest(node) != data["connection"]:
+                return {"matched": False}
+            return {"matched": await verify_legacy(node, data["fingerprint"])}
 
     async def _get_node_system_stats(self, data: dict) -> dict:
         node_id = data.get("node_id")

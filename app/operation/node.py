@@ -605,11 +605,12 @@ class NodeOperation(BaseOperation):
         is_mtproto = core.type == CoreType.mtproto
         NodeOperation._in_flight_connects.add(db_node.id)
 
+        warning = ""
         try:
             # The first maintenance check only warns: node traffic does not depend on it.
-            warning = ""
             if verify_maintenance and not await pg_node.check_connectivity():
                 warning = MAINTENANCE_WARNING
+                logger.warning(f'"{db_node.name}" node: {warning}')
             info = await NodeOperation._start_or_attach_node(
                 pg_node, db_node, core, users, type, force_start=force_start, stop_first=stop_first
             )
@@ -618,8 +619,6 @@ class NodeOperation(BaseOperation):
 
             log = logger.info if force_start or old_status != NodeStatus.connected else logger.debug
             log(f'Connected to "{db_node.name}" node v{info.node_version}, core run on v{info.core_version}')
-            if warning:
-                logger.warning(f'"{db_node.name}" node: {warning}')
 
             return {
                 "node_id": db_node.id,
@@ -639,7 +638,7 @@ class NodeOperation(BaseOperation):
                     return {
                         "node_id": db_node.id,
                         "status": NodeStatus.connected,
-                        "message": "",
+                        "message": warning,
                         "xray_version": attached.core_version,
                         "node_version": attached.node_version,
                         "old_status": old_status,
@@ -666,7 +665,7 @@ class NodeOperation(BaseOperation):
                     return {
                         "node_id": db_node.id,
                         "status": NodeStatus.connected,
-                        "message": "",
+                        "message": warning,
                         "xray_version": attached.core_version,
                         "node_version": attached.node_version,
                         "old_status": old_status,

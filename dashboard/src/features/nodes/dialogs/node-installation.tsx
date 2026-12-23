@@ -104,9 +104,15 @@ export function NodeInstallation({ cores, manual, done }: Props) {
           }}
         >
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="install">{t('enrollment.install')}</TabsTrigger>
-            <TabsTrigger value="paste">{t('enrollment.paste')}</TabsTrigger>
-            <TabsTrigger value="manual">{t('enrollment.manual')}</TabsTrigger>
+            <TabsTrigger value="install" disabled={busy}>
+              {t('enrollment.install')}
+            </TabsTrigger>
+            <TabsTrigger value="paste" disabled={busy}>
+              {t('enrollment.paste')}
+            </TabsTrigger>
+            <TabsTrigger value="manual" disabled={busy}>
+              {t('enrollment.manual')}
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       )}

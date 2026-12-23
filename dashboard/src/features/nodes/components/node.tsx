@@ -140,7 +140,9 @@ export default function Node({
                   {(node.status === 'error' || node.status === 'connected') && node.message ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <AlertCircle className={cn('h-3.5 w-3.5 shrink-0 cursor-help sm:h-4 sm:w-4', node.status === 'error' ? 'text-destructive' : 'text-amber-500')} />
+                        <button type="button" className="shrink-0 cursor-help" aria-label={node.message} onClick={event => event.stopPropagation()}>
+                          <AlertCircle className={cn('h-3.5 w-3.5 sm:h-4 sm:w-4', node.status === 'error' ? 'text-destructive' : 'text-amber-500')} />
+                        </button>
                       </TooltipTrigger>
                       <TooltipContent className="max-w-xs" side="top">
                         <p className="text-xs">{node.message}</p>

@@ -4,7 +4,6 @@ import hashlib
 import secrets
 import shlex
 import time
-from ipaddress import ip_address
 from uuid import uuid4
 
 from cryptography import x509
@@ -28,28 +27,20 @@ from app.utils.crypto import hash_api_key, verify_api_key
 from config import auth_settings, runtime_settings
 
 # Content-addressed pg-node.sh from PasarGuard/scripts. Release scripts before panel.
-INSTALLER_BLOB = "bbf1392dc981ee54f97fa48a71f49c7765acf258"
-INSTALLER_SHA256 = "ce398df8bd5055c0ec19f11708df410f40b081aa44cce019d0541c1c81036828"
+INSTALLER_BLOB = "9436810dd8f8d4a55325024e722838b2bff97a77"
+INSTALLER_SHA256 = "0d06217589f85dce6e84d5b9e5463b328e96558e84ce11066b4206ba5de91730"
 
 
 def install_command(settings: Invitation, invitation_id: str, secret: str, progress: str) -> str:
-    host = settings.address
-    try:
-        ip_address(host)
-        san = "IP:" + host
-    except ValueError:
-        san = "DNS:" + host
     options = [
         "install",
         "-y",
         "--self-signed",
-        "--san-entries",
-        san,
         "--service-port",
         str(settings.port),
         "--use-" + settings.connection_type.value,
         "--enroll",
-        host,
+        settings.address,
     ]
     if settings.api_port:
         options.extend(["--install-service", "--api-port", str(settings.api_port)])
@@ -197,7 +188,17 @@ class EnrollmentOperation(NodeOperation):
             await self.raise_error("Connection does not match the reserved endpoint", 409, db)
         data = NodeCreate.model_validate(row.settings | fields)
         await self.get_validated_core_config(db, data.core_config_id)
-        if await db.scalar(select(Node.id).where(Node.address == data.address, Node.port == data.port)):
+        # An expired invitation may have lost its endpoint to a newer one. Take it back
+        # before the node lookup, so only one of them can register the endpoint.
+        row.reservation = reservation_for(data.address, data.port)
+        try:
+            await db.flush()
+        except IntegrityError:
+            await self.raise_error("There is already a pending installation for this endpoint", 409, db)
+        # A locking read, because MySQL would otherwise answer from the snapshot taken before the flush.
+        if await db.scalar(
+            select(Node.id).where(Node.address == data.address, Node.port == data.port).limit(1).with_for_update()
+        ):
             await self.raise_error("Endpoint already registered", 409, db)
         row.receipt = digest
         row.updated = int(time.time())
@@ -235,11 +236,26 @@ class EnrollmentOperation(NodeOperation):
                 .limit(1)
             )
             if previous:
-                if (
+                changed = (
                     previous.settings["name"] != request.name
                     or previous.settings["core_config_id"] != request.core_config_id
-                ):
-                    await self.raise_error("Use the original installation name and core for this endpoint", 409, db)
+                )
+                if not previous.node_id:
+                    # The dashboard does not send keep_alive. Only an explicit value can conflict.
+                    changed |= (
+                        "keep_alive" in request.model_fields_set
+                        and previous.settings["keep_alive"] != request.keep_alive
+                    )
+                    if previous.expires <= time.time():
+                        changed |= endpoint(previous.settings) != endpoint(settings.model_dump(mode="json"))
+                        if changed:
+                            # Issuing a new invitation releases this expired reservation.
+                            previous = None
+                if previous and changed:
+                    await self.raise_error(
+                        "Use the original installation name, core and keep-alive for this endpoint", 409, db
+                    )
+            if previous:
                 invitation_id = previous.id
             else:
                 invitation_id = (await self.issue(db, settings, admin)).id
@@ -250,7 +266,7 @@ class EnrollmentOperation(NodeOperation):
         node = await self.get_validated_node(db, node_id)
         if node.certificate_sha256 or not node.server_ca:
             await self.raise_error("Select a legacy PEM node", 409)
-        signature = NodeManager._connection_signature(node)
+        signature = connection_digest(node)
         try:
             fingerprint = legacy_fingerprint(node.server_ca)
         except ValueError, InvalidSignature, UnsupportedAlgorithm:
@@ -260,7 +276,8 @@ class EnrollmentOperation(NodeOperation):
                 matched = await verify_legacy(node, fingerprint)
             else:
                 result = await node_nats_client.request(
-                    "verify_legacy_node", {"node_id": node_id, "fingerprint": fingerprint}
+                    "verify_legacy_node",
+                    {"node_id": node_id, "fingerprint": fingerprint, "connection": signature},
                 )
                 matched = result["matched"]
         except Exception:
@@ -269,9 +286,13 @@ class EnrollmentOperation(NodeOperation):
             await self.raise_error("Could not verify the saved certificate on all enabled ports. PEM unchanged.", 409)
         await begin_immediate_if_sqlite(db)
         current = await db.get(Node, node_id, populate_existing=True, with_for_update=True)
-        if not current or signature != NodeManager._connection_signature(current):
+        if not current or signature != connection_digest(current):
             await self.raise_error("Node changed during verification", 409, db)
         await self.modify_node(db, node_id, NodeModify(server_ca="", certificate_sha256=fingerprint), admin)
+
+
+def connection_digest(node):
+    return hashlib.sha256(repr(NodeManager._connection_signature(node)).encode()).hexdigest()
 
 
 def legacy_fingerprint(pem):
