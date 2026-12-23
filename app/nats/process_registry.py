@@ -128,6 +128,7 @@ def _compare_versions(version: str, other: str) -> int:
 
 
 def find_conflicts(me: ProcessInfo, others: list[ProcessInfo], now: float) -> list[Conflict]:
+    """At most one conflict per process: the first rule that applies decides, so both sides never stop."""
     conflicts: list[Conflict] = []
     my_role = Role(me.role)
     for other in others:
@@ -139,11 +140,11 @@ def find_conflicts(me: ProcessInfo, others: list[ProcessInfo], now: float) -> li
             other_role = None
         if other_role is not None and _roles_overlap(my_role, other_role):
             conflicts.append(Conflict(other=other, reason="role", self_loses=my_role.is_deprecated))
-        if _duplicate_panels(me, other):
+        elif order := _compare_versions(me.version, other.version):
+            conflicts.append(Conflict(other=other, reason="version", self_loses=order < 0))
+        elif _duplicate_panels(me, other):
             later = (me.started_at, me.group) > (other.started_at, other.group)
             conflicts.append(Conflict(other=other, reason="duplicate", self_loses=later))
-        if order := _compare_versions(me.version, other.version):
-            conflicts.append(Conflict(other=other, reason="version", self_loses=order < 0))
     return conflicts
 
 
@@ -247,16 +248,34 @@ class ProcessRegistry:
     async def _wait_until_gone(self, instance_ids: set[str], timeout: float) -> bool:
         """Keep our entry fresh and poll until none of ``instance_ids`` is live; False on timeout."""
         deadline = self._clock() + timeout
-        while self._clock() < deadline:
-            await self._sleep(WAIT_POLL_INTERVAL)
-            await self.register()
-            live = {info.instance_id for info in await self.list_live()}
+        while (remaining := deadline - self._clock()) > 0:
+            await self._sleep(min(WAIT_POLL_INTERVAL, remaining))
+            try:
+                async with asyncio.timeout(remaining):
+                    await self.register()
+                    live = {info.instance_id for info in await self.list_live()}
+            except TimeoutError:
+                return False
             if not instance_ids & live:
                 return True
         return False
 
     async def check_startup(self) -> None:
         """Register; raise RoleConflictError if this process must stop, else wait for the losers to leave."""
+        deadline = self._clock() + MAX_WAIT_SECONDS
+        while conflicts := await self._yield_or_list_conflicts():
+            for conflict in conflicts:
+                logger.warning("Waiting before starting jobs: %s", conflict_message(self._me(), conflict))
+            if not await self._wait_until_gone({c.other.instance_id for c in conflicts}, deadline - self._clock()):
+                logger.warning(
+                    "Conflicting process did not stop within %ss; starting jobs anyway", int(MAX_WAIT_SECONDS)
+                )
+                return
+            # Look again: another process may have registered while we waited.
+            logger.info("Conflicting process stopped")
+
+    async def _yield_or_list_conflicts(self) -> list[Conflict]:
+        """Register; raise RoleConflictError if this process must stop, else return the conflicts it wins."""
         me = await self.register()
         conflicts = await self._conflicts(me)
         losing = [c for c in conflicts if c.self_loses]
@@ -272,15 +291,7 @@ class ProcessRegistry:
         if losing:
             await self.deregister()
             raise RoleConflictError(conflict_message(me, losing[0]))
-        if not conflicts:
-            return
-
-        for conflict in conflicts:
-            logger.warning("Waiting before starting jobs: %s", conflict_message(me, conflict))
-        if await self._wait_until_gone({c.other.instance_id for c in conflicts}, MAX_WAIT_SECONDS):
-            logger.info("Conflicting process stopped; starting jobs")
-            return
-        logger.warning("Conflicting process did not stop within %ss; starting jobs anyway", int(MAX_WAIT_SECONDS))
+        return conflicts
 
     async def heartbeat_once(self) -> bool:
         """Renew the entry; on the first lost conflict call on_lose. Return False once lost.

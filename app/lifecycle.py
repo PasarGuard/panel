@@ -53,5 +53,9 @@ async def lifespan(app):
         await _invoke(func, app)
     yield
 
-    for func in [*shutdown_functions, *last_shutdown_functions]:
-        await _invoke(func, app)
+    try:
+        for func in shutdown_functions:
+            await _invoke(func, app)
+    finally:
+        for func in last_shutdown_functions:
+            await _invoke(func, app)

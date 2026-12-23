@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.nats import is_multi_worker, require_nats_if_multiworker
@@ -107,6 +109,15 @@ async def test_last_shutdown_hook_runs_after_hooks_added_during_startup(monkeypa
 
     assert ran == ["scheduler", "nodes", "guard"]
 
+    def _fails():
+        raise ValueError("shutdown failed")
+
+    lifecycle.on_shutdown(_fails)
+    with pytest.raises(ValueError, match="shutdown failed"):
+        async with lifecycle.lifespan(None):
+            ran.clear()
+    assert ran[-1] == "guard"
+
 
 @pytest.mark.asyncio
 async def test_process_guard_is_noop_without_nats(monkeypatch: pytest.MonkeyPatch):
@@ -114,9 +125,8 @@ async def test_process_guard_is_noop_without_nats(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr("app.nats.nats_settings.enabled", False)
 
-    async def _should_not_connect():
-        raise AssertionError("should not open NATS without NATS_ENABLED")
-
-    monkeypatch.setattr(process_registry, "create_nats_client", _should_not_connect)
+    connect = AsyncMock()
+    monkeypatch.setattr(process_registry, "create_nats_client", connect)
     await process_registry.start_process_guard()
     await process_registry.stop_process_guard()
+    connect.assert_not_called()

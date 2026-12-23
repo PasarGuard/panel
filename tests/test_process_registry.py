@@ -299,3 +299,50 @@ async def test_startup_second_all_in_one_container_raises_while_first_is_alive()
         await registry.check_startup()
 
     assert await kv.keys() == [f"{KEY_PREFIX}first"]
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("other_role", ["all-in-one", "node", "scheduler", "backend"])
+@pytest.mark.parametrize("other_version", ["5.5.0", "5.6.0", "5.7.0"])
+@pytest.mark.parametrize("other_started", [NOW - 500, NOW - 5])
+def test_two_processes_never_both_stop(workers, other_role, other_version, other_started):
+    me = _info("me", group="box-a", workers=workers)
+    other = _info("other", other_role, other_version, group="box-b", workers=workers, started_at=other_started)
+    mine, theirs = find_conflicts(me, [other], NOW), find_conflicts(other, [me], NOW)
+    assert len(mine) == len(theirs) <= 1
+    if mine:
+        assert mine[0].self_loses is not theirs[0].self_loses
+
+
+@pytest.mark.asyncio
+async def test_startup_rechecks_processes_that_registered_during_the_wait():
+    kv = MemoryCasKv()
+
+    async def _worker_leaves_and_newer_backend_joins(fake: FakeTime):
+        if fake.sleeps == 1:
+            await _put(kv, _info("newer", "backend", version="5.7.0", expires_at=NOW + 60))
+            await kv.delete(f"{KEY_PREFIX}worker")
+
+    fake = FakeTime(kv, on_sleep=_worker_leaves_and_newer_backend_joins)
+    await _put(kv, _info("worker", "node"))
+
+    with pytest.raises(RoleConflictError, match="v5.7.0"):
+        await _registry(kv, fake).check_startup()
+
+
+@pytest.mark.asyncio
+async def test_startup_wait_is_bounded_when_the_kv_hangs(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr("app.nats.process_registry.MAX_WAIT_SECONDS", 0.05)
+    kv = MemoryCasKv()
+    fake = FakeTime(kv)
+    await _put(kv, _info("worker", "node"))
+    registry = _registry(kv, fake)
+
+    async def _hang(_seconds):
+        monkeypatch.setattr(registry, "register", lambda: asyncio.sleep(3600))
+
+    registry._sleep = _hang
+    async with asyncio.timeout(5):
+        await registry.check_startup()
