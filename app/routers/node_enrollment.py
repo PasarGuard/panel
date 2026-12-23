@@ -14,17 +14,18 @@ router = APIRouter(prefix="/api/node-enrollments", tags=["Node"])
 operator = EnrollmentOperation(OperatorType.API)
 Database = Annotated[AsyncSession, Depends(get_db)]
 Creator = Annotated[AdminDetails, Depends(require_permission("nodes", "create"))]
+# An install command outlives a revoked API key, so keys can neither issue installations nor act on them.
+SESSION_ONLY = [Depends(get_current_session)]
 Credential = Annotated[str | None, Depends(oauth2_scheme)]
 
 
-# The command keeps working for 30 minutes, so an API key that may be revoked meanwhile cannot issue one.
-@router.post("", dependencies=[Depends(get_current_session)])
+@router.post("", dependencies=SESSION_ONLY)
 async def issue_node_installation(request: Invitation, admin: Creator, db: Database, response: Response) -> Issued:
     response.headers["Cache-Control"] = "no-store"
     return await operator.issue(db, request, admin)
 
 
-@router.post("/import")
+@router.post("/import", dependencies=SESSION_ONLY)
 async def import_node_connection(request: ImportConnection, admin: Creator, db: Database) -> EnrollmentState:
     return await operator.import_connection(db, request, admin)
 
@@ -36,7 +37,7 @@ async def pin_existing_node(
     await operator.pin_legacy(db, node_id, admin)
 
 
-@router.get("/{invitation_id}")
+@router.get("/{invitation_id}", dependencies=SESSION_ONLY)
 async def get_node_installation(
     invitation_id: str, admin: Creator, db: Database, response: Response
 ) -> EnrollmentState:
@@ -44,7 +45,7 @@ async def get_node_installation(
     return await operator.state(db, invitation_id, admin)
 
 
-@router.delete("/{invitation_id}", status_code=204)
+@router.delete("/{invitation_id}", status_code=204, dependencies=SESSION_ONLY)
 async def cancel_node_installation(invitation_id: str, admin: Creator, db: Database):
     await operator.cancel(db, invitation_id, admin)
 

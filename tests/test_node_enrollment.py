@@ -170,8 +170,15 @@ async def test_installer_http_and_paste_after_dialog_reopen(tmp_path, monkeypatc
         assert (await client.post(path, json=settings)).status_code == 401
         admin = AdminDetails(username="owner", role=AdminRoleData(id=1, name="owners", is_owner=True))
         app.dependency_overrides[get_current] = lambda: admin
-        # An authorized API key is not enough to issue an installation command.
-        assert (await client.post(path, json=settings)).status_code == 401
+        # An authorized API key can neither issue an installation nor act on one.
+        key_import = {"name": "east", "core_config_id": 1, "connection": CASES[0][-1]}
+        for method, url, body in (
+            ("POST", path, settings),
+            ("POST", path + "/import", key_import),
+            ("GET", path + "/abc", None),
+            ("DELETE", path + "/abc", None),
+        ):
+            assert (await client.request(method, url, json=body)).status_code == 401
         app.dependency_overrides[get_current_session] = lambda: admin
         invite = (await client.post(path, json=settings)).json()
         endpoint = path + "/" + invite["id"]
@@ -444,3 +451,39 @@ async def test_worker_refuses_to_verify_changed_settings(monkeypatch):
         monkeypatch.setattr(worker, "get_node_by_id", AsyncMock(return_value=current))
         assert await worker.NodeWorkerService()._verify_legacy_node(request) == {"matched": matched}
     verify.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_deleted_node_can_be_imported_again(tmp_path, monkeypatch, bulk):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.db.crud.node import remove_node, remove_nodes
+    from app.db.models import Base, CoreConfig, Node
+    from app.models.admin import AdminDetails
+    from app.models.node_enrollment import ImportConnection
+    from app.operation import OperatorType
+    from app.operation.node_enrollment import EnrollmentOperation
+
+    # SQLite does not enforce the foreign key, so the receipt must be deleted explicitly.
+    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "again.db"))
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    op = EnrollmentOperation(OperatorType.API)
+    monkeypatch.setattr(op, "activate_created_node", AsyncMock())
+    admin = AdminDetails(username="owner")
+    request = ImportConnection(name="again", core_config_id=1, connection=CASES[0][-1])
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        db.add(CoreConfig(name="base", config={}))
+        await db.commit()
+        first = await op.import_connection(db, request, admin)
+        if bulk:
+            await remove_nodes(db, [first.node_id])
+        else:
+            await remove_node(db, await db.get(Node, first.node_id))
+        second = await op.import_connection(db, request, admin)
+        assert (await db.scalars(select(Node.id))).all() == [second.node_id]
+    await engine.dispose()
