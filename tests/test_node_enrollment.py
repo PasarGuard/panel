@@ -142,7 +142,7 @@ async def test_installer_http_and_paste_after_dialog_reopen(tmp_path, monkeypatc
     from app.db import get_db
     from app.db.models import Base, CoreConfig
     from app.models.admin import AdminDetails, AdminRoleData
-    from app.routers.authentication import get_current
+    from app.routers.authentication import get_current, get_current_session
     from app.routers.node_enrollment import operator, router
     from config import auth_settings
 
@@ -170,6 +170,9 @@ async def test_installer_http_and_paste_after_dialog_reopen(tmp_path, monkeypatc
         assert (await client.post(path, json=settings)).status_code == 401
         admin = AdminDetails(username="owner", role=AdminRoleData(id=1, name="owners", is_owner=True))
         app.dependency_overrides[get_current] = lambda: admin
+        # An authorized API key is not enough to issue an installation command.
+        assert (await client.post(path, json=settings)).status_code == 401
+        app.dependency_overrides[get_current_session] = lambda: admin
         invite = (await client.post(path, json=settings)).json()
         endpoint = path + "/" + invite["id"]
         token, progress = invite["command"].splitlines()[2:4]
@@ -421,7 +424,17 @@ async def test_worker_refuses_to_verify_changed_settings(monkeypatch):
     from app.operation.node_enrollment import connection_digest
 
     fields = dict.fromkeys(
-        ["connection_type", "port", "api_port", "server_ca", "certificate_sha256", "api_key", "default_timeout", "internal_timeout", "proxy_url"]
+        [
+            "connection_type",
+            "port",
+            "api_port",
+            "server_ca",
+            "certificate_sha256",
+            "api_key",
+            "default_timeout",
+            "internal_timeout",
+            "proxy_url",
+        ]
     )
     seen, edited = SimpleNamespace(address="a", **fields), SimpleNamespace(address="b", **fields)
     verify = AsyncMock(return_value=True)

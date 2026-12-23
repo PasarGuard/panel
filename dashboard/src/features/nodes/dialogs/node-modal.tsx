@@ -316,7 +316,14 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
     }
   }, [currentNode?.status, currentNode?.message])
 
+  const saving = addNodeMutation.isPending || modifyNodeMutation.isPending
+  // Saving would restore the old PEM, and a late result would close another node's dialog.
+  const changeOpen = (open: boolean) => {
+    if (!pinning) onOpenChange(open)
+  }
+
   const onSubmit = async (values: NodeFormValues) => {
+    if (pinning) return
     try {
       const keepAliveUnit = values.keep_alive_unit ?? 'seconds'
       const keepAliveInSeconds = keepAliveUnit === 'minutes' ? values.keep_alive * 60 : keepAliveUnit === 'hours' ? values.keep_alive * 3600 : values.keep_alive
@@ -405,7 +412,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
     )
 
   return (
-    <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
+    <Dialog open={isDialogOpen} onOpenChange={changeOpen}>
       <DialogContent className="h-full max-w-full focus:outline-none sm:h-auto sm:max-w-[640px]" onOpenAutoFocus={e => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -638,7 +645,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                             variant="outline"
                             size="sm"
                             className="mt-2"
-                            disabled={pinning || form.formState.isDirty}
+                            disabled={pinning || saving || form.formState.isDirty}
                             onClick={async () => {
                               setPinning(true)
                               try {
@@ -1265,15 +1272,10 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
               </div>
             </div>
             <DialogFooter className="lg:pt-3">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={addNodeMutation.isPending || modifyNodeMutation.isPending}>
+              <Button type="button" variant="outline" onClick={() => changeOpen(false)} disabled={saving || pinning}>
                 {t('cancel')}
               </Button>
-              <LoaderButton
-                type="submit"
-                disabled={addNodeMutation.isPending || modifyNodeMutation.isPending}
-                isLoading={addNodeMutation.isPending || modifyNodeMutation.isPending}
-                loadingText={editingNode ? t('modifying') : t('creating')}
-              >
+              <LoaderButton type="submit" disabled={saving || pinning} isLoading={saving} loadingText={editingNode ? t('modifying') : t('creating')}>
                 {editingNode ? t('modify') : t('create')}
               </LoaderButton>
             </DialogFooter>

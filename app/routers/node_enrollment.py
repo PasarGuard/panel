@@ -8,7 +8,7 @@ from app.models.admin import AdminDetails
 from app.models.node_enrollment import EnrollmentState, ImportConnection, Invitation, Issued
 from app.operation import OperatorType
 from app.operation.node_enrollment import EnrollmentOperation
-from app.routers.authentication import oauth2_scheme, require_permission
+from app.routers.authentication import get_current_session, oauth2_scheme, require_permission
 
 router = APIRouter(prefix="/api/node-enrollments", tags=["Node"])
 operator = EnrollmentOperation(OperatorType.API)
@@ -17,7 +17,8 @@ Creator = Annotated[AdminDetails, Depends(require_permission("nodes", "create"))
 Credential = Annotated[str | None, Depends(oauth2_scheme)]
 
 
-@router.post("")
+# The command keeps working for 30 minutes, so an API key that may be revoked meanwhile cannot issue one.
+@router.post("", dependencies=[Depends(get_current_session)])
 async def issue_node_installation(request: Invitation, admin: Creator, db: Database, response: Response) -> Issued:
     response.headers["Cache-Control"] = "no-store"
     return await operator.issue(db, request, admin)
