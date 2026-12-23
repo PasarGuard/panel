@@ -486,7 +486,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
         </div>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col" inert={pinning}>
             <div
               className={cn(
                 '-mr-2 overflow-y-auto px-1 pr-2 sm:-mr-4 sm:px-2 sm:pr-4',
