@@ -81,7 +81,7 @@ const DialogContent = React.forwardRef<
 
   if (isDrawer) {
     return (
-      <DrawerContent ref={ref} dir={dir ?? languageDir} className="pb-[env(safe-area-inset-bottom)]" showHandle={showDragHandle} {...props}>
+      <DrawerContent ref={ref} dir={dir ?? languageDir} className="bottom-0! h-auto! pb-[env(safe-area-inset-bottom)]" showHandle={showDragHandle} {...props}>
         <div
           className={cn(
             'relative grid min-h-0 w-full gap-3 overflow-y-auto overscroll-contain p-4 pt-2 sm:p-6 sm:pt-2 [&:has([data-slot=drawer-footer])>[data-dialog-close]]:hidden',
