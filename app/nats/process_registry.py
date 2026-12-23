@@ -42,6 +42,8 @@ KEY_PREFIX = "process."
 LEASE_SECONDS = 15.0
 HEARTBEAT_INTERVAL = 5.0
 WAIT_POLL_INTERVAL = 1.0
+# Fixed instead of the time left, so a healthy but late poll is not taken for a failure.
+KV_POLL_TIMEOUT = 5.0
 # Entries of killed processes are never deleted, so the bucket expires them.
 ENTRY_TTL_SECONDS = 60.0
 # A loser exits within one heartbeat; past this the winner stops waiting and starts anyway.
@@ -250,12 +252,10 @@ class ProcessRegistry:
         deadline = self._clock() + timeout
         while (remaining := deadline - self._clock()) > 0:
             await self._sleep(min(WAIT_POLL_INTERVAL, remaining))
-            try:
-                async with asyncio.timeout(remaining):
-                    await self.register()
-                    live = {info.instance_id for info in await self.list_live()}
-            except TimeoutError:
-                return False
+            # A timeout says nothing about the other process, so it counts as an unavailable registry.
+            async with asyncio.timeout(KV_POLL_TIMEOUT):
+                await self.register()
+                live = {info.instance_id for info in await self.list_live()}
             if not instance_ids & live:
                 return True
         return False
@@ -263,7 +263,7 @@ class ProcessRegistry:
     async def check_startup(self) -> None:
         """Register; raise RoleConflictError if this process must stop, else wait for the losers to leave."""
         deadline = self._clock() + MAX_WAIT_SECONDS
-        while conflicts := await self._yield_or_list_conflicts():
+        while conflicts := await self._yield_or_list_conflicts(deadline):
             for conflict in conflicts:
                 logger.warning("Waiting before starting jobs: %s", conflict_message(self._me(), conflict))
             if not await self._wait_until_gone({c.other.instance_id for c in conflicts}, deadline - self._clock()):
@@ -274,7 +274,7 @@ class ProcessRegistry:
             # Look again: another process may have registered while we waited.
             logger.info("Conflicting process stopped")
 
-    async def _yield_or_list_conflicts(self) -> list[Conflict]:
+    async def _yield_or_list_conflicts(self, deadline: float) -> list[Conflict]:
         """Register; raise RoleConflictError if this process must stop, else return the conflicts it wins."""
         me = await self.register()
         conflicts = await self._conflicts(me)
@@ -283,7 +283,8 @@ class ProcessRegistry:
         # previous life: its entry stops being renewed and expires within one lease.
         only_duplicates = bool(losing) and all(c.reason == "duplicate" for c in losing)
         if only_duplicates and await self._wait_until_gone(
-            {c.other.instance_id for c in losing}, LEASE_SECONDS + HEARTBEAT_INTERVAL
+            {c.other.instance_id for c in losing},
+            min(LEASE_SECONDS + HEARTBEAT_INTERVAL, deadline - self._clock()),
         ):
             me = await self.register()
             conflicts = await self._conflicts(me)

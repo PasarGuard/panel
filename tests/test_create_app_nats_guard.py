@@ -110,13 +110,20 @@ async def test_last_shutdown_hook_runs_after_hooks_added_during_startup(monkeypa
     assert ran == ["scheduler", "nodes", "guard"]
 
     def _fails():
-        raise ValueError("shutdown failed")
+        raise ValueError("hook failed")
 
     lifecycle.on_shutdown(_fails)
-    with pytest.raises(ValueError, match="shutdown failed"):
+    with pytest.raises(ValueError, match="hook failed"):
         async with lifecycle.lifespan(None):
             ran.clear()
     assert ran[-1] == "guard"
+
+    ran.clear()
+    lifecycle.on_startup(_fails)
+    with pytest.raises(ValueError, match="hook failed"):
+        async with lifecycle.lifespan(None):
+            raise AssertionError("must not start")
+    assert ran == ["guard"]
 
 
 @pytest.mark.asyncio

@@ -331,18 +331,21 @@ async def test_startup_rechecks_processes_that_registered_during_the_wait():
 
 
 @pytest.mark.asyncio
-async def test_startup_wait_is_bounded_when_the_kv_hangs(monkeypatch):
+async def test_hanging_kv_is_an_error_not_a_conflict(monkeypatch):
     import asyncio
 
-    monkeypatch.setattr("app.nats.process_registry.MAX_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr("app.nats.process_registry.KV_POLL_TIMEOUT", 0.05)
     kv = MemoryCasKv()
     fake = FakeTime(kv)
-    await _put(kv, _info("worker", "node"))
-    registry = _registry(kv, fake)
+    # Even a conflict this process would lose must not be confirmed by a timeout.
+    await _put(kv, _info("previous", group="old-life", started_at=NOW - 500))
+    registry = _registry(kv, fake, started_at=NOW)
 
     async def _hang(_seconds):
         monkeypatch.setattr(registry, "register", lambda: asyncio.sleep(3600))
 
     registry._sleep = _hang
+    # start_process_guard treats this like any unavailable KV: it warns and starts.
     async with asyncio.timeout(5):
-        await registry.check_startup()
+        with pytest.raises(TimeoutError):
+            await registry.check_startup()

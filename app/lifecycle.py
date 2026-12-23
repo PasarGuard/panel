@@ -49,11 +49,12 @@ async def _invoke(func, app):
 
 @asynccontextmanager
 async def lifespan(app):
-    for func in startup_functions:
-        await _invoke(func, app)
-    yield
-
+    # The last hooks also run after a failed startup, so they must not depend on a complete one.
     try:
+        for func in startup_functions:
+            await _invoke(func, app)
+        yield
+
         for func in shutdown_functions:
             await _invoke(func, app)
     finally:
