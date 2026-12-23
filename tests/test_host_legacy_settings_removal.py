@@ -14,7 +14,7 @@ from app.models.host import BaseHost, CreateHost
 
 async def test_persist_host_state_invalidates_snapshots_used_on_rollback():
     manager = HostManager()
-    snapshots = {"state_v8": b'{"1": {}}', "state_v9": b'{"1": {}}'}
+    snapshots = {key: b'{"1": {}}' for key in ("state_v8", "state_v9", "state_v10")}
     manager._kv = SimpleNamespace(
         put=AsyncMock(side_effect=snapshots.__setitem__),
         delete=AsyncMock(side_effect=snapshots.pop),

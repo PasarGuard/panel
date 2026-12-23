@@ -1,0 +1,45 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { importRawToProfile, profileToPersistedConfig, validateProfileForPersist } from './xray-adapter'
+import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
+
+test('v26.11.9 settings migrate on import and survive subsequent edits', () => {
+  const raw = {
+    ...DEFAULT_XRAY_CORE_CONFIG,
+    outbounds: [
+      {
+        protocol: 'vless',
+        tag: 'PROXY',
+        mux: { enabled: true, concurrency: 8 },
+        settings: {
+          vnext: [{ address: 'example.com', port: 443, users: [{ id: '11111111-1111-4111-8111-111111111111', encryption: 'none' }] }],
+        },
+      },
+      { protocol: 'freedom', tag: 'DIRECT', settings: { finalRules: [{ action: 'block', blockDelay: 0 }] } },
+      { protocol: 'blackhole', tag: 'BLOCK', settings: { response: { type: 'http' } } },
+    ],
+  }
+  const { profile } = importRawToProfile(raw)
+  assert.equal(validateProfileForPersist(profile).ok, true)
+  const compiled = profileToPersistedConfig(profile)
+  const rows = compiled.outbounds as Record<string, unknown>[]
+  assert.equal('mux' in rows[0], false)
+  assert.deepEqual(rows[0].settings, {
+    address: 'example.com',
+    port: 443,
+    id: '11111111-1111-4111-8111-111111111111',
+    encryption: 'none',
+    multiplex: { maxInnerConns: 128, xudpMaxInnerConns: 0, xudpProxyUDP443: 'reject' },
+  })
+  assert.deepEqual(rows[1].settings, { firewall: [{ action: 'block', delay: 0 }] })
+  assert.deepEqual(rows[2].settings, { firewall: [{ action: 'block', delay: 0, logLevel: 'none', reply: { type: 'http' } }] })
+  assert.deepEqual(profileToPersistedConfig(importRawToProfile(compiled).profile), compiled)
+})
+
+test('legacy reverse and ambiguous legacy endpoints block persistence', () => {
+  for (const raw of [
+    { ...DEFAULT_XRAY_CORE_CONFIG, reverse: { portals: [] } },
+    { ...DEFAULT_XRAY_CORE_CONFIG, outbounds: [{ protocol: 'http', tag: 'DIRECT', settings: { servers: [{}, {}] } }] },
+  ])
+    assert.equal(validateProfileForPersist(importRawToProfile(raw).profile).ok, false)
+})

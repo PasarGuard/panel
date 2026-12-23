@@ -171,20 +171,8 @@ class Admin(Base, CreatedAtUTCMixin):
         return self.reseted_usage + self.used_traffic
 
     @property
-    def users_sync_blocked(self) -> bool:
-        """True when this admin's users should NOT be synced to nodes."""
-        return (self.status == AdminStatus.limited and self.role.disconnect_users_when_limited) or (
-            self.status == AdminStatus.disabled and self.role.disconnect_users_when_disabled
-        )
-
-    @property
     def total_users(self) -> int:
         return len(self.users)
-
-    @property
-    def has_api_keys(self) -> bool:
-        """True when the admin owns at least one API key."""
-        return len(self.api_keys) > 0
 
 
 class AdminPasskey(Base, IdMixin):
@@ -329,10 +317,6 @@ class User(Base, CreatedAtUTCMixin):
     @property
     def lifetime_used_traffic(self) -> int:
         return self.reseted_usage + self.used_traffic
-
-    @property
-    def last_traffic_reset_time(self):
-        return self.usage_logs[-1].reset_at if self.usage_logs else self.created_at
 
     async def inbounds(self) -> list[str]:
         """Returns a flat list of all included inbound tags for enabled groups."""
@@ -1087,13 +1071,17 @@ class APIKey(Base, CreatedAtUTCMixin):
         return and_(cls.max_requests.isnot(None), cls.max_requests > 0, cls.request_count >= cls.max_requests)
 
     @property
-    def is_usable(self) -> bool:
-        """False if the key is disabled, its admin is missing/disabled, has expired, or hit its request limit."""
+    def is_active_credential(self) -> bool:
+        """Check revocation and expiry separately from admission of new requests."""
         if self.status == APIKeyStatus.disabled:
             return False
         if self.admin is None or self.admin.status == AdminStatus.disabled:
             return False
-        return not (self.is_expired or self.is_limited)
+        return not self.is_expired
+
+    @property
+    def is_usable(self) -> bool:
+        return self.is_active_credential and not self.is_limited
 
 
 class TempKey(Base):

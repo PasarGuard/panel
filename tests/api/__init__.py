@@ -87,7 +87,9 @@ def run_migrations_sync():
             if isinstance(logger, logging.Logger)
         }
         try:
-            with create_engine(sync_db_url).begin() as connection:
+            # Alembic owns the transaction boundaries, including PostgreSQL's
+            # autocommit blocks for CREATE INDEX CONCURRENTLY.
+            with create_engine(sync_db_url).connect() as connection:
                 alembic_cfg.attributes["connection"] = connection
                 upgrade(alembic_cfg, "head")
         finally:

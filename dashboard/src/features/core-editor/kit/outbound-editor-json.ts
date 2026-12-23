@@ -87,8 +87,9 @@ export function normalizeVlessReverseSetting(value: unknown): Record<string, unk
 
 /** Convert legacy single-endpoint settings to the current Xray shape. */
 export function flattenProxyOutboundSettings(protocol: string, settings: Record<string, unknown>): Record<string, unknown> {
-  if (protocol === 'vless' || protocol === 'vmess') {
-    const { vnext, ...flat } = settings
+  if (['vless', 'vmess', 'socks', 'http'].includes(protocol)) {
+    const key = protocol === 'http' || protocol === 'socks' ? 'servers' : 'vnext'
+    const { [key]: vnext, ...flat } = settings
     if (vnext === undefined || flat.address != null) return flat
     if (!Array.isArray(vnext) || vnext.length > 1) return { ...settings }
     if (vnext.length === 0) return flat

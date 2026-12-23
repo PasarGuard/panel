@@ -1,5 +1,5 @@
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
-import { buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
+import { upgradeXrayConfig, buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
 import type { Issue, JsonValue, Profile } from '@pasarguard/xray-config-kit'
 import type { CoreKitValidationIssue } from '@pasarguard/core-kit'
 import { validateCoreConfig } from '@pasarguard/core-kit'
@@ -543,6 +543,7 @@ export function getXrayStrictCompileBlockers(profile: Profile): Issue[] {
 export type XrayPersistValidationResult = { ok: true; config: Record<string, unknown> } | { ok: false; strictBlockers: Issue[]; coreKitIssues: CoreKitValidationIssue[] }
 
 export function importRawToProfile(raw: unknown): { profile: Profile; issues: Issue[] } {
+  if (isRecord(raw)) raw = upgradeXrayConfig(raw as Record<string, JsonValue>).config
   const imported = importXrayConfig(raw)
   const normalized = sanitizeProfileInbounds(normalizeProfile(imported.profile))
   const withVlessEncryption = patchVlessInboundEncryptionFromRaw(normalized, raw)
@@ -583,10 +584,6 @@ function validateXrayCoreConfig(config: Record<string, unknown>) {
   const { logLevel, ...rest } = log
   const compatible = validateCoreConfig('xray', { ...config, log: { ...rest, loglevel: logLevel } })
   return compatible.ok ? { ...compatible, config } : compatible
-}
-
-export function validateProfileForSave(profile: Profile) {
-  return validateXrayCoreConfig(profileToPersistedConfig(profile))
 }
 
 /**

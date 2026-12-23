@@ -9,8 +9,10 @@ interface Brutal {
 
 interface XrayMuxSettings {
   enabled?: boolean
-  concurrency: number | null
-  xudp_concurrency: number | null
+  maxInnerConns?: number | null
+  xudpMaxInnerConns?: number | null
+  maxReuseTimes?: number | null
+  xudpMaxReuseTimes?: number | null
   xudp_proxy_443: string
 }
 
@@ -534,8 +536,10 @@ export const HostFormSchema = z.object({
       xray: z
         .object({
           enabled: z.boolean().optional(),
-          concurrency: z.number().nullable().optional(),
-          xudp_concurrency: z.number().nullable().optional(),
+          maxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          xudpMaxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          maxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
+          xudpMaxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
           xudp_proxy_443: z.enum(['reject', 'allow', 'skip']).nullable().optional(),
         })
         .optional(),

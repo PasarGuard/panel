@@ -19,11 +19,12 @@ from sqlalchemy import (
     not_,
     or_,
     select,
+    text,
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload, with_expression
-from sqlalchemy.sql import Select
+from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
@@ -72,12 +73,12 @@ from app.models.user import (
 )
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
 from app.subscription.sub_update_buffer import flush_user_sub_updates, queue_user_sub_update
+from app.utils.performance import phase
 
 from .general import (
     _build_trunc_expression,
     attach_timezone_to_period_start,
     build_json_proxy_settings_search_condition,
-    fetch_simple_list,
     get_complete_period_start_for_filter,
     get_scoped_user_usage,
     to_utc_for_filter,
@@ -94,6 +95,10 @@ from .wireguard import (
 )
 
 _ONLINE_USERS_WINDOW = timedelta(minutes=2)
+_SMALL_SEARCH = 500
+_DEEP_OFFSET = 1000
+_MAX_ID_PAGE = 1000
+_DENSE_SEARCH_FRACTION = 0.2
 
 
 def _review_user_select_stmt(*, load_groups: bool = True) -> Select:
@@ -348,21 +353,6 @@ async def get_wireguard_subscription_user(
     return user
 
 
-async def get_user_lifetime_used_traffic(db: AsyncSession, user_id: int) -> int:
-    stmt = (
-        select(
-            func.coalesce(func.sum(UserUsageResetLogs.used_traffic_at_reset), 0) + func.coalesce(User.used_traffic, 0)
-        )
-        .select_from(User)
-        .outerjoin(UserUsageResetLogs, UserUsageResetLogs.user_id == User.id)
-        .where(User.id == user_id)
-        .group_by(User.id)
-    )
-    result = await db.execute(stmt)
-    value = result.scalar_one_or_none()
-    return int(value or 0)
-
-
 async def get_existing_usernames(db: AsyncSession, usernames: Sequence[str]) -> set[str]:
     """
     Returns the set of usernames that already exist in the database.
@@ -373,22 +363,6 @@ async def get_existing_usernames(db: AsyncSession, usernames: Sequence[str]) -> 
     stmt = select(User.username).where(User.username.in_(usernames))
     result = await db.execute(stmt)
     return set(result.scalars().all())
-
-
-async def get_users_with_proxy_settings(
-    db: AsyncSession,
-    *,
-    exclude_user_id: int | None = None,
-) -> list[User]:
-    """
-    Retrieve users for proxy-settings related operations without eager-loading relations.
-    """
-    stmt = select(User)
-    if exclude_user_id is not None:
-        stmt = stmt.where(User.id != exclude_user_id)
-
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
 
 
 def _user_hwid_count_subquery():
@@ -505,9 +479,40 @@ def _build_user_sort_clauses(sort_options: list[UserSortOption]) -> list[ColumnE
     return clauses
 
 
-def _username_contains(search: str) -> ColumnElement[bool]:
-    # autoescape: "_" and "%" in usernames such as u_12345 are literal characters, not LIKE wildcards
-    return User.username.icontains(search, autoescape=True)
+async def _user_search_filters(db: AsyncSession, term: str, *, username_only: bool = False) -> list:
+    """Preserve literal substring semantics, even with SQLite case_sensitive_like enabled."""
+    columns = (User.username,) if username_only else (User.username, User.note)
+    insensitive = indexed = False
+    if db.get_bind().dialect.name == "sqlite":
+        # Stock SQLite LIKE already folds ASCII exactly as its lower() does.
+        # Probe the connection instead of assuming a particular PRAGMA setting.
+        insensitive, indexed = (
+            await db.execute(
+                text(
+                    "SELECT 'A' LIKE 'a', EXISTS(SELECT 1 FROM sqlite_master "
+                    "WHERE type='table' AND name='users_search_fts') AND "
+                    "(SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='users' "
+                    "AND name IN ('users_search_ai','users_search_au','users_search_ad')) = 3"
+                )
+            )
+        ).one()
+    if insensitive:
+        filters = [or_(*(column.contains(term, autoescape=True) for column in columns))]
+    else:
+        filters = [or_(*(column.icontains(term, autoescape=True) for column in columns))]
+
+    if not indexed or not 3 <= len(term) <= 500 or "\x00" in term:
+        return filters
+
+    # Quoted FTS phrases preserve punctuation and neutralize MATCH operators.
+    phrase = '"' + term.replace('"', '""') + '"'
+    match = "SELECT rowid FROM users_search_fts WHERE users_search_fts MATCH :phrase"
+    if await db.scalar(text(match + " LIMIT 1 OFFSET :n"), {"phrase": phrase, "n": _SMALL_SEARCH}) is not None:
+        return filters
+    # Re-evaluate the subquery inside the page and count statements so a
+    # concurrent edit cannot leave a frozen list of matching IDs.
+    filters.append(User.id.in_(text(match).bindparams(phrase=phrase)))
+    return filters
 
 
 def _user_search_rank(search: str) -> ColumnElement[int]:
@@ -522,7 +527,81 @@ def _user_search_rank(search: str) -> ColumnElement[int]:
 
 def _build_user_count_stmt(stmt: Select) -> Select:
     """Count filtered users without carrying page ordering or wide user rows."""
-    return stmt.with_only_columns(func.count(User.id)).order_by(None)
+    return stmt.with_only_columns(func.count(), maintain_column_froms=True).order_by(None)
+
+
+def _search_page_ids(ids: Select, search: str, order: list[ColumnElement], offset: int, limit: int) -> CompoundSelect:
+    """Get the ranked page without sorting every substring match by a CASE expression."""
+    # The first two ranks are exact username matches. Keep the original filters
+    # (including scope and the literal search) on both sides of the split.
+    exact = or_(User.username == search, func.lower(User.username) == search.lower())
+    pinned = ids.where(exact).cte("pinned_users")
+    pinned_ids = select(pinned.c.id)
+    top = (
+        select(User.id)
+        .where(User.id.in_(pinned_ids))
+        .order_by(_user_search_rank(search), *order)
+        .offset(offset)
+        .limit(limit)
+        .subquery()
+    )
+    # Pinned usernames consume places at the front. Offset only the remaining
+    # rows, using the same statement snapshot even during a rename or delete.
+    rest = ids.order_by(*order).limit(limit)
+    if offset:
+        n = select(func.count()).select_from(pinned).scalar_subquery()
+        rest = rest.where(User.id.not_in(pinned_ids)).offset(case((n < offset, offset - n), else_=0))
+    # On the first page duplicate IDs are harmless under IN. Taking the first
+    # limit rows in ordinary order plus the pins always covers the ranked page.
+    ordinary = rest.subquery()
+    return select(top.c.id).union_all(select(ordinary.c.id))
+
+
+async def _user_page(
+    db: AsyncSession,
+    stmt: Select,
+    load_stmt: Select,
+    *,
+    search: str,
+    order: list[ColumnElement],
+    offset: int,
+    limit: int,
+    count: bool,
+) -> tuple[Select, int | None]:
+    """Apply identical ranking and pagination to the full and lightweight lists."""
+    if search and not order:
+        order = [User.id.asc()]
+    page_order = [_user_search_rank(search), *order] if search else order
+    dialect = db.get_bind().dialect.name
+    paged = 0 < limit <= _MAX_ID_PAGE and offset >= 0 and dialect in ("sqlite", "postgresql")
+    total = None
+    estimate = 0
+    if count:
+        count_stmt = _build_user_count_stmt(stmt)
+        with phase("users.count"):
+            if paged and search and dialect == "postgresql":
+                # A term can match many rows clustered at the far end of the sort
+                # index. Use the planner's table size only to choose a plan. The
+                # exact filtered count remains the sole source of response totals.
+                size = text("(SELECT reltuples FROM pg_catalog.pg_class WHERE oid = 'users'::regclass)")
+                total, estimate = (await db.execute(count_stmt.add_columns(size))).one()
+            else:
+                total = await db.scalar(count_stmt)
+
+    if paged and order:
+        ids = stmt.with_only_columns(User.id)
+        matches = total if search and total is not None else 0
+        if matches > _SMALL_SEARCH and matches >= estimate * _DENSE_SEARCH_FRACTION:
+            page = _search_page_ids(ids, search, order, offset, limit)
+            return load_stmt.where(User.id.in_(page)).order_by(*page_order).limit(limit), total
+        if offset >= _DEEP_OFFSET or matches > _SMALL_SEARCH:
+            # For less dense matches let PostgreSQL use the trigram indexes and
+            # sort only matching IDs. On deep pages this also avoids evaluating
+            # lifetime traffic and device subqueries for every skipped user.
+            page_ids = ids.order_by(*page_order).offset(offset).limit(limit)
+            return load_stmt.where(User.id.in_(page_ids)).order_by(*page_order), total
+
+    return stmt.order_by(*page_order).offset(offset or None).limit(limit or None), total
 
 
 async def get_users(
@@ -569,12 +648,13 @@ async def get_users(
         options.append(selectinload(User.usage_logs))
     if load_lifetime_used_traffic:
         options.append(with_expression(User._reseted_usage_query, _user_reset_traffic_subquery()))
-    stmt = select(User).options(*options)
+    load_stmt = select(User).options(*options)
     if load_lifetime_used_traffic:
-        stmt = stmt.execution_options(populate_existing=True)
+        load_stmt = load_stmt.execution_options(populate_existing=True)
     if load_hwid_count:
-        stmt = stmt.options(with_expression(User.hwid_count, _user_hwid_count_subquery()))
+        load_stmt = load_stmt.options(with_expression(User.hwid_count, _user_hwid_count_subquery()))
 
+    stmt = load_stmt
     filters = []
     if query.ids:
         filters.append(_explicit_ids(User.id, query.ids))
@@ -584,7 +664,8 @@ async def get_users(
         filters.append(User.username.in_(query.usernames))
     search = (query.search or "").strip()
     if search:
-        filters.append(or_(_username_contains(search), User.note.icontains(search, autoescape=True)))
+        with phase("users.search_probe"):
+            filters.extend(await _user_search_filters(db, search))
 
     if query.status:
         if isinstance(query.status, list):
@@ -639,27 +720,19 @@ async def get_users(
     if filters:
         stmt = stmt.where(and_(*filters))
 
-    if search:
-        stmt = stmt.order_by(_user_search_rank(search))
-    if query.sort:
-        stmt = stmt.order_by(*_build_user_sort_clauses(query.sort))
-    elif search:
-        # Stable order inside one rank, so offset pages don't repeat or skip users
-        stmt = stmt.order_by(User.id)
-
-    total = None
-    if return_with_count:
-        count_stmt = _build_user_count_stmt(stmt)
-        result = await db.execute(count_stmt)
-        total = result.scalar()
-
-    if query.offset:
-        stmt = stmt.offset(query.offset)
-    if query.limit:
-        stmt = stmt.limit(query.limit)
-
-    result = await db.execute(stmt)
-    users = list(result.unique().scalars().all())
+    stmt, total = await _user_page(
+        db,
+        stmt,
+        load_stmt,
+        search=search,
+        order=_build_user_sort_clauses(query.sort),
+        offset=query.offset or 0,
+        limit=query.limit or 0,
+        count=return_with_count,
+    )
+    with phase("users.page"):
+        result = await db.execute(stmt)
+        users = list(result.unique().scalars().all())
 
     if return_with_count:
         return users, total
@@ -682,7 +755,7 @@ async def get_users_simple(
     Returns:
         Tuple of (list of (id, username) tuples, total_count).
     """
-    stmt = select(User.id, User.username)
+    load_stmt = select(User.id, User.username)
 
     filters = []
     if query.ids:
@@ -691,35 +764,22 @@ async def get_users_simple(
         filters.append(User.username.in_(query.usernames))
     search = (query.search or "").strip()
     if search:
-        filters.append(_username_contains(search))
+        with phase("users.search_probe"):
+            filters.extend(await _user_search_filters(db, search, username_only=True))
     if admin:
         filters.append(User.admin_id == admin.id)
 
-    if filters:
-        stmt = stmt.where(and_(*filters))
-
-    if search:
-        stmt = stmt.order_by(_user_search_rank(search))
-    if query.sort:
-        sort_list = []
-        for sort_option in query.sort:
-            clause = _build_user_simple_sort_clause(sort_option)
-            if isinstance(clause, tuple):
-                sort_list.extend(clause)
-            else:
-                sort_list.append(clause)
-        stmt = stmt.order_by(*sort_list)
-    elif search:
-        stmt = stmt.order_by(User.id)
-
-    return await fetch_simple_list(
+    stmt, total = await _user_page(
         db,
-        stmt,
-        all_rows=query.all,
-        offset=query.offset or None,
-        limit=query.limit or None,
-        strip_count_order=True,
+        load_stmt.where(*filters),
+        load_stmt,
+        search=search,
+        order=[_build_user_simple_sort_clause(option) for option in query.sort],
+        offset=0 if query.all else query.offset or 0,
+        limit=10000 if query.all else query.limit or 0,
+        count=True,
     )
+    return (await db.execute(stmt)).all(), total
 
 
 async def get_expired_users(
@@ -1037,32 +1097,6 @@ async def get_users_by_ids(
     return [users_by_id[user_id] for user_id in user_ids if user_id in users_by_id]
 
 
-async def get_users_count(db: AsyncSession, status: UserStatus = None, admin_id: int | None = None) -> int:
-    """
-    Gets the total count of users with optional filters.
-
-    Args:
-        db (AsyncSession): Database session.
-        status (UserStatus, optional): Filter by user status.
-        admin_id (int, optional): Filter by admin.
-    Returns:
-        int: Total count of users.
-    """
-    stmt = select(func.count(User.id))
-
-    filters = []
-    if status:
-        filters.append(User.status == status)
-    if admin_id:
-        filters.append(User.admin_id == admin_id)
-
-    if filters:
-        stmt = stmt.where(and_(*filters))
-
-    result = await db.execute(stmt)
-    return result.scalar()
-
-
 def _build_user_count_metrics_query(
     statuses: list[UserStatus], online_since: datetime, admin_id: int | None = None
 ) -> Select:
@@ -1105,8 +1139,20 @@ async def get_users_count_metrics(
     The ``total`` value includes only the requested statuses. Pass every
     ``UserStatus`` value when a complete user count is required.
     """
-    stmt = _build_user_count_metrics_query(statuses, datetime.now(UTC) - online_window, admin_id)
-    row = (await db.execute(stmt)).one()
+    online_since = datetime.now(UTC) - online_window
+    if admin_id is None and db.get_bind().dialect.name == "sqlite":
+        # Aggregate in (admin_id, status) index order first. The outer query
+        # processes at most one row per admin/status, including unowned users.
+        by_admin = select(User.status, func.count().label("n")).group_by(User.admin_id, User.status).subquery()
+        online = select(func.count()).select_from(User).where(User.online_at >= online_since).scalar_subquery()
+        stmt = select(
+            *(func.sum(by_admin.c.n).filter(by_admin.c.status == status).label(status.value) for status in statuses),
+            online.label("online"),
+        )
+    else:
+        stmt = _build_user_count_metrics_query(statuses, online_since, admin_id)
+    with phase("users.metrics"):
+        row = (await db.execute(stmt)).one()
 
     status_counts = {status.value: int(getattr(row, status.value) or 0) for status in statuses}
     status_counts["total"] = sum(status_counts.values())
@@ -1413,13 +1459,6 @@ async def _reset_users_traffic_and_log(
     )
     if clean_chart_data:
         await db.execute(delete(NodeUserUsage).where(_explicit_ids(NodeUserUsage.user_id, user_ids)))
-
-
-async def clear_user_node_usages(db: AsyncSession, user_id: int, *, before: datetime | None = None) -> None:
-    stmt = delete(NodeUserUsage).where(NodeUserUsage.user_id == user_id)
-    if before is not None:
-        stmt = stmt.where(NodeUserUsage.created_at <= before)
-    await db.execute(stmt)
 
 
 async def reset_user_data_usage(
@@ -2270,30 +2309,6 @@ async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
     await db.commit()
     _restore_reseted_usage(users, reseted_usage)
     return users
-
-
-async def create_notification_reminder(
-    db: AsyncSession, reminder_type: ReminderType, expires_at: datetime, user_id: int, threshold: int | None = None
-) -> NotificationReminder:
-    """
-    Creates a new notification reminder.
-
-    Args:
-        db (AsyncSession): The database session.
-        reminder_type (ReminderType): The type of reminder.
-        expires_at (datetime): The expiration time of the reminder.
-        user_id (int): The ID of the user associated with the reminder.
-        threshold (Optional[int]): The threshold value to check for (e.g., days left or usage percent).
-
-    Returns:
-        NotificationReminder: The newly created NotificationReminder object.
-    """
-    reminder = NotificationReminder(type=reminder_type, expires_at=expires_at, user_id=user_id)
-    if threshold is not None:
-        reminder.threshold = threshold
-    db.add(reminder)
-    await db.commit()
-    return reminder
 
 
 async def bulk_create_notification_reminders(db: AsyncSession, reminder_data: list[dict]) -> None:

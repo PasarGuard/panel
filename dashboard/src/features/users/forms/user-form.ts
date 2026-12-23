@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 const MAX_ON_HOLD_EXPIRE_DURATION_SECONDS = 2_147_483_647
 
-export const userStatusEnum = z.enum(['active', 'disabled', 'limited', 'expired', 'on_hold'])
 export const userDataLimitResetStrategyEnum = z.enum(['no_reset', 'day', 'week', 'month', 'year'])
 
 export const vMessSettingsSchema = z.object({

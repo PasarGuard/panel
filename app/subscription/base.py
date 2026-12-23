@@ -93,8 +93,10 @@ class BaseSubscription:
         del user_agent_data, grpc_user_agent_data
 
     @staticmethod
-    def _select_port(port: int | str) -> int:
+    def _select_port(port: int | str | list[int]) -> int:
         """Select a random port if multiple are provided"""
+        if isinstance(port, list):
+            return choice(port) if port else 0
         if isinstance(port, str):
             ports = port.split(",")
             return int(choice(ports))
