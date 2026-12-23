@@ -1184,7 +1184,7 @@ requires-dist = [
     { name = "nats-py", specifier = ">=2.17.0" },
     { name = "opentelemetry-api", specifier = ">=1.46.2" },
     { name = "packaging", specifier = ">=26.4" },
-    { name = "pasarguard-node-bridge", specifier = ">=0.11.2" },
+    { name = "pasarguard-node-bridge", specifier = ">=0.12.0" },
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -1218,7 +1218,7 @@ dev = [
 
 [[package]]
 name = "pasarguard-node-bridge"
-version = "0.11.2"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1229,9 +1229,9 @@ dependencies = [
     { name = "protobuf" },
     { name = "python-socks" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/60/9a97159aa20996163f1b441ac7ce1f3c3998965229c5b0538606e7a89ecc/pasarguard_node_bridge-0.11.2.tar.gz", hash = "sha256:d67f4e285111a4df5055fcf500d51dd9f842a3272a952d382e9561d46832e10c", size = 175823, upload-time = "2026-11-17T06:47:35.946Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/6c/610d31a30645296d1288de6a82e5df08570156f9a21daed16bf2f798bc8d/pasarguard_node_bridge-0.12.0.tar.gz", hash = "sha256:407d6358443507c74200757de63aaf44adbd597177b78942df81c7671b84af95", size = 175871, upload-time = "2026-12-23T06:34:10.064Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/70/4b684311aa3095725d5cfb7448ae6e2c5c8a0072ca007400cfb22614f417/pasarguard_node_bridge-0.11.2-py3-none-any.whl", hash = "sha256:cd9f79994d24573b35f6f51edf75aea005abdaaf8ac122b388b79c1fc2265d1e", size = 74593, upload-time = "2026-11-17T06:47:34.607Z" },
+    { url = "https://files.pythonhosted.org/packages/89/5e/db148681d441e7c9d63a860b79ad7f5939cf046b20f673887d11970059d8/pasarguard_node_bridge-0.12.0-py3-none-any.whl", hash = "sha256:0a316d45fb0f6833fc44fc3d91c9a2f3399ad45053105c69121edd3a53710748", size = 74617, upload-time = "2026-12-23T06:34:09.117Z" },
 ]
 
 [[package]]
