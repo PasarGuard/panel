@@ -4,10 +4,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from nats.js.errors import KeyNotFoundError
 
+from app.core import hosts as hosts_module
 from app.core.hosts import HostManager
 from app.models.host import BaseHost, CreateHost
 
@@ -24,6 +27,47 @@ async def test_persist_host_state_invalidates_snapshots_used_on_rollback():
 
     assert set(snapshots) == {manager.STATE_CACHE_KEY}
     assert json.loads(snapshots[manager.STATE_CACHE_KEY]) == {}
+
+
+@pytest.mark.parametrize(
+    ("legacy_key", "legacy_revision", "rebuild"),
+    [
+        ("state_v10", None, False),
+        ("state_v10", 1, False),
+        ("state_v10", 3, True),
+        ("state_v9", 3, True),
+        ("state_v8", 3, True),
+    ],
+)
+async def test_setup_rebuilds_host_snapshot_after_rollback_write(monkeypatch, legacy_key, legacy_revision, rebuild):
+    manager = HostManager()
+    manager._nats_enabled = True
+    snapshots = {manager.STATE_CACHE_KEY: SimpleNamespace(value=b"{}", revision=2)}
+    if legacy_revision is not None:
+        snapshots[legacy_key] = SimpleNamespace(value=b"{}", revision=legacy_revision)
+
+    def get_snapshot(key):
+        if key not in snapshots:
+            raise KeyNotFoundError
+        return snapshots[key]
+
+    kv = SimpleNamespace(get=AsyncMock(side_effect=get_snapshot))
+    manager.add_hosts = AsyncMock()
+    db = object()
+    rollback_saved_hosts = [object()]
+    get_hosts = AsyncMock(return_value=rollback_saved_hosts)
+    monkeypatch.setattr(hosts_module, "get_hosts", get_hosts)
+    monkeypatch.setattr(hosts_module, "setup_nats_kv", AsyncMock(return_value=(None, None, kv)))
+    monkeypatch.setattr(hosts_module.router, "register_handler", lambda *_: None)
+
+    await manager.setup(db)
+
+    if rebuild:
+        get_hosts.assert_awaited_once_with(db)
+        manager.add_hosts.assert_awaited_once_with(db, rollback_saved_hosts)
+    else:
+        get_hosts.assert_not_awaited()
+        manager.add_hosts.assert_not_awaited()
 
 
 def test_host_schema_keeps_singbox_and_finalmask_without_legacy_xray_settings():
