@@ -656,7 +656,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                                 // Only a rejected verification proves that the PEM is unchanged.
                                 const rejected = [400, 409].includes((error as { status?: number }).status ?? 0)
                                 toast.error(t(rejected ? 'enrollment.pinError' : 'enrollment.requestError'))
-                                if (!rejected) queryClient.invalidateQueries({ queryKey: [`/api/node/${editingNodeId}`] })
+                                // The pin may be saved. Close, so this form cannot write the old PEM back.
+                                if (!rejected) finishEnrollment()
                               } finally {
                                 setPinning(false)
                               }
