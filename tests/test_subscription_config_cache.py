@@ -29,7 +29,8 @@ class User:
         wireguard = WireGuard()
 
         def model_dump_json(self):
-            return self.wireguard.model_dump_json()
+            shadowsocks = getattr(self, "shadowsocks", None)
+            return f"{self.wireguard.model_dump_json()}:{getattr(shadowsocks, 'password', '')}"
 
     proxy_settings = Proxy()
 
@@ -46,6 +47,20 @@ def test_wireguard_cache_key_changes_when_peer_state_changes():
     first = make_sub_config_key(user, "wireguard", False, False)
     user.proxy_settings.wireguard.peer_ips = ["10.0.0.3/32"]
     second = make_sub_config_key(user, "wireguard", False, False)
+    assert first != second
+
+
+def test_links_cache_key_changes_when_shadowsocks_settings_change():
+    user = User()
+
+    class Shadowsocks:
+        password = "password-a"
+
+    user.proxy_settings.shadowsocks = Shadowsocks()
+    first = make_sub_config_key(user, "links", False, False)
+    user.proxy_settings.shadowsocks.password = "password-b"
+    second = make_sub_config_key(user, "links", False, False)
+
     assert first != second
 
 
@@ -73,3 +88,45 @@ def test_cache_generation_invalidation_changes_keys():
     clear_sub_config_cache()
     second = make_sub_config_key(user, "wireguard", False, False)
     assert first != second
+
+
+async def test_last_waiter_disconnect_cleans_completed_render():
+    from app.subscription.config_cache import _inflight
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def render():
+        started.set()
+        await release.wait()
+        return b"config"
+
+    key = make_sub_config_key(User(), "wireguard", False, False)
+    waiter = asyncio.create_task(get_or_create_sub_config(key, render))
+    await started.wait()
+    render_task = _inflight[key]
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    release.set()
+    await render_task
+    assert key not in _inflight
+    assert get_sub_config(key) is None
+
+
+async def test_invalidation_during_render_does_not_restore_stale_result():
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def render():
+        started.set()
+        await release.wait()
+        return b"old"
+
+    key = make_sub_config_key(User(), "wireguard", False, False)
+    waiter = asyncio.create_task(get_or_create_sub_config(key, render))
+    await started.wait()
+    clear_sub_config_cache()
+    release.set()
+    assert await waiter == b"old"
+    assert get_sub_config(key) is None

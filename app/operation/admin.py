@@ -19,9 +19,10 @@ from app.db.crud.admin import (
     reset_admin_usage,
     update_admin,
 )
+from app.db.crud.admin_role import get_role
 from app.db.crud.bulk import activate_all_disabled_users, disable_all_active_users
 from app.db.crud.user import get_admin_users_for_node_sync, get_users, remove_users
-from app.db.models import Admin, AdminStatus
+from app.db.models import Admin, AdminRole, AdminStatus
 from app.models.admin import (
     AdminCreate,
     AdminDetails,
@@ -36,13 +37,13 @@ from app.models.admin import (
     BulkAdminSelection,
     RemoveAdminsResponse,
 )
-from app.models.admin_role import RoleLimits
+from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 from app.models.stats import USAGE_RECORD_GRANULARITY, Period, UserUsageStatsList
 from app.models.user import UserListQuery
 from app.node.sync import remove_user as sync_remove_user, sync_users
 from app.operation import BaseOperation
 from app.operation.admin_sync import admin_users_sync_blocked, sync_admin_users_for_block_transition
-from app.operation.permissions import PermissionDenied, enforce_permission
+from app.operation.permissions import PermissionDenied, enforce_permission, is_within_privileges, merge_limits
 from app.operation.user import UserOperation
 from app.utils.logger import get_logger
 
@@ -63,12 +64,73 @@ class AdminOperation(BaseOperation):
         if not current_admin.is_owner and self._is_owner_admin(db_admin):
             await self.raise_error(message="Owner account is not accessible.", code=403)
 
+    @staticmethod
+    async def _load_role(db: AsyncSession, db_admin: Admin) -> AdminRole | None:
+        # Use the eagerly loaded role when present: a lazy load is not allowed in async sessions.
+        if "role" in db_admin.__dict__:
+            return db_admin.role
+        return await get_role(db, db_admin.role_id)
+
+    @staticmethod
+    def _is_role_within(
+        current_admin: AdminDetails,
+        role: AdminRole,
+        overrides: RoleLimits | dict | None,
+        data_limit: int | None,
+    ) -> bool:
+        if isinstance(overrides, dict):
+            overrides = RoleLimits.model_validate(overrides)
+        return is_within_privileges(
+            current_admin,
+            is_owner=bool(role.is_owner),
+            permissions=RolePermissions.model_validate(role.permissions or {}),
+            limits=merge_limits(RoleLimits.model_validate(role.limits or {}), overrides),
+            features=RoleFeatures.model_validate(role.features or {}),
+            access=RoleAccess.model_validate(role.access or {}),
+            data_limit=data_limit,
+        )
+
+    async def _ensure_manageable_target(self, db: AsyncSession, db_admin: Admin, current_admin: AdminDetails) -> None:
+        """A non-owner admin may only change admins that hold no more privileges than it does."""
+        if current_admin.is_owner or (current_admin.id is not None and db_admin.id == current_admin.id):
+            return
+        role = await self._load_role(db, db_admin)
+        if role is None or not self._is_role_within(
+            current_admin, role, db_admin.permission_overrides, db_admin.data_limit
+        ):
+            await self.raise_error(
+                message="You're not allowed to manage an admin with more privileges than yours.", code=403, db=db
+            )
+
+    async def _ensure_assignable(
+        self,
+        db: AsyncSession,
+        current_admin: AdminDetails,
+        role_id: int,
+        overrides: RoleLimits | dict | None,
+        data_limit: int | None,
+    ) -> None:
+        """A non-owner admin may only give a role, limits and data limit that it holds itself."""
+        if current_admin.is_owner:
+            return
+        role = await get_role(db, role_id)
+        if role is None:
+            await self.raise_error(message="Role not found", code=404, db=db)
+        if not self._is_role_within(current_admin, role, overrides, data_limit):
+            await self.raise_error(
+                message="You're not allowed to grant more privileges than your own.", code=403, db=db
+            )
+
     async def create_admin(self, db: AsyncSession, new_admin: AdminCreate, admin: AdminDetails) -> AdminDetails:
         """Create a new admin."""
         if new_admin.role_id == 1:
             await self.raise_error(
                 message="Owner role cannot be assigned via this endpoint. Use the setup flow.", code=403
             )
+
+        await self._ensure_assignable(
+            db, admin, new_admin.role_id, new_admin.permission_overrides, new_admin.data_limit
+        )
 
         if new_admin.telegram_id is not None:
             existing_admins = await find_admins_by_telegram_id(db, new_admin.telegram_id, limit=1)
@@ -148,6 +210,19 @@ class AdminOperation(BaseOperation):
             ):
                 await self.raise_error(message="You're not allowed to change your own data limit.", code=403)
 
+        if not current_admin.is_owner and not is_self:
+            # The admin as it is now, then as it would be after this change.
+            await self._ensure_manageable_target(db, db_admin, current_admin)
+            await self._ensure_assignable(
+                db,
+                current_admin,
+                modified_admin.role_id if modified_admin.role_id is not None else db_admin.role_id,
+                modified_admin.permission_overrides
+                if modified_admin.permission_overrides is not None
+                else db_admin.permission_overrides,
+                modified_admin.data_limit if modified_admin.data_limit is not None else db_admin.data_limit,
+            )
+
         if modified_admin.telegram_id:
             existing_admins = await find_admins_by_telegram_id(
                 db, modified_admin.telegram_id, exclude_admin_id=db_admin.id, limit=1
@@ -189,6 +264,8 @@ class AdminOperation(BaseOperation):
         """Remove an admin from the database."""
         if db_admin.role_id == 1:
             await self.raise_error(message="Owner cannot be deleted via this endpoint. Use the setup flow.", code=403)
+        if current_admin is not None:
+            await self._ensure_manageable_target(db, db_admin, current_admin)
 
         await remove_admin(db, db_admin)
         if current_admin:
@@ -233,6 +310,7 @@ class AdminOperation(BaseOperation):
         )
         db_admin = await self.get_validated_admin(db, username=username)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         await self._disable_all_active_users_for_admin(db, db_admin, admin)
 
     async def _disable_all_active_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails):
@@ -245,6 +323,7 @@ class AdminOperation(BaseOperation):
     async def disable_all_active_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails):
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         await self._disable_all_active_users_for_admin(db, db_admin, admin)
 
     async def activate_all_disabled_users(self, db: AsyncSession, username: str, admin: AdminDetails):
@@ -255,6 +334,7 @@ class AdminOperation(BaseOperation):
         )
         db_admin = await self.get_validated_admin(db, username=username)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         await self._activate_all_disabled_users_for_admin(db, db_admin, admin)
 
     async def _activate_all_disabled_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails):
@@ -267,6 +347,7 @@ class AdminOperation(BaseOperation):
     async def activate_all_disabled_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails):
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         await self._activate_all_disabled_users_for_admin(db, db_admin, admin)
 
     async def remove_all_users(self, db: AsyncSession, username: str, admin: AdminDetails) -> int:
@@ -277,6 +358,7 @@ class AdminOperation(BaseOperation):
         )
         db_admin = await self.get_validated_admin(db, username=username)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         return await self._remove_all_users_for_admin(db, db_admin, admin)
 
     async def _remove_all_users_for_admin(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails) -> int:
@@ -291,8 +373,7 @@ class AdminOperation(BaseOperation):
         await remove_users(db, users)
         for user in serialized_users:
             await sync_remove_user(user)
-        for user in serialized_users:
-            asyncio.create_task(notification.remove_user(user, admin))
+        asyncio.create_task(notification.bulk_remove_users(serialized_users, admin))
 
         logger.info(
             f'Admin "{admin.username}" deleted {len(serialized_users)} users belonging to admin "{db_admin.username}"'
@@ -302,6 +383,7 @@ class AdminOperation(BaseOperation):
     async def remove_all_users_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails) -> int:
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         return await self._remove_all_users_for_admin(db, db_admin, admin)
 
     async def reset_admin_usage(self, db: AsyncSession, username: str, admin: AdminDetails) -> AdminDetails:
@@ -312,10 +394,13 @@ class AdminOperation(BaseOperation):
         )
         db_admin = await self.get_validated_admin(db, username=username)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         return await self._reset_admin_usage(db, db_admin, admin)
 
     async def _reset_admin_usage(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails) -> AdminDetails:
         """Reset an admin's traffic usage and log the action."""
+        if not admin.is_owner and admin.id is not None and db_admin.id == admin.id:
+            await self.raise_error(message="You're not allowed to reset your own usage.", code=403)
         old_status = db_admin.status
         db_admin = await reset_admin_usage(db, db_admin=db_admin)
 
@@ -331,6 +416,7 @@ class AdminOperation(BaseOperation):
     async def reset_admin_usage_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails) -> AdminDetails:
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
         await self._ensure_owner_target_access(db_admin, admin)
+        await self._ensure_manageable_target(db, db_admin, admin)
         return await self._reset_admin_usage(db, db_admin, admin)
 
     async def get_admin_usage(
@@ -447,6 +533,9 @@ class AdminOperation(BaseOperation):
 
         for db_admin in admins:
             await self._ensure_owner_target_access(db_admin, current_admin)
+        # Every bulk action changes the selected admins: check all of them before touching any.
+        for db_admin in admins:
+            await self._ensure_manageable_target(db, db_admin, current_admin)
 
         return admins
 
@@ -482,6 +571,8 @@ class AdminOperation(BaseOperation):
     ) -> BulkAdminsActionResponse:
         """Reset usage for selected admins by ID."""
         db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
+        if not admin.is_owner and admin.id is not None and any(db_admin.id == admin.id for db_admin in db_admins):
+            await self.raise_error(message="You're not allowed to reset your own usage.", code=403)
         for db_admin in db_admins:
             old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
             db_admin = await reset_admin_usage(db, db_admin=db_admin)

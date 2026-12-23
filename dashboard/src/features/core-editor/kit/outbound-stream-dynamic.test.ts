@@ -85,23 +85,12 @@ test('applyOutboundStreamNetwork leaves its input alone and replaces a non-recor
   assert.deepEqual(applyOutboundStreamNetwork(masque, 'masque'), masque)
 })
 
-test('outboundWithStreamNetwork enables mux when entering xdrive', () => {
-  assert.deepEqual(outboundWithStreamNetwork({ protocol: 'vless', tag: 'x', streamSettings: { network: 'tcp', security: 'tls' } }, 'xdrive'), {
-    protocol: 'vless',
-    tag: 'x',
-    streamSettings: { network: 'xdrive', security: 'tls', xdriveSettings: { service: 'Google Drive', remoteFolder: '', secrets: ['', '', ''] } },
-    mux: { enabled: true },
-  })
-  // Fields Xray accepts with xdrive stay; a negative concurrency and xudpProxyUDP443 "skip" go.
-  const mux = { enabled: false, concurrency: 8, xudpConcurrency: -1, xudpProxyUDP443: 'skip' }
-  assert.deepEqual(outboundWithStreamNetwork({ protocol: 'vless', mux }, 'xdrive').mux, { enabled: true, concurrency: 8 })
-  assert.deepEqual(outboundWithStreamNetwork({ protocol: 'vless', mux: { concurrency: -1, xudpConcurrency: 16, xudpProxyUDP443: 'allow' } }, 'xdrive').mux, {
-    enabled: true,
-    xudpConcurrency: 16,
-    xudpProxyUDP443: 'allow',
-  })
-  assert.deepEqual(outboundWithStreamNetwork({ protocol: 'vless', mux: 'broken' }, 'xdrive').mux, { enabled: true })
-  assert.deepEqual(mux, { enabled: false, concurrency: 8, xudpConcurrency: -1, xudpProxyUDP443: 'skip' })
+test('XDrive uses native multiplex without forcing a legacy envelope', () => {
+  const settings = { multiplex: { maxInnerConns: 128, xudpProxyUDP443: 'skip' } }
+  const next = outboundWithStreamNetwork({ protocol: 'vless', settings }, 'xdrive')
+  assert.equal('mux' in next, false)
+  assert.deepEqual(next.settings, { multiplex: { maxInnerConns: 128 } })
+  assert.equal(settings.multiplex.xudpProxyUDP443, 'skip')
 })
 
 test('outboundWithStreamNetwork keeps mux as it is on other networks', () => {
@@ -123,7 +112,7 @@ test('an outbound switched to xdrive passes the kit mux rule', () => {
     validateOutboundDraft(outbound as unknown as Outbound)
       .filter(issue => issue.code === 'XCK_SEMANTIC_XDRIVE_MUX_REQUIRED')
       .map(issue => issue.path)
-  assert.notDeepEqual(muxIssues({ ...vless, streamSettings: applyOutboundStreamNetwork(vless.streamSettings, 'xdrive') }), [])
+  assert.deepEqual(muxIssues({ ...vless, streamSettings: applyOutboundStreamNetwork(vless.streamSettings, 'xdrive') }), [])
   assert.deepEqual(muxIssues(outboundWithStreamNetwork(vless, 'xdrive')), [])
   assert.deepEqual(muxIssues(outboundWithStreamNetwork({ ...vless, mux: { enabled: true, concurrency: -1, xudpProxyUDP443: 'skip' } }, 'xdrive')), [])
 })

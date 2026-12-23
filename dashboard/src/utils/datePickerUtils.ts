@@ -167,36 +167,6 @@ export const formatDateShort = (date: Date, isPersianLocale: boolean): string =>
 }
 
 /**
- * Formats a date for chart tooltips based on period and locale
- * @param date - The date to format
- * @param period - The period type ('hour' or 'day')
- * @param isPersianLocale - Whether to use Persian locale
- * @param isToday - Whether the date is today
- * @returns Formatted date string for tooltip
- */
-export const formatDateForTooltip = (date: Date, period: 'hour' | 'day', isPersianLocale: boolean, isToday: boolean = false): string => {
-  const locale = isPersianLocale ? 'fa-IR' : 'en-US'
-  const options: Intl.DateTimeFormatOptions = {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }
-
-  if (period === 'day' && isToday) {
-    return new Date().toLocaleString(locale, options).replace(',', '')
-  } else if (period === 'day') {
-    const localDate = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0)
-    return localDate.toLocaleString(locale, options).replace(',', '')
-  } else {
-    // hourly or other: use actual time from data
-    return date.toLocaleString(locale, options).replace(',', '')
-  }
-}
-
-/**
  * Validates if a date should be disabled (for expiry date pickers)
  * @param date - The date to validate
  * @param minDate - Optional minimum date (defaults to today)

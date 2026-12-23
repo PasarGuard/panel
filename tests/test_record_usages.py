@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import random
@@ -10,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -288,6 +289,7 @@ async def test_due_history_flushes_without_a_new_usage_sample(monkeypatch: pytes
     record_usages._pending_user_usage_history[(bucket, 11, 7)] = 5
     record_usages._user_usage_history_last_flush = 100.0
 
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="postgresql"))
     monkeypatch.setattr(record_usages, "_write_node_user_usage_params", write_params)
     monkeypatch.setattr(record_usages.usage_settings, "user_usage_history_flush_interval", 60)
 
@@ -346,6 +348,7 @@ async def test_shutdown_flushes_pending_postgres_history(monkeypatch: pytest.Mon
     write_params = AsyncMock()
     record_usages._pending_user_usage_history[(bucket, 11, 7)] = 5
 
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="postgresql"))
     monkeypatch.setattr(record_usages, "_write_node_user_usage_params", write_params)
     monkeypatch.setattr(record_usages, "_monotonic_now", lambda: 120.0)
 
@@ -356,6 +359,94 @@ async def test_shutdown_flushes_pending_postgres_history(monkeypatch: pytest.Mon
         [{"uid": 11, "value": 5, "node_id": 7, "created_at": bucket}],
     )
     assert not record_usages._pending_user_usage_history
+
+
+@pytest.mark.asyncio
+async def test_mysql_history_coalesces_until_flush_interval(monkeypatch: pytest.MonkeyPatch):
+    # Steady state: the first sample was already written, so later samples are coalesced
+    record_usages._user_usage_history_last_flush = 100.0
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    write_params = AsyncMock()
+    monotonic_values = iter([110.0, 120.0, 130.0, 140.0, 150.0, 160.0])
+
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages, "_get_time_bucket", lambda: bucket)
+    monkeypatch.setattr(record_usages, "_write_node_user_usage_params", write_params)
+    monkeypatch.setattr(record_usages, "_monotonic_now", lambda: next(monotonic_values))
+    monkeypatch.setattr(record_usages.usage_settings, "user_usage_history_flush_interval", 60)
+
+    # Six 10-second recorder cycles make one history write instead of six
+    for value in range(1, 7):
+        await record_usages.record_user_stats({7: [{"uid": "11", "value": value}]}, {7: 1})
+
+    write_params.assert_awaited_once_with(
+        "mysql",
+        [{"uid": 11, "value": 21, "node_id": 7, "created_at": bucket}],
+    )
+    assert not record_usages._pending_user_usage_history
+
+
+@pytest.mark.asyncio
+async def test_mysql_history_retries_only_the_batches_a_failed_flush_did_not_write(monkeypatch: pytest.MonkeyPatch):
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    written: defaultdict[int, int] = defaultdict(int)
+    calls = []
+
+    async def flaky_safe_execute(stmt, params=None, max_retries=5):
+        calls.append(len(params))
+        if len(calls) == 2:
+            raise OperationalError("INSERT INTO node_user_usages", {}, Exception("connection lost"))
+        for param in params:
+            written[param["uid"]] += param["value"]
+
+    for uid in range(1, 2_501):
+        record_usages._pending_user_usage_history[(bucket, uid, 7)] = uid
+    record_usages._user_usage_history_last_flush = 100.0
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages, "safe_execute", flaky_safe_execute)
+    monkeypatch.setattr(record_usages.usage_settings, "user_usage_history_flush_interval", 60)
+
+    # The first 1000-row batch commits, the second one fails
+    with pytest.raises(OperationalError):
+        await record_usages.flush_user_usage_history_if_due(160.0)
+
+    # The committed batch leaves the buffer, so the retry cannot count it twice
+    assert len(record_usages._pending_user_usage_history) == 1_500
+    assert min(key[1] for key in record_usages._pending_user_usage_history) == 1_001
+
+    assert await record_usages.flush_user_usage_history_if_due(161.0) == 1_500
+    assert calls == [1_000, 1_000, 1_000, 500]
+    assert written == {uid: uid for uid in range(1, 2_501)}
+    assert not record_usages._pending_user_usage_history
+
+
+@pytest.mark.asyncio
+async def test_shutdown_flushes_pending_mysql_history(monkeypatch: pytest.MonkeyPatch, caplog):
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    write_params = AsyncMock()
+    # Two recorder cycles, then the clock the shutdown flush reads
+    monotonic_values = iter([100.0, 110.0, 120.0])
+    caplog.set_level(logging.ERROR)
+
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages, "_get_time_bucket", lambda: bucket)
+    monkeypatch.setattr(record_usages, "_write_node_user_usage_params", write_params)
+    monkeypatch.setattr(record_usages, "_monotonic_now", lambda: next(monotonic_values))
+    monkeypatch.setattr(record_usages.usage_settings, "user_usage_history_flush_interval", 60)
+
+    await record_usages.record_user_stats({7: [{"uid": "11", "value": 5}]}, {7: 1})
+    await record_usages.record_user_stats({7: [{"uid": "11", "value": 7}]}, {7: 1})
+    # The second sample waits in the buffer until the app stops
+    assert record_usages._pending_user_usage_history == {(bucket, 11, 7): 7}
+
+    await record_usages._flush_user_usage_history_on_shutdown()
+
+    assert write_params.await_args_list[-1].args == (
+        "mysql",
+        [{"uid": 11, "value": 7, "node_id": 7, "created_at": bucket}],
+    )
+    assert not record_usages._pending_user_usage_history
+    assert not caplog.records
 
 
 def test_postgres_user_traffic_update_uses_one_unnest_statement():
@@ -369,7 +460,9 @@ def test_postgres_user_traffic_update_uses_one_unnest_statement():
     sql = str(stmt.compile(dialect=postgresql.dialect()))
 
     assert "UPDATE users" in sql
-    assert "FROM unnest" in sql
+    assert "unnest(" in sql
+    # The rows are locked in id order first, so the update cannot deadlock with the other user writers
+    assert "ORDER BY locked_usage_users_users.id FOR NO KEY UPDATE" in sql
     assert "online_at" not in sql
     assert params == {"uids": [1, 2], "traffic_values": [40, 20]}
 
@@ -813,6 +906,43 @@ async def test_record_user_stats_batched_skips_missing_users(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_sqlite_usage_preserves_existing_bucket_across_upgrade(session_factory):
+    if await record_usages.get_dialect() != "sqlite":
+        pytest.skip("SQLite stores timestamp keys as text")
+    bucket = datetime(2026, 1, 2, 3, 10, tzinfo=UTC)
+    async with session_factory() as session:
+        user = User(username="usage-upgrade")
+        node = Node(
+            name="usage-upgrade",
+            address="10.0.0.1",
+            port=1000,
+            api_port=1001,
+            server_ca="ca",
+            api_key="key",
+            core_config_id=None,
+        )
+        session.add_all([user, node])
+        await session.flush()
+        # The previous UNION ALL writer used sqlite3's datetime adapter.
+        await session.execute(
+            text(
+                "INSERT INTO node_user_usages (created_at, user_id, node_id, used_traffic) "
+                "VALUES ('2026-01-02 03:10:00+00:00', :uid, :node_id, 10)"
+            ),
+            {"uid": user.id, "node_id": node.id},
+        )
+        await session.commit()
+
+    row = {"uid": user.id, "node_id": node.id, "created_at": bucket, "value": 4}
+    await record_usages._write_node_user_usage_params(
+        "sqlite", [row, row, dict(row, created_at=bucket + timedelta(minutes=10))]
+    )
+    async with session_factory() as session:
+        rows = await session.execute(text("SELECT created_at, used_traffic FROM node_user_usages ORDER BY created_at"))
+        assert rows.all() == [("2026-01-02 03:10:00+00:00", 18), ("2026-01-02 03:20:00+00:00", 4)]
+
+
+@pytest.mark.asyncio
 async def test_node_user_usage_history_skips_deleted_nodes(session_factory):
     async with session_factory() as session:
         user = User(username="user", proxy_settings=ProxyTable().dict(no_obj=True))
@@ -858,11 +988,11 @@ async def test_node_user_usage_history_skips_deleted_nodes(session_factory):
 
 
 @pytest.mark.skipif(
-    os.getenv("TEST_FROM", "local").lower() == "local" or not database_settings.url.startswith("postgresql"),
-    reason="only PostgreSQL buffers node user usage history",
+    os.getenv("TEST_FROM", "local").lower() == "local" or not database_settings.url.startswith(("postgresql", "mysql")),
+    reason="only PostgreSQL and MySQL buffer node user usage history",
 )
 @pytest.mark.asyncio
-async def test_postgres_history_keeps_flushing_after_a_node_is_deleted(
+async def test_buffered_history_keeps_flushing_after_a_node_is_deleted(
     monkeypatch: pytest.MonkeyPatch, session_factory
 ):
     async with session_factory() as session:
@@ -920,6 +1050,73 @@ async def test_postgres_history_keeps_flushing_after_a_node_is_deleted(
         )
         assert dict(totals.all()) == {node_b_id: 200}
     assert not record_usages._pending_user_usage_history
+
+
+@pytest.mark.asyncio
+async def test_buffered_history_matches_immediate_writes_after_one_minute(
+    monkeypatch: pytest.MonkeyPatch, session_factory
+):
+    async with session_factory() as session:
+        nodes = [
+            Node(
+                name=f"node-{index}",
+                address=f"10.0.0.{index}",
+                port=1000 + index,
+                api_port=2000 + index,
+                server_ca=f"ca{index}",
+                api_key=f"key{index}",
+                core_config_id=None,
+            )
+            for index in range(2)
+        ]
+        users = [User(username=f"user{index}", proxy_settings=ProxyTable().dict(no_obj=True)) for index in range(501)]
+        session.add_all([*nodes, *users])
+        await session.flush()
+        node_ids = [node.id for node in nodes]
+        user_ids = [user.id for user in users]
+        await session.commit()
+
+    # Six 10-second cycles; 1,002 user-node rows per cycle span several batches on every dialect, two on MySQL
+    rnd = random.Random(7)
+    cycles = [
+        {node_id: [{"uid": str(uid), "value": rnd.randint(1, 10**12)} for uid in user_ids] for node_id in node_ids}
+        for _ in range(6)
+    ]
+    coefficients = {node_ids[0]: 1.0, node_ids[1]: 1.5}
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    monkeypatch.setattr(record_usages, "_get_time_bucket", lambda: bucket)
+
+    async def history_rows():
+        async with session_factory() as session:
+            rows = await session.execute(
+                select(NodeUserUsage.user_id, NodeUserUsage.node_id, NodeUserUsage.used_traffic).order_by(
+                    NodeUserUsage.user_id, NodeUserUsage.node_id
+                )
+            )
+            return rows.all()
+
+    for cycle in cycles:
+        await record_usages.record_user_stats_batched(cycle, coefficients)
+    immediate = await history_rows()
+    async with session_factory() as session:
+        await session.execute(NodeUserUsage.__table__.delete())
+        await session.commit()
+
+    # The same cycles through the in-memory buffer, the last part written by the shutdown flush
+    dialect = await record_usages.get_dialect()
+    monkeypatch.setattr(record_usages, "BUFFERED_USER_USAGE_HISTORY_DIALECTS", (dialect,))
+    monkeypatch.setattr(record_usages.usage_settings, "user_usage_history_flush_interval", 60)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(record_usages, "_monotonic_now", lambda: clock["t"])
+    for cycle in cycles:
+        await record_usages.record_user_stats(cycle, coefficients)
+        clock["t"] += 10
+    assert record_usages._pending_user_usage_history
+    await record_usages._flush_user_usage_history_on_shutdown()
+
+    assert not record_usages._pending_user_usage_history
+    assert len(immediate) == 1002
+    assert await history_rows() == immediate
 
 
 @pytest.mark.asyncio
@@ -1121,8 +1318,9 @@ class _DeadlockOrig(Exception):
 
 
 class _FakeBeginConn:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     async def execute(self, stmt, params=None):
         return await self._execute(stmt, params)
@@ -1131,18 +1329,56 @@ class _FakeBeginConn:
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
+        if self._exit_error is not None:
+            raise self._exit_error
         return False
 
 
 class _FakeEngine:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     def execution_options(self, **_kwargs):
         return self
 
     def begin(self):
-        return _FakeBeginConn(self._execute)
+        return _FakeBeginConn(self._execute, self._exit_error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("statement_fails", [False, True], ids=["commit", "rollback"])
+async def test_combined_traffic_does_not_replay_after_transaction_exit_error(monkeypatch, statement_fails):
+    # The exception text matches the retry predicate, but says nothing reliable
+    # about the outcome of the transaction when it comes from context exit.
+    exit_error = OperationalError(None, None, Exception("connection lost while reporting a deadlock"))
+    execute = AsyncMock(side_effect=RuntimeError("statement failed") if statement_fails else None)
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute, exit_error))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="postgresql"))
+    sleep = AsyncMock()
+    monkeypatch.setattr(record_usages.asyncio, "sleep", sleep)
+
+    with pytest.raises(OperationalError) as raised:
+        await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+
+    assert raised.value is exit_error
+    execute.assert_awaited_once_with("combined", None)
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_combined_traffic_falls_back_after_statement_deadlock_retries(monkeypatch):
+    deadlock = OperationalError("combined", {}, _DeadlockOrig())
+    execute = AsyncMock(side_effect=[deadlock] * record_usages.DEADLOCK_MAX_RETRIES + [None])
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages.asyncio, "sleep", AsyncMock())
+
+    assert not await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+    assert [call.args[0] for call in execute.await_args_list] == [
+        *(["combined"] * record_usages.DEADLOCK_MAX_RETRIES),
+        "traffic only",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1521,3 +1757,31 @@ async def test_node_and_outbound_history_share_one_bucket(monkeypatch: pytest.Mo
         node_bucket = await session.scalar(select(NodeUsage.created_at))
         outbound_bucket = await session.scalar(select(NodeOutboundUsage.created_at))
         assert node_bucket.replace(tzinfo=UTC) == outbound_bucket.replace(tzinfo=UTC)
+
+
+def test_history_rows_are_sorted_node_major_for_fk_lock_order(monkeypatch: pytest.MonkeyPatch):
+    # FK parent locks on nodes.id must be taken in ascending node order or the
+    # multi-row VALUES upsert deadlocks against the node traffic UPDATE (#1277)
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    rows = [
+        {"uid": 329, "value": 1, "node_id": 45, "created_at": bucket},
+        {"uid": 2317, "value": 1, "node_id": 1, "created_at": bucket},
+        {"uid": 5, "value": 1, "node_id": 19, "created_at": bucket},
+        {"uid": 2, "value": 1, "node_id": None, "created_at": bucket},
+    ]
+    seen_batches = []
+
+    async def fake_safe_execute(stmt, params=None, max_retries=5):
+        seen_batches.append(params)
+
+    monkeypatch.setattr(record_usages, "safe_execute", fake_safe_execute)
+
+    asyncio.run(record_usages._write_node_user_usage_params("mysql", rows))
+
+    assert len(seen_batches) == 1
+    assert [(row["node_id"], row["uid"]) for row in seen_batches[0]] == [
+        (None, 2),
+        (1, 2317),
+        (19, 5),
+        (45, 329),
+    ]

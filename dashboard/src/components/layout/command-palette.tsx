@@ -4,9 +4,9 @@ import { useAdmin } from '@/hooks/use-admin'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useTheme } from '@/app/providers/theme-provider'
 import { canReadResourcePage, hasPermission, isOwner } from '@/utils/rbac'
+import { WG_CORE_SECTION_NAV, XRAY_CORE_SECTION_NAV } from '@/features/core-editor/kit/core-section-nav'
 import { selectCoreEditorHasActualChanges } from '@/features/core-editor/kit/core-editor-change-state'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
-import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
 import {
   Cpu,
   FileUser,
@@ -27,22 +27,6 @@ import {
 import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
-
-const xraySections: { id: XrayCoreSection; labelKey: string; defaultLabel: string }[] = [
-  { id: 'inbounds', labelKey: 'coreEditor.section.inbounds', defaultLabel: 'Inbounds' },
-  { id: 'outbounds', labelKey: 'coreEditor.section.outbounds', defaultLabel: 'Outbounds' },
-  { id: 'routing', labelKey: 'coreEditor.section.routing', defaultLabel: 'Routing' },
-  { id: 'balancers', labelKey: 'coreEditor.section.balancers', defaultLabel: 'Balancers' },
-  { id: 'dns', labelKey: 'coreEditor.section.dns', defaultLabel: 'DNS' },
-  { id: 'bindings', labelKey: 'coreEditor.section.bindings', defaultLabel: 'Bindings' },
-  { id: 'api', labelKey: 'coreEditor.section.api', defaultLabel: 'API' },
-  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced (JSON)' },
-]
-
-const wgSections: { id: WgCoreSection; labelKey: string; defaultLabel: string }[] = [
-  { id: 'interface', labelKey: 'coreEditor.section.interface', defaultLabel: 'Interface' },
-  { id: 'advanced', labelKey: 'coreEditor.section.advanced', defaultLabel: 'Advanced (JSON)' },
-]
 
 const createRoutes: Record<CommandCreateTarget, string> = {
   user: '/users',
@@ -80,7 +64,7 @@ export function CommandPalette() {
   const syncMonacoFromDraft = useCoreEditorStore(s => s.syncMonacoFromDraft)
 
   const isCoreEditor = /^\/nodes\/cores\/[^/]+/.test(location.pathname)
-  const coreSections = useMemo(() => (kind === 'wg' ? wgSections : xraySections), [kind])
+  const coreSections = useMemo(() => (kind === 'wg' ? WG_CORE_SECTION_NAV : XRAY_CORE_SECTION_NAV), [kind])
 
   const navItems = useMemo(() => {
     const items: { title: string; url: string; icon: typeof UsersIcon }[] = []

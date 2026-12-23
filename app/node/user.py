@@ -2,7 +2,7 @@ import re
 
 from PasarGuardNodeBridge import create_proxy, create_user
 from PasarGuardNodeBridge.common.service_pb2 import User as ProtoUser
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import JSON, and_, func, literal_column, null, or_, select, type_coerce
 
 from app.db import AsyncSession
 from app.db.models import (
@@ -122,9 +122,7 @@ def _serialize_user_for_node(
     if ProxyProtocol.trojan in allowed_protocols:
         proxy_kwargs["trojan_password"] = user_settings.get("trojan", {}).get("password")
     if ProxyProtocol.shadowsocks in allowed_protocols:
-        shadowsocks_settings = user_settings.get("shadowsocks", {})
-        proxy_kwargs["shadowsocks_password"] = shadowsocks_settings.get("password")
-        proxy_kwargs["shadowsocks_method"] = shadowsocks_settings.get("method")
+        proxy_kwargs["shadowsocks_password"] = user_settings.get("shadowsocks", {}).get("password")
     if ProxyProtocol.wireguard in allowed_protocols:
         wireguard_settings = user_settings.get("wireguard", {})
         proxy_kwargs["wireguard_public_key"] = wireguard_settings.get("public_key")
@@ -143,6 +141,64 @@ def _serialize_user_for_node(
     )
 
 
+def _eligible_node_users(stmt):
+    return (
+        stmt
+        # Exclude users whose admin role blocks user sync for the admin's current status.
+        .outerjoin(Admin, Admin.id == User.admin_id)
+        .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
+        .where(User.status.in_([UserStatus.active, UserStatus.on_hold]))
+        .where(
+            or_(
+                Admin.id.is_(None),
+                Admin.status.not_in([AdminStatus.limited, AdminStatus.disabled]),
+                and_(Admin.status == AdminStatus.limited, AdminRole.disconnect_users_when_limited.is_not(True)),
+                and_(Admin.status == AdminStatus.disabled, AdminRole.disconnect_users_when_disabled.is_not(True)),
+            )
+        )
+    )
+
+
+async def _refresh_core_users(db, user_ids, allowed_protocols):
+    """Fetch memberships and shared group tags in one consistent statement."""
+    members = users_groups_association.c
+    links = inbounds_groups_association.c
+    aggregate = func.json_agg if db.bind.dialect.name == "postgresql" else func.json_arrayagg
+
+    # A join through both associations would expand every group's tags once
+    # for every member. Keep the two sets separate until serialization.
+    users = _eligible_node_users(
+        select(
+            literal_column("1").label("is_user"),
+            User.id,
+            User.proxy_settings,
+            type_coerce(aggregate(members.groups_id), JSON).label("entries"),
+        )
+        .join(users_groups_association, members.user_id == User.id)
+        .where(User.id.in_(user_ids))
+        .group_by(User.id)
+    )
+    group_ids = select(members.groups_id).where(members.user_id.in_(user_ids)).distinct()
+    groups = (
+        select(literal_column("0"), Group.id, null(), aggregate(ProxyInbound.tag))
+        .join(inbounds_groups_association, links.group_id == Group.id)
+        .join(ProxyInbound, ProxyInbound.id == links.inbound_id)
+        .where(Group.is_disabled.is_(False), Group.id.in_(group_ids))
+        .group_by(Group.id)
+    )
+    rows = (await db.execute(users.union_all(groups))).all()
+    # User and group ids can coincide, so the first column marks which arm produced a row.
+    by_group = {row.id: row.entries for row in rows if not row.is_user}
+    result = []
+    for row in rows:
+        if not row.is_user:
+            continue
+        tags = {tag for group_id in row.entries for tag in by_group.get(group_id, ())}
+        if tags:
+            result.append(_serialize_user_for_node(row.id, row.proxy_settings, sorted(tags), allowed_protocols))
+    return result
+
+
 async def core_users(
     db: AsyncSession,
     inbound_tags: list[str] | set[str] | None = None,
@@ -154,6 +210,22 @@ async def core_users(
         return []
     dialect = db.bind.dialect.name
     inbound_tags = list(dict.fromkeys(inbound_tags or []))
+
+    if (
+        user_ids
+        # Each arm binds the IDs. Stay below asyncpg's parameter limit.
+        and len(user_ids) <= 16_000
+        and not inbound_tags
+        and (
+            dialect == "postgresql"
+            or (
+                dialect == "mysql"
+                and not db.bind.dialect.is_mariadb
+                and (db.bind.dialect.server_version_info or ()) >= (8, 0)
+            )
+        )
+    ):
+        return await _refresh_core_users(db, list(user_ids), allowed_protocols)
 
     # Use dialect-specific aggregation and grouping
     if dialect == "postgresql":
@@ -186,24 +258,12 @@ async def core_users(
                 ProxyInbound.tag.in_(inbound_tags) if inbound_tags else True,
             ),
         )
-        # Exclude users whose admin role blocks user sync for the admin's current status.
-        .outerjoin(Admin, Admin.id == User.admin_id)
-        .outerjoin(AdminRole, AdminRole.id == Admin.role_id)
-        .where(User.status.in_([UserStatus.active, UserStatus.on_hold]))
-        .where(
-            or_(
-                Admin.id.is_(None),
-                Admin.status.not_in([AdminStatus.limited, AdminStatus.disabled]),
-                and_(Admin.status == AdminStatus.limited, AdminRole.disconnect_users_when_limited.is_not(True)),
-                and_(Admin.status == AdminStatus.disabled, AdminRole.disconnect_users_when_disabled.is_not(True)),
-            )
-        )
         .group_by(User.id)
     )
     if user_ids is not None:
         stmt = stmt.where(User.id.in_(list(user_ids)))
 
-    results = (await db.execute(stmt)).all()
+    results = (await db.execute(_eligible_node_users(stmt))).all()
     bridge_users: list = []
 
     for row in results:
