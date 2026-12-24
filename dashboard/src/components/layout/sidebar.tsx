@@ -48,6 +48,7 @@ import {
   Send,
   Settings,
   Settings2,
+  Sparkles,
   Share2Icon,
   UserCog,
   UserKey,
@@ -69,6 +70,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const canReadGroups = canReadResourcePage(admin, 'groups')
   const canReadAdmins = canReadResourcePage(admin, 'admins')
   const canReadApiKeys = canReadResourcePage(admin, 'api_keys')
+  const canReadAgent = hasPermission(admin, 'agent', 'read')
   const canReadNodes = canReadResourcePage(admin, 'nodes')
   const canReadCores = canReadResourcePage(admin, 'cores')
   const canReadTemplates = canReadResourcePage(admin, 'templates')
@@ -257,11 +259,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           ]
         : []),
       ...(canReadApiKeys
-        ? [{
-            title: 'apiKeys.title',
-            url: '/api-keys',
-            icon: Key,
-          }]
+        ? [
+            {
+              title: 'apiKeys.title',
+              url: '/api-keys',
+              icon: Key,
+            },
+          ]
+        : []),
+      ...(canReadAgent
+        ? [
+            {
+              title: 'agent.title',
+              url: '/agent',
+              icon: Sparkles,
+            },
+          ]
         : []),
       ...(nodeNavItems.length > 0
         ? [
