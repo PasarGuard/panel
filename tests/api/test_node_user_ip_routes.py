@@ -200,12 +200,14 @@ def test_routes_refuse_a_disabled_admin(access_token, route_user, stats_reader, 
         disable_response = client.put(
             f"/api/admin/{stats_reader['id']}",
             headers=auth_headers(access_token),
-            json={"password": stats_reader["password"], "status": "disabled"},
+            # No password here: a password change alone would already invalidate the token
+            json={"status": "disabled"},
         )
         assert disable_response.status_code == status.HTTP_200_OK, disable_response.text
 
         token_response = client.get(route, headers=auth_headers(stats_reader["token"]))
-        assert token_response.status_code == status.HTTP_401_UNAUTHORIZED, token_response.text
+        assert token_response.status_code == status.HTTP_403_FORBIDDEN, token_response.text
+        assert token_response.json()["detail"] == "your account has been disabled"
 
         key_route_response = client.get(route, headers={"X-Api-Key": key["api_key"]})
         assert key_route_response.status_code == status.HTTP_401_UNAUTHORIZED, key_route_response.text
