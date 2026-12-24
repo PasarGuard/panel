@@ -357,23 +357,55 @@ def _after_validation(monkeypatch, change) -> None:
 
 
 @pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")
-@pytest.mark.parametrize("users_action", ["transfer", "delete"])
-def test_user_that_arrives_after_validation_is_included(access_token, monkeypatch, users_action):
-    _record_node_dispatch(monkeypatch)
+@pytest.mark.parametrize("change", ["move", "move-and-disable", "delete"])
+def test_user_that_arrives_after_validation_is_included(access_token, monkeypatch, change):
+    dispatched = _record_node_dispatch(monkeypatch)
     admin, user_ids = _admin_with_users(access_token, count=1)
     target = create_admin(access_token)
     late_user_id = create_user(access_token)["id"]
     _after_validation(monkeypatch, lambda: _assign_users(admin["id"], [late_user_id]))
+    params = {"users_action": "delete"}
+    if change != "delete":
+        params = {
+            "users_action": "transfer",
+            "transfer_to": target["id"],
+            "disable_users": change == "move-and-disable",
+        }
 
-    params = {"transfer_to": target["id"]} if users_action == "transfer" else {}
-    response = _delete(access_token, admin["id"], users_action=users_action, **params)
+    response = _delete(access_token, admin["id"], **params)
 
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
     all_ids = [*user_ids, late_user_id]
-    owner = {user_id: (target["id"], UserStatus.active) for user_id in all_ids}
-    assert _users(all_ids) == (owner if users_action == "transfer" else {})
+    new_status = UserStatus.disabled if change == "move-and-disable" else UserStatus.active
+    moved = {user_id: (target["id"], new_status) for user_id in all_ids}
+    assert _users(all_ids) == ({} if change == "delete" else moved)
+    assert sorted(dispatched["remove"]) == ([] if change == "move" else sorted(all_ids))
     _cleanup_users(access_token, all_ids)
     _delete(access_token, target["id"])
+
+
+@pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")
+@pytest.mark.parametrize("users_action", ["keep", "delete"])
+def test_admin_that_got_more_rights_after_validation_is_kept(access_token, monkeypatch, users_action):
+    password = strong_password("RemoverAdmin")
+    role_id = _create_blocking_role(access_token, permissions={"admins": {"read": True, "delete": True}})
+    remover = create_admin(access_token, password=password, role_id=role_id)
+    login = client.post(
+        "/api/admin/token",
+        data={"username": remover["username"], "password": password, "grant_type": "password"},
+    )
+    admin, user_ids = _admin_with_users(access_token, count=1)
+    full_role_id = admin["role"]["id"]
+    _set_admin(admin["id"], role_id=role_id)
+    _after_validation(monkeypatch, lambda: _set_admin(admin["id"], role_id=full_role_id))
+
+    response = _delete(login.json()["access_token"], admin["id"], users_action=users_action)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert _users(user_ids) == {user_ids[0]: (admin["id"], UserStatus.active)}
+    monkeypatch.undo()
+    _delete(access_token, admin["id"], users_action="delete")
+    _delete(access_token, remover["id"])
 
 
 @pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")

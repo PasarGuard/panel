@@ -95,10 +95,12 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
     if (scrollHeight - scrollTop - clientHeight < 90) loadMore()
   }
 
-  // An empty list cannot be scrolled: when every admin so far is excluded, go on to the next page.
+  // Excluded admins can leave too few rows to scroll: go on to the next page until the list is full.
+  const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (open && fetchedAdminsResponse && admins.length === 0) loadMore()
-  }, [open, fetchedAdminsResponse, admins.length, loadMore])
+    const list = listRef.current
+    if (open && fetchedAdminsResponse && list && list.scrollHeight <= list.clientHeight) loadMore()
+  }, [open, fetchedAdminsResponse, admins, loadMore])
 
   const selectedAdmin = useMemo(() => admins.find(admin => admin.username === value), [admins, value])
   const triggerLabel = value === 'all' ? t('statistics.adminFilterAll') : selectedAdmin?.username || value || placeholder || ''
@@ -129,7 +131,7 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
         <PopoverContent className="w-[min(92vw,20rem)] p-1 sm:w-[20rem]" sideOffset={4} align={dir === 'rtl' ? 'end' : 'start'}>
           <Command>
             <CommandInput placeholder={t('search', { defaultValue: 'Search' })} onValueChange={setAdminSearchInput} className="h-8 text-sm" />
-            <CommandList onScroll={handleScroll}>
+            <CommandList ref={listRef} onScroll={handleScroll}>
               <CommandEmpty>
                 {showInitialAdminsLoading ? (
                   <div className="text-muted-foreground flex items-center justify-center gap-2 py-3 text-xs sm:py-4 sm:text-sm">
