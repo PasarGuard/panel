@@ -878,6 +878,17 @@
     "editAdmin": "Modify Admin",
     "profileSection": "Profile & contact",
     "deleteAdmin": "Remove Admin",
+    "deleteUsers": {
+      "question": "This admin owns {{count}} users. What should happen to them?",
+      "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
+      "move": "Move to an admin",
+      "moveDescription": "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
+      "selectTarget": "Select an admin",
+      "alsoDisable": "Also disable these users",
+      "delete": "Delete users",
+      "deleteDescription": "Users and their data are deleted permanently.",
+      "deleteConfirm": "I understand that {{count}} users will be deleted permanently."
+    },
     "username": "Username",
     "password": "Password",
     "dataLimit": "Admin data limit",

@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -28,6 +29,7 @@ from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff, ElapsedSeconds
 from app.db.models import (
     Admin,
@@ -86,8 +88,9 @@ from .general import (
 from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
+    lock_all_subnets,
     lock_users_subnets,
-    release_allocations_by_user_ids,
+    release_allocations,
     release_users_allocations,
     sync_user_allocations,
     sync_users_allocations,
@@ -377,6 +380,18 @@ async def get_admin_users_for_node_sync(
 ) -> list[User]:
     """Load an admin's users for node dispatch, without response-only fields or history."""
     return await _get_users_for_node_sync(db, User.admin_id == admin_id, statuses=statuses)
+
+
+async def get_users_for_node_sync_by_ids(
+    db: AsyncSession,
+    user_ids: Sequence[int],
+    *,
+    statuses: Sequence[UserStatus] | None = None,
+) -> list[User]:
+    """Load the given users for node dispatch, without response-only fields or history."""
+    if not user_ids:
+        return []
+    return await _get_users_for_node_sync(db, _explicit_ids(User.id, user_ids), statuses=statuses)
 
 
 async def get_role_users_for_node_sync(
@@ -835,6 +850,81 @@ def _cleanup_target_user_conditions(
     return conditions
 
 
+NODE_SERVED_STATUSES = (UserStatus.active, UserStatus.on_hold)
+
+
+def _chunks[T](items: Sequence[T], size: int = 1000) -> Iterator[Sequence[T]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+async def delete_matching_users(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[Row]:
+    """Delete the matching users with their dependent rows and WireGuard allocations. Does not commit.
+
+    Everything is based on the locked rows: a user that stops matching in the meantime is kept, and on MySQL a plain
+    read could miss a user created since the transaction began. Returns `id`/`username`/`status`/`proxy_settings`.
+    """
+    await lock_all_subnets(db)
+    rows = (
+        await db.execute(
+            select(User.id, User.username, User.status, User.proxy_settings)
+            .where(*conditions)
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    for chunk in _chunks(rows):
+        user_ids = [row.id for row in chunk]
+        await release_allocations(db, [row.proxy_settings for row in chunk])
+        await _delete_user_dependencies(db, user_ids)
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+    return list(rows)
+
+
+@dataclass
+class MovedUsers:
+    """Users that got a new owner, for the node dispatch that follows the commit."""
+
+    # By the admin that owned them before
+    ids_by_owner: dict[int | None, list[int]] = field(default_factory=dict)
+    # `id`/`proxy_settings` rows of the users that were disabled and that nodes may still serve
+    disabled: list[Row] = field(default_factory=list)
+    used_traffic: int = 0
+
+    @property
+    def count(self) -> int:
+        return sum(len(user_ids) for user_ids in self.ids_by_owner.values())
+
+
+async def move_users_to_admin(
+    db: AsyncSession, condition: ColumnElement[bool], admin_id: int, *, disable: bool = False
+) -> MovedUsers:
+    """Make an admin the owner of the matching users. Does not commit, and does not touch any admin's usage.
+
+    Lock the admin row first. The users are read with locks too: on MySQL a plain read shows the state from the
+    start of the transaction and could miss a user that was created since.
+    """
+    moved = MovedUsers()
+    columns = [User.id, User.admin_id, User.status, User.used_traffic]
+    if disable:
+        columns.append(User.proxy_settings)
+    rows = (await db.execute(select(*columns).where(condition).order_by(User.id).with_for_update())).all()
+    for row in rows:
+        moved.ids_by_owner.setdefault(row.admin_id, []).append(row.id)
+        moved.used_traffic += row.used_traffic or 0
+    if disable:
+        moved.disabled = [row for row in rows if row.status in NODE_SERVED_STATUSES]
+    for chunk in _chunks([row.id for row in moved.disabled]):
+        await db.execute(
+            update(User)
+            .where(User.id.in_(chunk))
+            .values(status=UserStatus.disabled, last_status_change=datetime.now(UTC))
+        )
+    for chunk in _chunks([row.id for row in rows]):
+        await db.execute(update(User).where(User.id.in_(chunk)).values(admin_id=admin_id))
+    return moved
+
+
 async def remove_expired_users(
     db: AsyncSession,
     expired_after: datetime | None = None,
@@ -851,25 +941,13 @@ async def remove_expired_users(
     """
     conditions = _cleanup_target_user_conditions(expired_after, expired_before, admin_id, target)
 
-    rows = (await db.execute(select(User.id, User.username, User.status, User.proxy_settings).where(*conditions))).all()
-    if not rows:
-        return [], []
-
-    usernames = [row.username for row in rows]
-
     if dry_run:
-        return usernames, []
+        return list(await db.scalars(select(User.username).where(*conditions))), []
 
-    user_ids = [row.id for row in rows]
-
-    for start in range(0, len(user_ids), 1000):
-        chunk = user_ids[start : start + 1000]
-        await release_allocations_by_user_ids(db, chunk)
-        await _delete_user_dependencies(db, chunk)
-        await db.execute(delete(User).where(User.id.in_(chunk)))
+    await begin_immediate_if_sqlite(db)
+    rows = await delete_matching_users(db, *conditions)
     await db.commit()
-
-    return usernames, [row for row in rows if row.status in (UserStatus.active, UserStatus.on_hold)]
+    return [row.username for row in rows], [row for row in rows if row.status in NODE_SERVED_STATUSES]
 
 
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:
