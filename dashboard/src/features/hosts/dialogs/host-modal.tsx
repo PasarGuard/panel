@@ -3105,34 +3105,29 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                               />
                               {form.watch('mux_settings.xray.enabled') === true ? (
                                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                  <FormField
-                                    control={form.control}
-                                    name="mux_settings.xray.concurrency"
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>{t('hostsDialog.concurrency')}</FormLabel>
-                                        <FormControl>
-                                          <Input type="number" {...field} value={field.value ?? ''} onChange={e => field.onChange(e.target.value ? parseInt(e.target.value) : null)} />
-                                        </FormControl>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-
-                                  <FormField
-                                    control={form.control}
-                                    name="mux_settings.xray.xudp_concurrency"
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>{t('hostsDialog.xudpConcurrency')}</FormLabel>
-                                        <FormControl>
-                                          <Input type="number" {...field} value={field.value ?? ''} onChange={e => field.onChange(e.target.value ? parseInt(e.target.value) : null)} />
-                                        </FormControl>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-
+                                  {(['maxInnerConns', 'xudpMaxInnerConns', 'maxReuseTimes', 'xudpMaxReuseTimes'] as const).map(key => (
+                                    <FormField
+                                      key={key}
+                                      control={form.control}
+                                      name={`mux_settings.xray.${key}`}
+                                      render={({ field }) => (
+                                        <FormItem>
+                                          <FormLabel>{t('hostsDialog.' + key, { defaultValue: key })}</FormLabel>
+                                          <FormControl>
+                                            <Input
+                                              type="number"
+                                              {...field}
+                                              min={0}
+                                              placeholder={key.endsWith('Conns') ? (key === 'maxInnerConns' ? '128' : '0') : '1024'}
+                                              value={field.value ?? ''}
+                                              onChange={e => field.onChange(e.target.value === '' ? null : Number(e.target.value))}
+                                            />
+                                          </FormControl>
+                                          <FormMessage />
+                                        </FormItem>
+                                      )}
+                                    />
+                                  ))}
                                   <FormField
                                     control={form.control}
                                     name="mux_settings.xray.xudp_proxy_443"

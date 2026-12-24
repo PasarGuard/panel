@@ -12,17 +12,15 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.db import AsyncSession
-from app.db.crud.admin import get_admin
+from app.db.crud.admin import get_admin, lock_admins
 from app.db.crud.bulk import (
     BulkUserUpdateConflict,
     count_bulk_datalimit_targets,
     count_bulk_expire_targets,
-    count_bulk_proxy_targets,
     get_bulk_user_limit_targets,
     reset_all_users_data_usage,
     update_users_datalimit,
     update_users_expire,
-    update_users_proxy_settings,
 )
 from app.db.crud.hwid import get_user_hwid_count
 from app.db.crud.user import (
@@ -47,6 +45,8 @@ from app.db.crud.user import (
     load_user_attrs,
     lock_admin_quota_row,
     modify_user as crud_modify_user,
+    move_users_to_admin,
+    ownerless_users,
     remove_expired_users,
     remove_user,
     remove_users,
@@ -56,8 +56,9 @@ from app.db.crud.user import (
     set_owner,
 )
 from app.db.crud.wireguard import ensure_wireguard_subnet_pools
-from app.db.models import User, UserStatus, UserTemplate
+from app.db.models import NextPlan, User, UserStatus, UserTemplate
 from app.models.admin import AdminDetails
+from app.models.admin_role import RoleLimits
 from app.models.proxy import ProxyTable
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
@@ -74,12 +75,13 @@ from app.models.user import (
     BulkUsersApplyTemplate,
     BulkUsersCreateResponse,
     BulkUsersFromTemplate,
-    BulkUsersProxy,
     BulkUsersSelection,
     BulkUsersSetOwner,
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     NextPlanModel,
     RemoveUsersResponse,
     UserCreate,
@@ -105,6 +107,7 @@ from app.models.user import (
 from app.node.sync import remove_user as sync_remove_user, remove_users as sync_remove_users, sync_user, sync_users
 from app.node.user import node_payload_signature
 from app.operation import BaseOperation, OperatorType
+from app.operation.admin_sync import admin_users_sync_blocked, sync_moved_users, sync_users_for_owner_change
 from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
@@ -121,7 +124,11 @@ from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
 from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
-from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
+from app.utils.wireguard import (
+    ensure_unique_wireguard_public_keys,
+    prepare_wireguard_keys,
+    user_has_wireguard_access,
+)
 from config import subscription_env_settings
 
 
@@ -132,6 +139,13 @@ def _has_permission(admin: AdminDetails, resource: str, action: str) -> bool:
         return True
     except PermissionDenied:
         return False
+
+
+def _is_same_next_plan(stored: NextPlan | None, sent: NextPlanModel | None) -> bool:
+    """True when an edit resends the stored plan. Null and 0 are the same value: unlimited."""
+    if stored is None or sent is None:
+        return False
+    return all((getattr(stored, name) or 0) == (getattr(sent, name) or 0) for name in NextPlanModel.model_fields)
 
 
 async def _resolve_users_usage_admins_filter(
@@ -354,6 +368,8 @@ class UserOperation(BaseOperation):
                     next_plan=user_to_create.next_plan,
                 )
 
+        # every user here gets the same groups, so WireGuard access is the same for all of them
+        wireguard_access = await user_has_wireguard_access(db, groups)
         for user_to_create in users_to_create:
             # peer IPs are never taken from input; the subnet pool assigns them at creation
             user_to_create.proxy_settings.wireguard.peer_ips = []
@@ -361,6 +377,7 @@ class UserOperation(BaseOperation):
                 db,
                 groups,
                 user_to_create.proxy_settings,
+                wireguard_access=wireguard_access,
             )
 
         duplicate_key = _duplicate_wireguard_public_key_usernames(users_to_create)
@@ -373,11 +390,10 @@ class UserOperation(BaseOperation):
                 code=400,
                 db=db,
             )
-        for user_to_create in users_to_create:
-            try:
-                await ensure_unique_wireguard_public_key(db, user_to_create.proxy_settings)
-            except ValueError as exc:
-                await self.raise_error(message=str(exc), code=400, db=db)
+        try:
+            await ensure_unique_wireguard_public_keys(db, [user.proxy_settings for user in users_to_create])
+        except ValueError as exc:
+            await self.raise_error(message=str(exc), code=400, db=db)
 
         try:
             db_users = await create_users_bulk(db, users_to_create, groups, db_admin, commit=commit)
@@ -464,6 +480,7 @@ class UserOperation(BaseOperation):
         *,
         exclude_user_id: int | None = None,
         current_mtproto_secret: str | None = None,
+        wireguard_access: bool | None = None,
     ) -> ProxyTable:
         try:
             proxy_settings = await prepare_wireguard_keys(
@@ -471,6 +488,7 @@ class UserOperation(BaseOperation):
                 proxy_settings,
                 groups,
                 exclude_user_id=exclude_user_id,
+                wireguard_access=wireguard_access,
             )
             return await prepare_mtproto_secret(
                 db,
@@ -520,6 +538,7 @@ class UserOperation(BaseOperation):
         require_finite_expire: bool = True,
         require_finite_on_hold_timeout: bool = True,
         require_finite_hwid_limit: bool = True,
+        check_next_plan_limits: bool = True,
         reference_time: dt | None = None,
     ) -> None:
         """Enforce role-level limits and feature flags. No-op for owner."""
@@ -658,6 +677,30 @@ class UserOperation(BaseOperation):
                     await self.raise_error(message="Reset strategy is not allowed for your role", code=403, db=db)
             if next_plan is not None and not features.can_use_next_plan:
                 await self.raise_error(message="Next plan is not allowed for your role", code=403, db=db)
+
+        # A template plan takes its limits from the template, which has its own access check.
+        if next_plan is not None and next_plan.user_template_id is None and check_next_plan_limits:
+            await self._enforce_next_plan_limits(db, limits, next_plan)
+
+    async def _enforce_next_plan_limits(self, db: AsyncSession, limits: RoleLimits, next_plan: NextPlanModel) -> None:
+        """Hold a manual next plan to the same data and expire limits as the user itself."""
+        # A data limit of 0 is refused even with add_remaining_traffic: with nothing left to carry over it is unlimited.
+        for name, value, minimum, maximum, readable in (
+            ("data limit", next_plan.data_limit or 0, limits.data_limit_min, limits.data_limit_max, readable_size),
+            ("expire", next_plan.expire or 0, limits.expire_min, limits.expire_max, readable_duration),
+        ):
+            if value <= 0:
+                if maximum is not None:
+                    await self.raise_error(
+                        message=f"Next plan {name} cannot be unlimited; maximum is {readable(maximum)}", code=400, db=db
+                    )
+                continue
+            if minimum is not None and value < minimum:
+                await self.raise_error(
+                    message=f"Next plan {name} must be at least {readable(minimum)}", code=400, db=db
+                )
+            if maximum is not None and value > maximum:
+                await self.raise_error(message=f"Next plan {name} cannot exceed {readable(maximum)}", code=400, db=db)
 
     async def _enforce_template_hwid_limit(
         self, db: AsyncSession, admin: AdminDetails, user_template: UserTemplate
@@ -825,6 +868,8 @@ class UserOperation(BaseOperation):
                 hwid_limit=effective_hwid_limit,
                 data_limit_reset_strategy=modified_user.data_limit_reset_strategy,
                 next_plan=modified_user.next_plan,
+                # The dashboard resends the stored plan on every save, and an owner may have set a larger one.
+                check_next_plan_limits=not _is_same_next_plan(db_user.next_plan, modified_user.next_plan),
                 require_finite_data_limit=data_limit_was_changed,
                 require_finite_expire=expire_requires_finite_limit,
                 require_finite_on_hold_timeout=on_hold_timeout_requires_finite_limit,
@@ -1345,9 +1390,18 @@ class UserOperation(BaseOperation):
         db_user = await self.get_validated_user_by_id(db, user_id, admin, scope_action="activate_next_plan")
         return await self._active_next_plan(db, db_user, admin)
 
+    @staticmethod
+    async def _owner_blocks_sync(db_user: User) -> bool:
+        owner = await db_user.awaitable_attrs.admin
+        return bool(owner) and await admin_users_sync_blocked(owner)
+
     async def _set_owner(self, db: AsyncSession, db_user: User, new_admin, admin: AdminDetails) -> UserResponse:
+        was_blocked = await self._owner_blocks_sync(db_user)
         db_user = await set_owner(db, db_user, new_admin)
         user = await self.validate_user(db_user)
+        # The new owner's status and role policy may grant or deny node access differently. This runs after
+        # the response is built: the node-sync load replaces the user's loaded attributes in the session.
+        await sync_users_for_owner_change(db, [db_user.id], was_blocked, await admin_users_sync_blocked(new_admin))
         logger.info(
             f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
         )
@@ -1381,8 +1435,17 @@ class UserOperation(BaseOperation):
             db, bulk_users.ids, admin, load_usage_logs=False, scope_action="set_owner"
         )
 
+        user_ids_by_block_state: dict[bool, list[int]] = {True: [], False: []}
+        for db_user in db_users:
+            user_ids_by_block_state[await self._owner_blocks_sync(db_user)].append(db_user.id)
+
         db_users = await bulk_set_owner(db, db_users, new_admin)
         users = [await self.validate_user(db_user) for db_user in db_users]
+        # The new owner's status and role policy may grant or deny node access differently (after the
+        # responses are built, as in _set_owner).
+        is_blocked = await admin_users_sync_blocked(new_admin)
+        for was_blocked, user_ids in user_ids_by_block_state.items():
+            await sync_users_for_owner_change(db, user_ids, was_blocked, is_blocked)
         for user in users:
             logger.info(
                 f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
@@ -1630,6 +1693,26 @@ class UserOperation(BaseOperation):
         for user in users:
             logger.info(f'User "{user}" deleted by admin "{by}"')
 
+    async def move_ownerless_users(
+        self, db: AsyncSession, admin: AdminDetails, body: MoveOwnerlessUsers
+    ) -> MovedUsersResponse:
+        """Give every user without an admin to an admin. Like set_owner, this does not add their earlier traffic."""
+        if body.disable_users and not is_scope_all(admin, "users", "update"):
+            await self.raise_error(message="Permission denied: users.update (scope: all)", code=403)
+        target = (await lock_admins(db, [body.admin_id])).get(body.admin_id)
+        if target is None:
+            await self.raise_error(message="Admin not found", code=404, db=db)
+        target_username = target.username
+        blocked_before = {target.id: await admin_users_sync_blocked(target)}
+        moved = await move_users_to_admin(db, ownerless_users(), target.id, disable=body.disable_users)
+        await db.commit()
+        await sync_moved_users(db, target, moved, blocked_before)
+        logger.info(
+            f'{moved.count} users without an admin were moved to admin "{target_username}"'
+            f'{" and disabled" if body.disable_users else ""} by admin "{admin.username}"'
+        )
+        return MovedUsersResponse(count=moved.count)
+
     async def get_expired_users(
         self,
         db: AsyncSession,
@@ -1638,11 +1721,12 @@ class UserOperation(BaseOperation):
         """
         Get users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - If both dates are omitted, returns all users matching target.
         """
 
@@ -1667,11 +1751,12 @@ class UserOperation(BaseOperation):
         """
         Delete users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - **dry_run**: if true, returns the list of users that would be deleted without deleting them.
         """
 
@@ -1723,16 +1808,6 @@ class UserOperation(BaseOperation):
         return user_args
 
     @staticmethod
-    def apply_settings(user_args: UserCreate | UserModify, template: UserTemplate) -> UserCreate | UserModify:
-        if template.extra_settings:
-            method = template.extra_settings.get("method", None)
-
-            if method is not None:
-                user_args.proxy_settings.shadowsocks.method = method
-
-        return user_args
-
-    @staticmethod
     def _apply_template_username_affixes(username: str, user_template: UserTemplate) -> str:
         return (
             f"{user_template.username_prefix if user_template.username_prefix else ''}"
@@ -1756,8 +1831,6 @@ class UserOperation(BaseOperation):
             new_user = UserCreate(**new_user_args, note=payload.note)
         except ValidationError as e:
             raise HTTPException(status_code=400, detail=self._format_validation_errors(e))
-
-        new_user = self.apply_settings(new_user, user_template)
 
         return new_user
 
@@ -1802,7 +1875,6 @@ class UserOperation(BaseOperation):
             error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
             await self.raise_error(message=error_messages, code=400)
 
-        modify_user = self.apply_settings(modify_user, user_template)
         await self._enforce_template_hwid_limit(db, admin, user_template)
         validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
 
@@ -1939,7 +2011,6 @@ class UserOperation(BaseOperation):
                 error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
                 await self.raise_error(message=error_messages, code=400)
 
-            modify_user = self.apply_settings(modify_user, user_template)
             validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
             prepared_updates.append((db_user, modify_user, validated_groups, original_status))
 
@@ -2067,19 +2138,6 @@ class UserOperation(BaseOperation):
             users, users_count = await update_users_datalimit(db, bulk_model, **constraints)
         except BulkUserUpdateConflict as exc:
             await self.raise_error(message=str(exc), code=409, db=db)
-        await sync_users(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
-
-    async def bulk_modify_proxy_settings(self, db: AsyncSession, bulk_model: BulkUsersProxy):
-        if bulk_model.method is None:
-            await self.raise_error(message="No supported proxy settings were provided", code=400, db=db)
-        if bulk_model.dry_run:
-            n = await count_bulk_proxy_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_users=n)
-        users, users_count = await update_users_proxy_settings(db, bulk_model)
         await sync_users(users)
 
         if self.operator_type in (OperatorType.API, OperatorType.WEB):

@@ -870,17 +870,18 @@ function mergeTrojanInboundStreamFields(prev: Inbound, next: Inbound): Inbound {
 }
 
 function isDisallowedShadowsocksMethod(method: string): boolean {
-  return method.startsWith('x') || method === '2022-blake3-chacha20-poly1305'
+  return method === 'none' || method === 'plain' || method === '2022-blake3-chacha20-poly1305'
 }
 
+const DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = 'chacha20-ietf-poly1305'
 const CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS = SHADOWSOCKS_ENCRYPTION_METHODS.filter(method => !isDisallowedShadowsocksMethod(method.value))
 
 function shadowsocksMethodFormValue(row: Inbound): string {
-  if (row.protocol !== 'shadowsocks') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
+  if (row.protocol !== 'shadowsocks') return DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
   const m = 'method' in row ? row.method : undefined
-  if (m === undefined || String(m).trim() === '') return CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value
+  if (m === undefined || String(m).trim() === '') return DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
   const method = String(m)
-  return isDisallowedShadowsocksMethod(method) ? CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value : method
+  return isDisallowedShadowsocksMethod(method) ? DEFAULT_CLASSIC_SHADOWSOCKS_METHOD : method
 }
 
 function shadowsocksPasswordFormValue(row: Inbound): string {
@@ -1046,7 +1047,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
       encryption: 'none',
       decryption: '',
       vlessFlow: '',
-      shadowsocksMethod: CORE_EDITOR_SHADOWSOCKS_ENCRYPTION_METHODS[0].value,
+      shadowsocksMethod: DEFAULT_CLASSIC_SHADOWSOCKS_METHOD,
       shadowsocksPassword: '',
       shadowsocksNetwork: 'tcp,udp',
       transport: 'tcp',
@@ -4834,6 +4835,15 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                       )}
                     />
 
+                    <label className="space-y-2 text-sm">
+                      Wintun GUID
+                      <Input
+                        dir="ltr"
+                        value={inbound.guid ?? ''}
+                        placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                        onChange={e => patchInbound({ guid: e.target.value.trim() || undefined } as Partial<Inbound>)}
+                      />
+                    </label>
                     <FormField
                       control={form.control}
                       name="tunMtu"

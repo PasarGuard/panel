@@ -24,6 +24,7 @@ from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePerm
 from app.models.api_key import APIKeyResponse
 from app.models.settings import Telegram
 from app.notification import remove_api_key as notify_delete_api_key
+from app.operation.api_key_usage_buffer import record_api_key_usage
 from app.operation.permissions import PermissionDenied, enforce_permission, intersect_permissions, is_scope_all
 from app.settings import telegram_settings
 from app.utils.jwt import get_admin_payload, get_admin_token_binding, get_secret_key
@@ -160,10 +161,15 @@ async def get_admin_from_api_key(
     else:
         if not db_key.is_usable:
             return
-        new_count = await increment_api_key_usage(db, db_key.id)
-        if new_count is None:
-            # The key hit its max_requests limit concurrently; treat as exhausted.
-            return
+        new_count = 0
+        if db_key.max_requests is None:
+            # Without a limit the counter is only a statistic, so requests do not queue on the key's row for it.
+            record_api_key_usage(db_key.id, db_key.key_hash)
+        else:
+            new_count = await increment_api_key_usage(db, db_key.id)
+            if new_count is None:
+                # The key hit its max_requests limit concurrently; treat as exhausted.
+                return
         reached_limit = db_key.max_requests is not None and db_key.max_requests > 0 and new_count >= db_key.max_requests
         if stream is not None:
             stream.key_id = db_key.id

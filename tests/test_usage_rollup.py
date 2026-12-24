@@ -253,6 +253,40 @@ async def test_rollup_stops_at_the_time_limit_and_resumes(rollup_db, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_rollup_scan_cost_cannot_starve_merges(rollup_db, monkeypatch):
+    """Scanning costs time per day of history; every run still merges, so a long history drains."""
+    for offset in range(3):
+        await _seed_day(rollup_db, OLD_DAY - timedelta(days=offset))
+    before = await _totals(rollup_db)
+    raw_rows_per_day = 144 * 3
+    now = [0.0]
+    monkeypatch.setattr(usage_rollup, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    execute = rollup_db.execute
+
+    async def costly_execute(statement, *args, **kwargs):
+        if "GROUP BY" in str(statement) and "count(*)" in str(statement):
+            # A timestamp scan: 10 s per day of raw rows it reads, so one scan of all three days exceeds the 15 s limit
+            rows = (await execute(statement, *args, **kwargs)).all()
+            now[0] += 10 * sum(count for _, count in rows) / raw_rows_per_day
+        return await execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(rollup_db, "execute", costly_execute)
+    settings = CleanupSettings(usage_rollup_daily_after_days=30)
+
+    for _ in range(20):
+        results = await rollup_usage_history(rollup_db, settings, NOW, max_seconds=15)
+        # Before the fix one scan of the whole history used up the limit and no run merged anything
+        assert any(result.buckets for result in results.values())
+        if not any(result.budget_reached for result in results.values()):
+            break
+    else:
+        pytest.fail("rollup never finished")
+
+    assert await _totals(rollup_db) == before
+    assert await _timestamps(rollup_db, NodeUserUsage) == [OLD_DAY - timedelta(days=offset) for offset in (2, 1, 0)]
+
+
+@pytest.mark.asyncio
 async def test_rollup_pauses_between_buckets(rollup_db, monkeypatch):
     await _seed_day(rollup_db, OLD_DAY)
     sleep = AsyncMock()

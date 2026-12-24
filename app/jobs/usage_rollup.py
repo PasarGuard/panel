@@ -138,34 +138,40 @@ async def rollup_table(
     cutoff = now - timedelta(days=min(days for _, days in levels))
     if cutoff > now - ROLLUP_MIN_AGE:
         raise RuntimeError("Usage rollup must not touch rows newer than one day")
-    if deadline is not None and time.monotonic() >= deadline:
-        # Skip the timestamp scan too, so a used-up run starts no new queries
-        result.budget_reached = True
-        return result
-
-    timestamps = (
-        await db.execute(
-            select(model.created_at, func.count()).where(model.created_at < cutoff).group_by(model.created_at)
-        )
-    ).all()
-    if not timestamps:
-        return result
-
-    days: dict[datetime, set[datetime]] = defaultdict(set)
-    for created_at, count in timestamps:
-        created_at = _as_utc(created_at)
-        days[_day_start(created_at, tz)].add(created_at)
-        result.rows_before += count
-    result.rows_after = result.rows_before
-
-    for day_start in sorted(days):
+    column = model.created_at
+    # One day per scan: a single scan of the whole history can outlast the time limit on a large table
+    scan_from = None
+    while True:
+        since = () if scan_from is None else (column >= scan_from,)
+        oldest = await db.scalar(select(func.min(column)).where(column < cutoff, *since))
+        if oldest is None:
+            return result
+        day_start = _day_start(_as_utc(oldest), tz)
         # Wall-clock day end, so a DST day stays one calendar day
-        day_end = datetime(day_start.year, day_start.month, day_start.day, tzinfo=tz) + DAY
-        target = _target_step(day_end.astimezone(UTC), now, levels)
+        day_end = day_start + DAY
+        scan_from = day_end.astimezone(UTC)
+        target = _target_step(scan_from, now, levels)
         if target is None:
-            continue
+            # Later days are younger still
+            return result
+        if deadline is not None and time.monotonic() >= deadline:
+            # Checked before every day scan; the lookup above is one index probe
+            result.budget_reached = True
+            return result
 
-        day_timestamps = days[day_start]
+        timestamps = (
+            await db.execute(
+                select(column, func.count())
+                .where(column >= day_start.astimezone(UTC), column < scan_from)
+                .group_by(column)
+            )
+        ).all()
+        day_timestamps = set()
+        for value, count in timestamps:
+            day_timestamps.add(_as_utc(value))
+            result.rows_before += count
+            result.rows_after += count
+
         # Cascade through the finer steps so each transaction stays small
         for step in LEVELS:
             if step > target:
@@ -220,7 +226,7 @@ async def rollup_usage_history(
             db, model, keys, values, levels, now, tz=tz, max_buckets=max_buckets, deadline=deadline, pause=pause
         )
         results[model.__tablename__] = result
-        if result.buckets:
+        if result.buckets or result.budget_reached:
             logger.info(
                 "Rolled up %s: %s rows -> %s rows in %s buckets%s",
                 model.__tablename__,

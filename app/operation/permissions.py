@@ -1,5 +1,5 @@
 from app.models.admin import AdminDetails
-from app.models.admin_role import PermissionScope, RoleLimits, RolePermissions
+from app.models.admin_role import PermissionScope, RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 
 
 class PermissionDenied(Exception):
@@ -152,14 +152,7 @@ def get_effective_limits(admin: AdminDetails) -> RoleLimits:
     Non-null override values win over role limits.
     """
     base = admin.role.limits if admin.role else RoleLimits()
-    overrides = admin.permission_overrides
-
-    if overrides is None:
-        return base
-
-    return base.model_copy(
-        update={k: getattr(overrides, k) for k in overrides.model_fields_set if getattr(overrides, k) is not None}
-    )
+    return merge_limits(base, admin.permission_overrides)
 
 
 def get_allowed_group_ids(admin: AdminDetails) -> list[int] | None:
@@ -192,3 +185,123 @@ def apply_group_access(admin: AdminDetails, ids: list[int] | None) -> list[int] 
 def apply_template_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_template_ids."""
     return _intersect_ids(ids, get_allowed_template_ids(admin))
+
+
+# --- Privilege ceiling: an admin may only grant or manage what it holds itself ---
+
+# Limits where a larger value (or no value) is looser, and where a smaller value (or no value) is looser.
+_UPPER_BOUND_LIMITS = ("max_users", "data_limit_max", "expire_max", "max_hwid_per_user", "on_hold_timeout_max")
+_LOWER_BOUND_LIMITS = ("data_limit_min", "expire_min", "min_hwid_per_user", "on_hold_timeout_min")
+
+
+def _traffic_quota(data_limit: int | None) -> int | None:
+    """The enforced traffic quota: only a positive data_limit limits traffic, anything else is unlimited."""
+    return data_limit if data_limit is not None and data_limit > 0 else None
+
+
+def _granted_level(value) -> PermissionScope:
+    """The access an action value actually grants, mirroring enforce_permission and get_scope_admin_id:
+    a falsy value or scope NONE denies, scope OWN restricts to own resources, anything else is unrestricted."""
+    if not value:
+        return PermissionScope.NONE
+    if isinstance(value, dict) and "scope" in value:
+        try:
+            return PermissionScope(value["scope"])
+        except ValueError, TypeError:
+            return PermissionScope.ALL
+    return PermissionScope.ALL
+
+
+def _permissions_within(target: RolePermissions, ceiling: RolePermissions) -> bool:
+    for resource, actions in target.model_dump(exclude_none=True).items():
+        allowed_actions = ceiling.get(resource)
+        for action, value in actions.items():
+            level = _granted_level(value)
+            if level == PermissionScope.NONE:
+                continue
+            allowed = allowed_actions.get(action) if allowed_actions is not None else None
+            if level > _granted_level(allowed):
+                return False
+    return True
+
+
+def _ids_within(target: list[int] | None, ceiling: list[int] | None) -> bool:
+    if ceiling is None:
+        return True
+    if target is None:
+        return False
+    return set(target) <= set(ceiling)
+
+
+def _access_within(target: RoleAccess, ceiling: RoleAccess) -> bool:
+    if ceiling.require_template and not target.require_template:
+        return False
+    return _ids_within(target.allowed_group_ids, ceiling.allowed_group_ids) and _ids_within(
+        target.allowed_template_ids, ceiling.allowed_template_ids
+    )
+
+
+def _features_within(target: RoleFeatures, ceiling: RoleFeatures) -> bool:
+    return all(getattr(ceiling, name) or not getattr(target, name) for name in type(target).model_fields)
+
+
+def _limits_within(target: RoleLimits, ceiling: RoleLimits) -> bool:
+    for name in _UPPER_BOUND_LIMITS:
+        bound = getattr(ceiling, name)
+        value = getattr(target, name)
+        if bound is not None and (value is None or value > bound):
+            return False
+    for name in _LOWER_BOUND_LIMITS:
+        bound = getattr(ceiling, name)
+        value = getattr(target, name)
+        if bound is not None and (value is None or value < bound):
+            return False
+    return True
+
+
+def merge_limits(base: RoleLimits, overrides: RoleLimits | None) -> RoleLimits:
+    """Role limits with non-null per-admin overrides applied (same rule as get_effective_limits)."""
+    if overrides is None:
+        return base
+    return base.model_copy(
+        update={k: getattr(overrides, k) for k in overrides.model_fields_set if getattr(overrides, k) is not None}
+    )
+
+
+def is_within_privileges(
+    admin: AdminDetails,
+    *,
+    is_owner: bool,
+    permissions: RolePermissions,
+    limits: RoleLimits,
+    features: RoleFeatures,
+    access: RoleAccess,
+    data_limit: int | None,
+) -> bool:
+    """
+    Return True if an admin with the given role and per-admin settings holds no more than `admin` does.
+    `limits` must already include the target's per-admin overrides. A data_limit of None, 0 or below means
+    unlimited, as in update_admin and the runtime quota checks, which only enforce positive values.
+    The owner is unrestricted.
+    """
+    if admin.is_owner:
+        return True
+    if is_owner:
+        return False
+    role = admin.role
+    if role is None:
+        return False
+    if not _permissions_within(permissions, role.permissions):
+        return False
+    if not _access_within(access, role.access):
+        return False
+    if not _features_within(features, role.features):
+        return False
+    if not _limits_within(limits, get_effective_limits(admin)):
+        return False
+    # An admin with a traffic quota cannot hand out an unlimited or larger one.
+    quota = _traffic_quota(admin.data_limit)
+    if quota is None:
+        return True
+    target_quota = _traffic_quota(data_limit)
+    return target_quota is not None and target_quota <= quota

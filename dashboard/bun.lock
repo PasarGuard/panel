@@ -11,7 +11,7 @@
         "@hookform/resolvers": "^5.9.0",
         "@monaco-editor/react": "^4.7.0",
         "@noble/post-quantum": "^0.5.4",
-        "@pasarguard/core-kit": "0.4.0",
+        "@pasarguard/core-kit": "0.5.0",
         "@radix-ui/react-accordion": "^1.2.20",
         "@radix-ui/react-alert-dialog": "^1.1.23",
         "@radix-ui/react-avatar": "^1.2.6",
@@ -451,13 +451,13 @@
 
     "@oxc-project/types": ["@oxc-project/types@0.144.0", "", {}, "sha512-nuhZIOLuI6TFQ32I/WnUx+SCPY7SdSKwgnFHydAuoS1+Z4BRcaP+RRJmGzl9lw+0OFF7UmaESf7KQRXaNLHypg=="],
 
-    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.4.0", "", { "dependencies": { "@pasarguard/telemt-config-kit": "0.1.0", "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.4.2" } }, "sha512-q7S+qEhPmBW/TxsY4qWW+ov9XYcte3PJUP1dHohRjtMDQw68F7F2fHem0+n8NvbvkgpopSZqGjtp+DCnscRNFA=="],
+    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.5.0", "", { "dependencies": { "@pasarguard/telemt-config-kit": "0.1.0", "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.5.0" } }, "sha512-F60v1IBhlQEjy34LVAT7aLBvUkkRE0xU7z4J7dtCT7Y/FadS/YbQhHwtnTsChBN0rCgGNzc9vWpJJvaAe8ltXQ=="],
 
     "@pasarguard/telemt-config-kit": ["@pasarguard/telemt-config-kit@0.1.0", "", {}, "sha512-zqJpJvRwjXQ75FZsdQckRpSWxZNRhMG5yu4+dScCVUnPr7Dv2vmfE7jEj5OQO0EbRoKSy4lFCMrTJQ66sqLxJQ=="],
 
     "@pasarguard/wireguard-config-kit": ["@pasarguard/wireguard-config-kit@0.1.0", "", { "dependencies": { "@stablelib/x25519": "^2.0.1", "zod": "^3.25.76" } }, "sha512-vC4ULRfrgsN+W9mFLHFkr74G+6yPmMtxj1/1ZjIwulHPeQ5qHVGA0ed1vSMxL9f722rmV3jj/eMeRQCasGJsrw=="],
 
-    "@pasarguard/xray-config-kit": ["@pasarguard/xray-config-kit@0.4.2", "", { "dependencies": { "@noble/post-quantum": "^0.5.4", "@stablelib/x25519": "^2.0.1", "mlkem": "^2.7.0", "zod": "^3.23.8", "zod-to-json-schema": "^3.25.2" } }, "sha512-v0XkCLQWx4eZV7jkUXSUiQleDvwkQ7c7urmmvtQVFbm4stWirnGxYh0mznl0xKgETYkDKRG7uG/1AnLBD3wMFw=="],
+    "@pasarguard/xray-config-kit": ["@pasarguard/xray-config-kit@0.5.0", "", { "dependencies": { "@noble/post-quantum": "^0.5.4", "@stablelib/x25519": "^2.0.1", "mlkem": "^2.7.0", "zod": "^3.23.8", "zod-to-json-schema": "^3.25.2" } }, "sha512-iZYd5rLwPDf7sFUk0MWXDyEGACWXGJwkONYOIOK2mzGkdDR7GmVfHE860+GAMtqWfhLWNiBA3iKCqcpGaCt5KQ=="],
 
     "@radix-ui/number": ["@radix-ui/number@1.1.3", "", {}, "sha512-Road2bidD0uu/1BGDOWNdPI06g0lIRy6IF9GZcIrDK2KGItfor8IQwQa+yM2ERgHM1MmHxaxpTzk0/Jp42lNfA=="],
 

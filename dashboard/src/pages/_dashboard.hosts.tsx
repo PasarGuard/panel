@@ -60,7 +60,7 @@ export default function HostsPage() {
         formData.mux_settings &&
         (!formData.mux_settings.sing_box?.protocol || formData.mux_settings.sing_box.protocol === 'none') &&
         (!formData.mux_settings.clash?.protocol || formData.mux_settings.clash.protocol === 'none') &&
-        !formData.mux_settings.xray?.concurrency
+        !formData.mux_settings.xray?.enabled
 
       // If creating a new host, set priority to max+1 (or 0 if no hosts exist yet)
       let priority = formData.priority
@@ -140,8 +140,10 @@ export default function HostsPage() {
                 xray: formData.mux_settings.xray
                   ? {
                       enabled: formData.mux_settings.xray.enabled || false,
-                      concurrency: formData.mux_settings.xray.concurrency || undefined,
-                      xudp_concurrency: formData.mux_settings.xray.xudp_concurrency || undefined,
+                      maxInnerConns: formData.mux_settings.xray.maxInnerConns ?? undefined,
+                      xudpMaxInnerConns: formData.mux_settings.xray.xudpMaxInnerConns ?? undefined,
+                      maxReuseTimes: formData.mux_settings.xray.maxReuseTimes ?? undefined,
+                      xudpMaxReuseTimes: formData.mux_settings.xray.xudpMaxReuseTimes ?? undefined,
                       xudp_proxy_udp_443: formData.mux_settings.xray.xudp_proxy_443 === 'none' ? undefined : (formData.mux_settings.xray.xudp_proxy_443 as Xudp),
                     }
                   : undefined,

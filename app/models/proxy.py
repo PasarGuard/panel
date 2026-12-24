@@ -1,7 +1,6 @@
 import json
 import re
 import secrets
-from enum import StrEnum
 from ipaddress import ip_network
 from uuid import UUID, uuid4
 
@@ -34,16 +33,8 @@ class TrojanSettings(BaseModel):
     password: str = Field(default_factory=random_password)
 
 
-class ShadowsocksMethods(StrEnum):
-    AES_128_GCM = "aes-128-gcm"
-    AES_256_GCM = "aes-256-gcm"
-    CHACHA20_POLY1305 = "chacha20-ietf-poly1305"
-    XCHACHA20_POLY1305 = "xchacha20-poly1305"
-
-
 class ShadowsocksSettings(BaseModel):
     password: str = Field(default_factory=random_password, min_length=22)
-    method: ShadowsocksMethods = ShadowsocksMethods.CHACHA20_POLY1305
     model_config = ConfigDict(validate_assignment=True)
 
 

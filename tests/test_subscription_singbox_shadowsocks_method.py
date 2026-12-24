@@ -1,6 +1,5 @@
 import pytest
 
-from app.models.proxy import ShadowsocksMethods
 from app.models.subscription import SubscriptionInboundData, TCPTransportConfig, TLSConfig
 from app.subscription.singbox import SingBoxConfiguration
 
@@ -14,7 +13,7 @@ SINGBOX_METHODS = {
 }
 
 
-def _inbound() -> SubscriptionInboundData:
+def _inbound(method: str) -> SubscriptionInboundData:
     return SubscriptionInboundData(
         remark="ss",
         inbound_tag="ss-in",
@@ -24,19 +23,19 @@ def _inbound() -> SubscriptionInboundData:
         network="tcp",
         tls_config=TLSConfig(),
         transport_config=TCPTransportConfig(),
-        method="aes-256-gcm",
+        method=method,
         password="server-password",
     )
 
 
-def _method_for(user_method: str) -> str:
+def _method_for(inbound_method: str) -> str:
     config = SingBoxConfiguration()
-    config.add("ss", "edge.example.com", _inbound(), {"method": user_method, "password": "user-password"})
+    config.add("ss", "edge.example.com", _inbound(inbound_method), {"password": "user-password"})
     return config.config["outbounds"][0]["method"]
 
 
 @pytest.mark.parametrize(
-    ("user_method", "expected"),
+    ("inbound_method", "expected"),
     [
         ("xchacha20-poly1305", "xchacha20-ietf-poly1305"),
         ("chacha20-poly1305", "chacha20-ietf-poly1305"),
@@ -44,10 +43,10 @@ def _method_for(user_method: str) -> str:
         ("aes-256-gcm", "aes-256-gcm"),
     ],
 )
-def test_singbox_shadowsocks_method_uses_names_singbox_knows(user_method, expected):
-    assert _method_for(user_method) == expected
+def test_singbox_shadowsocks_method_uses_names_singbox_knows(inbound_method, expected):
+    assert _method_for(inbound_method) == expected
 
 
-@pytest.mark.parametrize("user_method", [method.value for method in ShadowsocksMethods])
-def test_every_panel_shadowsocks_method_is_accepted_by_singbox(user_method):
-    assert _method_for(user_method) in SINGBOX_METHODS
+@pytest.mark.parametrize("inbound_method", sorted(SINGBOX_METHODS))
+def test_every_panel_shadowsocks_method_is_accepted_by_singbox(inbound_method):
+    assert _method_for(inbound_method) in SINGBOX_METHODS

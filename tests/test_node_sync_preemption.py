@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiorwlock import RWLock
 from fastapi import HTTPException
 
 from app.db.models import Node, NodeStatus
@@ -268,6 +269,8 @@ async def test_sync_node_users_during_a_start_answers_conflict_without_marking_t
     operator = NodeOperation(operator_type=OperatorType.API)
     db_node = SimpleNamespace(id=99, status=NodeStatus.connected, core_config_id=None)
     node = make_node("grpc")  # the real adapter, with its process-local fence
+    # The lock stays bound to the event loop of the first test that used the shared manager.
+    monkeypatch.setattr(node_operation_module.node_manager, "_lock", RWLock(fast=True))
     monkeypatch.setitem(node_operation_module.node_manager._nodes, 99, node)
     monkeypatch.setattr(operator, "get_validated_node", AsyncMock(return_value=db_node))
     monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({}, {1: []})))
