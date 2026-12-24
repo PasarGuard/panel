@@ -23,7 +23,9 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture(autouse=True)
-def test_database(monkeypatch):
+def single_process(monkeypatch):
+    # Some CI jobs run with NATS and two workers
+    monkeypatch.setattr(node_operation, "needs_shared_bridge_memory", lambda: False)
     monkeypatch.setattr(node_operation, "GetDB", TestSession)
 
 

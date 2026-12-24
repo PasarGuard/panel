@@ -100,6 +100,7 @@ async def test_sibling_loads_users_when_remote_core_needs_start(monkeypatch):
 @pytest.mark.asyncio
 async def test_bulk_start_reuses_one_deferred_snapshot_per_core(monkeypatch):
     db_node, node, reads = setup_node(monkeypatch, health=Health.NOT_CONNECTED)
+    monkeypatch.setattr(node_operation, "needs_shared_bridge_memory", lambda: False)
     nodes = [SimpleNamespace(**(vars(db_node) | {"id": index})) for index in range(12)]
     operation = NodeOperation.__new__(NodeOperation)
     await operation._connect_nodes_bulk_local(FakeDB(), nodes)
