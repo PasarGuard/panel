@@ -19,7 +19,6 @@ SUB_CONFIG_CACHE_MAX = 4096
 _cache: OrderedDict[tuple, tuple[float, str | bytes]] = OrderedDict()
 _generation = 0
 _inflight: dict[tuple, asyncio.Task[str | bytes]] = {}
-_inflight_lock = asyncio.Lock()
 
 
 def make_sub_config_key(
@@ -81,24 +80,30 @@ async def get_or_create_sub_config(key: tuple, factory: Callable[[], Awaitable[s
     if cached is not None:
         return cached
 
-    async with _inflight_lock:
-        task = _inflight.get(key)
-        if task is None:
-            task = asyncio.create_task(factory(), name="subscription-config-render")
-            _inflight[key] = task
+    # No await between lookup and registration. The task owns cleanup even
+    # when the last HTTP client disconnects before the render finishes.
+    generation = _generation
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(factory(), name="subscription-config-render")
+        _inflight[key] = task
 
-    try:
-        value = await asyncio.shield(task)
+        def forget(done: asyncio.Task[str | bytes]) -> None:
+            if _inflight.get(key) is done:
+                _inflight.pop(key)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(forget)
+
+    value = await asyncio.shield(task)
+    if generation == _generation:
         put_sub_config(key, value)
-        return value
-    finally:
-        if task.done():
-            async with _inflight_lock:
-                if _inflight.get(key) is task:
-                    _inflight.pop(key, None)
+    return value
 
 
 def clear_sub_config_cache() -> None:
     global _generation
     _generation += 1
     _cache.clear()
+    _inflight.clear()

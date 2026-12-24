@@ -5,6 +5,7 @@ import nats
 
 from app.nats import is_nats_enabled
 from app.nats.client import create_nats_client
+from app.utils.performance import phase
 
 
 class NatsRpcClient:
@@ -36,7 +37,8 @@ class NatsRpcClient:
 
         message = {"action": action, "payload": payload}
         timeout = timeout if timeout is not None else self._timeout
-        reply = await client.request(self._subject, json.dumps(message).encode(), timeout=timeout)
+        with phase("nats.rpc"):
+            reply = await client.request(self._subject, json.dumps(message).encode(), timeout=timeout)
         response = json.loads(reply.data.decode())
 
         if not response.get("ok", False):

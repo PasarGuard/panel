@@ -1,17 +1,16 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, case, delete, func, not_, select, update
+from sqlalchemy import case, delete, func, not_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.db.crud.general import (
-    _build_trunc_expression,
-    attach_timezone_to_period_start,
-    get_complete_period_start_for_filter,
-    to_utc_for_filter,
+    fetch_simple_list,
+    get_scoped_user_usage,
 )
+from app.db.crud.locking import locked_in_id_order
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -39,7 +38,7 @@ from app.models.admin import (
     hash_password,
 )
 from app.models.admin_role import RoleLimits
-from app.models.stats import Period, UserUsageStat, UserUsageStatsList
+from app.models.stats import Period, UserUsageStatsList
 from app.utils.logger import get_logger
 
 logger = get_logger("admin-crud")
@@ -455,48 +454,13 @@ async def get_admins_simple(
     if query.sort:
         stmt = stmt.order_by(*[_build_admin_simple_sort_clause(sort_option) for sort_option in query.sort])
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar() or 0
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset is not None:
-            stmt = stmt.offset(query.offset)
-        if query.limit is not None:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
-
-
-async def get_active_admins_with_data_limit(
-    db: AsyncSession,
-    *,
-    threshold: int | None = None,
-    admin_ids: list[int] | None = None,
-) -> list[Admin]:
-    """Return active admins with a finite data_limit, used by warning-threshold checks."""
-    stmt = select(Admin).where(
-        Admin.status == AdminStatus.active,
-        Admin.data_limit.isnot(None),
-        Admin.data_limit > 0,
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset,
+        limit=query.limit,
     )
-
-    if threshold is not None:
-        stmt = stmt.where(Admin.used_traffic >= (Admin.data_limit * (threshold / 100)))
-
-    if admin_ids is not None:
-        if not admin_ids:
-            return []
-        stmt = stmt.where(Admin.id.in_(admin_ids))
-
-    return list((await db.execute(stmt)).scalars().all())
 
 
 async def get_usage_percentage_reached_admins(
@@ -554,7 +518,7 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
     types = {d["type"] for d in unique_reminder_data}
 
     # Lock the Admin rows to serialize reminder checks/creation for these admins
-    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).with_for_update())
+    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).order_by(Admin.id).with_for_update())
 
     # Fetch existing reminders that match these criteria
     stmt = select(AdminNotificationReminder).where(
@@ -577,30 +541,6 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
         await db.commit()
 
     return inserted_data
-
-
-async def create_admin_notification_reminder_if_absent(
-    db: AsyncSession,
-    admin_id: int,
-    reminder_type: ReminderType,
-    threshold: int = 0,
-) -> bool:
-    """Create an admin reminder row and return whether this call claimed it."""
-    existing_reminder_id = await db.scalar(
-        select(AdminNotificationReminder.id)
-        .where(
-            AdminNotificationReminder.admin_id == admin_id,
-            AdminNotificationReminder.type == reminder_type,
-            AdminNotificationReminder.threshold == threshold,
-        )
-        .limit(1)
-    )
-    if existing_reminder_id is not None:
-        return False
-
-    db.add(AdminNotificationReminder(admin_id=admin_id, type=reminder_type, threshold=threshold))
-    await db.commit()
-    return True
 
 
 async def delete_admin_notification_reminders(
@@ -634,21 +574,6 @@ async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
     return list((await db.execute(stmt)).scalars().all())
 
 
-async def get_limited_admin_ids_with_user_sync(db: AsyncSession) -> set[int]:
-    """Return IDs of currently limited admins that have disconnect_users_when_limited=True.
-    Used to exclude their users from node sync — avoids loading relationships."""
-    stmt = (
-        select(Admin.id)
-        .join(AdminRole, Admin.role_id == AdminRole.id)
-        .where(
-            Admin.status == AdminStatus.limited,
-            AdminRole.disconnect_users_when_limited.is_(True),
-        )
-    )
-    result = await db.execute(stmt)
-    return set(result.scalars().all())
-
-
 async def update_admin_status(db: AsyncSession, db_admin: Admin, new_status: AdminStatus) -> Admin:
     """
     Update an admin's status and record the transition time.
@@ -680,18 +605,23 @@ async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
     """
     await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage)
 
-    if db_admin.used_traffic == 0:
-        await db.commit()
-        return db_admin
+    logged = (
+        await db.execute(select(Admin.used_traffic).where(Admin.id == db_admin.id).with_for_update())
+    ).scalar_one()
 
-    usage_log = AdminUsageLogs(admin_id=db_admin.id, used_traffic_at_reset=db_admin.used_traffic)
-    db.add(usage_log)
-    db_admin.used_traffic = 0
+    if logged != 0:
+        db.add(AdminUsageLogs(admin_id=db_admin.id, used_traffic_at_reset=logged))
+        await db.execute(
+            update(Admin)
+            .where(Admin.id == db_admin.id)
+            .values(used_traffic=Admin.used_traffic - logged)
+            .execution_options(synchronize_session=False)
+        )
 
-    # After reset, used_traffic = 0 so the admin is no longer limited
-    if db_admin.status == AdminStatus.limited:
-        db_admin.status = AdminStatus.active
-        db_admin.last_status_change = datetime.now(UTC)
+        # After reset, used_traffic = 0 so the admin is no longer limited
+        if db_admin.status == AdminStatus.limited:
+            db_admin.status = AdminStatus.active
+            db_admin.last_status_change = datetime.now(UTC)
 
     await db.commit()
     await db.refresh(db_admin)
@@ -725,66 +655,16 @@ async def get_admin_usages(
     Returns:
         UserUsageStatsList: Aggregated usage data for each period.
     """
-    # Build truncation expression with timezone support
-    trunc_expr = _build_trunc_expression(db, period, NodeUserUsage.created_at, start=start)
-
-    # Filter using UTC timestamps (DB stores naive UTC) from first complete bucket
-    start_utc = get_complete_period_start_for_filter(start, period)
-    end_utc = to_utc_for_filter(end)
-    conditions = [
-        NodeUserUsage.created_at >= start_utc,
-        NodeUserUsage.created_at < end_utc,
-    ]
-
-    if admin_id is not None:
-        conditions.append(User.admin_id == admin_id)
-
-    if node_id is not None:
-        conditions.append(NodeUserUsage.node_id == node_id)
-    else:
-        node_id = -1
-
-    dialect = db.bind.dialect.name
-
-    if group_by_node:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.coalesce(NodeUserUsage.node_id, 0).label("node_id"),
-                func.sum(NodeUserUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeUserUsage)
-            .join(User, User.id == NodeUserUsage.user_id)
-            .where(and_(*conditions))
-            .group_by(trunc_expr, NodeUserUsage.node_id)
-            .order_by(trunc_expr)
-        )
-    else:
-        stmt = (
-            select(
-                trunc_expr.label("period_start"),
-                func.sum(NodeUserUsage.used_traffic).label("total_traffic"),
-            )
-            .select_from(NodeUserUsage)
-            .join(User, User.id == NodeUserUsage.user_id)
-            .where(and_(*conditions))
-            .group_by(trunc_expr)
-            .order_by(trunc_expr)
-        )
-
-    result = await db.execute(stmt)
-    stats = {}
-    for row in result.mappings():
-        row_dict = dict(row)
-        node_id_val = row_dict.pop("node_id", node_id)
-
-        # Attach timezone info to period_start
-        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
-        if node_id_val not in stats:
-            stats[node_id_val] = []
-        stats[node_id_val].append(UserUsageStat(**row_dict))
-
-    return UserUsageStatsList(period=period, start=start, end=end, stats=stats)
+    return await get_scoped_user_usage(
+        db,
+        start,
+        end,
+        period,
+        node_id,
+        group_by_node,
+        source=NodeUserUsage.__table__.join(User, User.id == NodeUserUsage.user_id),
+        scope_filter=User.admin_id == admin_id if admin_id is not None else None,
+    )
 
 
 async def update_owner_password(db: AsyncSession, owner: Admin, new_password: str) -> Admin:
@@ -854,7 +734,9 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
     # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
     # whoever gets the id next.
-    await db.execute(update(User).where(User.admin_id.in_(admin_ids)).values(admin_id=None))
+    await db.execute(
+        update(User).where(locked_in_id_order(db, User, User.admin_id.in_(admin_ids))).values(admin_id=None)
+    )
     await db.execute(delete(APIKey).where(APIKey.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminPasskey).where(AdminPasskey.admin_id.in_(admin_ids)))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
