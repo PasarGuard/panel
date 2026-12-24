@@ -316,11 +316,12 @@ def test_shutdown_during_a_periodic_flush_does_not_drop_its_batch(key_owner, mon
     assert _pending_count(created["id"]) == 0
 
 
-def test_modify_key_survives_a_failed_usage_flush(key_owner, monkeypatch):
+def test_limit_is_not_set_when_the_earlier_requests_cannot_be_saved(key_owner, monkeypatch):
     _, admin_token = key_owner
     created = _create_key(admin_token)
-    key_hash = _stored_hash(created["id"])
-    api_key_usage_buffer.record_api_key_usage(created["id"], key_hash)
+    for _ in range(3):
+        assert _authenticate(created["api_key"]) == status.HTTP_200_OK
+    url, headers = f"/api/api_key/{created['id']}", auth_headers(admin_token)
 
     class _BrokenDB:
         async def __aenter__(self):
@@ -331,11 +332,67 @@ def test_modify_key_survives_a_failed_usage_flush(key_owner, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(api_key_usage_buffer, "GetDB", _BrokenDB)
-        response = client.patch(
-            f"/api/api_key/{created['id']}", headers=auth_headers(admin_token), json={"max_requests": 5}
-        )
-    assert response.status_code == status.HTTP_200_OK
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            client.patch(url, headers=headers, json={"max_requests": 3})
+    shown = client.get(url, headers=headers).json()
+    assert (shown["max_requests"], shown["request_count"]) == (None, 3)
+
+    assert client.patch(url, headers=headers, json={"max_requests": 3}).status_code == status.HTTP_200_OK
+    assert _authenticate(created["api_key"]) == status.HTTP_401_UNAUTHORIZED
+
+
+def test_requests_stay_visible_while_they_are_saved(key_owner, monkeypatch):
+    _, admin_token = key_owner
+    created = _create_key(admin_token)
+    key_hash = _stored_hash(created["id"])
+    real_get_db = api_key_usage_buffer.GetDB
+    seen = []
+
+    class _DB:
+        """Counts one more request while the first two are being saved."""
+
+        def __init__(self):
+            self._inner = real_get_db()
+
+        async def __aenter__(self):
+            db = await self._inner.__aenter__()
+            commit = db.commit
+
+            async def commit_and_count():
+                seen.append(api_key_usage_buffer.buffered_api_key_usage(created["id"], key_hash))
+                api_key_usage_buffer.record_api_key_usage(created["id"], key_hash)
+                await commit()
+
+            monkeypatch.setattr(db, "commit", commit_and_count, raising=False)
+            return db
+
+        async def __aexit__(self, *exc):
+            return await self._inner.__aexit__(*exc)
+
+    api_key_usage_buffer.record_api_key_usage(created["id"], key_hash)
+    api_key_usage_buffer.record_api_key_usage(created["id"], key_hash)
+    monkeypatch.setattr(api_key_usage_buffer, "GetDB", _DB)
+    asyncio.run(api_key_usage_buffer.flush_api_key_usage())
+
+    assert seen == [2]
+    assert _stored_count(created["id"]) == 2
     assert _pending_count(created["id"]) == 1
 
-    asyncio.run(api_key_usage_buffer.flush_api_key_usage())
-    assert _stored_count(created["id"]) == 1
+
+def test_shutdown_does_not_wait_forever_for_the_database(monkeypatch):
+    class _StuckDB:
+        async def __aenter__(self):
+            await asyncio.sleep(3600)
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(api_key_usage_buffer, "GetDB", _StuckDB)
+    monkeypatch.setattr(api_key_usage_buffer, "SHUTDOWN_FLUSH_TIMEOUT_SECONDS", 0.05)
+    api_key_usage_buffer.record_api_key_usage(1, "hash")
+
+    async def _stop() -> None:
+        async with asyncio.timeout(5):
+            await api_key_usage_buffer.stop_api_key_usage_flusher()
+
+    asyncio.run(_stop())

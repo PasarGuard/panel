@@ -26,6 +26,7 @@ from config import runtime_settings
 logger = get_logger("api-key-usage-buffer")
 
 FLUSH_INTERVAL_SECONDS = 5.0
+SHUTDOWN_FLUSH_TIMEOUT_SECONDS = 5.0
 
 # Keyed by (id, key_hash): a revoked key gets a new hash and its counter is reset,
 # and SQLite may give a deleted key's id to a new key; neither must inherit old requests.
@@ -34,9 +35,9 @@ _drain_lock = asyncio.Lock()
 _flush_task: asyncio.Task | None = None
 
 
-def record_api_key_usage(key_id: int, key_hash: str, count: int = 1) -> None:
-    """Count requests of an unlimited key in memory."""
-    _pending[(key_id, key_hash)] = _pending.get((key_id, key_hash), 0) + count
+def record_api_key_usage(key_id: int, key_hash: str) -> None:
+    """Count one request of an unlimited key in memory."""
+    _pending[(key_id, key_hash)] = _pending.get((key_id, key_hash), 0) + 1
 
 
 def buffered_api_key_usage(key_id: int, key_hash: str) -> int:
@@ -48,38 +49,38 @@ async def flush_api_key_usage() -> None:
     """Add the buffered requests to request_count.
 
     Requests of a key that was deleted or revoked in the meantime match no row and are dropped.
-    What could not be written stays buffered.
+    A count leaves the buffer only once it is saved, so a failed flush loses nothing.
     """
     async with _drain_lock:
-        batch = dict(_pending)
-        _pending.clear()
+        if not _pending:
+            return
         try:
             async with GetDB() as db:
                 # One short transaction per key: holding several row locks at once
                 # could deadlock with a bulk delete of keys.
-                for key_id, key_hash in sorted(batch):
+                for key_id, key_hash in sorted(_pending):
+                    count = _pending[(key_id, key_hash)]
                     await db.execute(
                         update(APIKey)
                         .where(APIKey.id == key_id, APIKey.key_hash == key_hash)
-                        .values(request_count=APIKey.request_count + batch[(key_id, key_hash)])
+                        .values(request_count=APIKey.request_count + count)
                     )
                     await db.commit()
-                    del batch[(key_id, key_hash)]
+                    # More requests may have been counted while this was saved
+                    _pending[(key_id, key_hash)] -= count
+                    if not _pending[(key_id, key_hash)]:
+                        del _pending[(key_id, key_hash)]
         except Exception:
-            logger.exception("Failed to save the request count of %s API key(s), will retry", len(batch))
+            logger.exception("Failed to save the request count of API keys, will retry")
             raise
-        finally:
-            for (key_id, key_hash), count in batch.items():
-                record_api_key_usage(key_id, key_hash, count)
 
 
 async def _flush_loop() -> None:
     while True:
         await asyncio.sleep(FLUSH_INTERVAL_SECONDS)
-        if _pending:
-            with contextlib.suppress(Exception):  # logged above
-                # Shielded: a shutdown during a flush waits for it in the final flush instead of cutting it off.
-                await asyncio.shield(flush_api_key_usage())
+        with contextlib.suppress(Exception):  # logged above
+            # Shielded: a shutdown during a flush waits for it in the final flush instead of cutting it off.
+            await asyncio.shield(flush_api_key_usage())
 
 
 @on_startup
@@ -97,5 +98,10 @@ async def stop_api_key_usage_flusher() -> None:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-    with contextlib.suppress(Exception):  # logged above
-        await flush_api_key_usage()
+    try:
+        async with asyncio.timeout(SHUTDOWN_FLUSH_TIMEOUT_SECONDS):
+            await flush_api_key_usage()
+    except TimeoutError:
+        logger.warning("The request count of some API keys was not saved before shutdown")
+    except Exception:
+        pass  # logged above

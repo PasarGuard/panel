@@ -1,4 +1,3 @@
-import contextlib
 from datetime import UTC, datetime as dt
 
 from sqlalchemy.exc import IntegrityError
@@ -181,9 +180,9 @@ class APIKeyOperation(BaseOperation):
         self, db: AsyncSession, *, admin: AdminDetails, key_id: int, model: APIKeyUpdate
     ) -> APIKeyResponse:
         if model.max_requests is not None:
-            # A new limit also counts the requests made before it. If this fails, the periodic flush adds them.
-            with contextlib.suppress(Exception):
-                await flush_api_key_usage()
+            # A limit also counts the requests made before it, so they must be saved first. If that fails, so does
+            # this change: with a counter that is too low the key would admit too many requests.
+            await flush_api_key_usage()
         db_key = await get_api_key_by_id(db, key_id)
         if db_key is None:
             await self.raise_error(message="API key not found", code=404)
