@@ -241,14 +241,14 @@ wheels = [
 
 [[package]]
 name = "apscheduler"
-version = "3.11.3"
+version = "3.11.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "tzlocal" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8c/6b/eeff360196bb20b312c9e762a820fd1b2c6d809466c755ef57863478e454/apscheduler-3.11.3.tar.gz", hash = "sha256:cd2fcc9330039a81a5893472ad49facf23a6d5604cbe1d918c835c6de7834d5a", size = 110312, upload-time = "2026-06-28T19:39:22.493Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/3d/963e2e1cbda552fe468cf4cf4012d2578b284329b97d1cd8689afdb13636/apscheduler-3.11.4.tar.gz", hash = "sha256:057fc1520780346156f980dfb74e67ac37a447f09ae0502d0acf814b2d157ed8", size = 118733, upload-time = "2026-12-21T01:47:27.456Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/c9/8638db32514dbb9157b3d82680c6faea89283523edf9ed2415ea3884f2ae/apscheduler-3.11.3-py3-none-any.whl", hash = "sha256:bbeb2ec02d23d3c06a6c07ed7f0f3939ada6680eb121fae809a69bb42c537a30", size = 66024, upload-time = "2026-06-28T19:39:20.982Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/94/9a4213c49d7a0af57f3e707d0f2bb0b9cb1b7f8bb466700ee835e1c88e75/apscheduler-3.11.4-py3-none-any.whl", hash = "sha256:3f2382b3159137bd690363b816a44e8055f0a71b9365abe092d5883f9e1c9ab9", size = 65534, upload-time = "2026-12-21T01:47:25.96Z" },
 ]
 
 [[package]]
@@ -1169,7 +1169,7 @@ requires-dist = [
     { name = "aiorwlock", specifier = ">=1.6.0" },
     { name = "aiosqlite", specifier = ">=0.21.0" },
     { name = "alembic", specifier = ">=1.20.1" },
-    { name = "apscheduler", specifier = ">=3.11.3" },
+    { name = "apscheduler", specifier = ">=3.11.4" },
     { name = "asyncmy", marker = "sys_platform != 'win32'", specifier = ">=0.2.18" },
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "bcrypt", specifier = "==5.1.0" },
