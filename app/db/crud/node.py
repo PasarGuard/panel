@@ -610,25 +610,54 @@ def _table_model(table: UsageTable):
     raise ValueError("Invalid table enum")
 
 
+def _same_timestamp(actual: datetime | None, expected: datetime | None) -> bool:
+    if actual is None or expected is None:
+        return actual is expected
+    if actual.tzinfo is not None:
+        actual = actual.astimezone(UTC).replace(tzinfo=None)
+    if expected.tzinfo is not None:
+        expected = expected.astimezone(UTC).replace(tzinfo=None)
+    return actual == expected
+
+
+def _row_matches_expected(row, upd: dict) -> bool:
+    if row.status in (NodeStatus.disabled, NodeStatus.limited):
+        return False
+    expected_status = upd.get("expected_status")
+    if expected_status is not None and row.status != expected_status:
+        return False
+    if "expected_last_status_change" in upd and not _same_timestamp(
+        row.last_status_change, upd["expected_last_status_change"]
+    ):
+        return False
+    for field in ("message", "xray_version", "node_version"):
+        key = f"expected_{field}"
+        if key in upd and getattr(row, field) != upd[key]:
+            return False
+    return True
+
+
 async def bulk_update_node_status(
     db: AsyncSession,
     updates: list[dict],
-) -> None:
+) -> set[int]:
     """
     Update multiple node statuses in a single query using bindparam.
 
+    Locks the target rows in ascending node_id order on every attempt, skips any row
+    that became disabled/limited or changed since the caller's snapshot, and returns
+    the set of node IDs that were actually updated.
+
     Args:
         db (AsyncSession): The database session.
-        updates (list[dict]): List of updates with keys: node_id, status, message, xray_version, node_version.
+        updates (list[dict]): List of updates with keys: node_id, status, message,
+            xray_version, node_version, plus optional expected_* snapshot fields.
 
-    Example:
-        updates = [
-            {"node_id": 1, "status": NodeStatus.connected, "message": "", "xray_version": "1.8.0", "node_version": "0.1.0"},
-            {"node_id": 2, "status": NodeStatus.error, "message": "Connection failed", "xray_version": "", "node_version": ""},
-        ]
+    Returns:
+        set[int]: IDs of nodes whose status rows were actually updated.
     """
     if not updates:
-        return
+        return set()
 
     stmt = (
         update(Node)
@@ -648,21 +677,56 @@ async def bulk_update_node_status(
 
     # Workers updating the same nodes must lock the rows in the same order, or the database ends one of them
     # as a deadlock.
-    now = datetime.now(UTC)
-    updates = sorted(({**upd, "now": now} for upd in updates), key=itemgetter("node_id"))
+    ordered_updates = sorted(updates, key=itemgetter("node_id"))
+    node_ids = [upd["node_id"] for upd in ordered_updates]
+
+    lock_stmt = (
+        select(
+            Node.id,
+            Node.status,
+            Node.last_status_change,
+            Node.message,
+            Node.xray_version,
+            Node.node_version,
+        )
+        .where(Node.id.in_(node_ids))
+        .order_by(Node.id)
+        .with_for_update(key_share=True)
+    )
 
     for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
         try:
-            # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
-            conn = await db.connection()
-            await conn.execute(stmt, updates)
+            await begin_immediate_if_sqlite(db)
+            locked_rows = (await db.execute(lock_stmt)).all()
+            rows_by_id = {row.id: row for row in locked_rows}
+
+            now = datetime.now(UTC)
+            matched_updates = [
+                {
+                    "node_id": upd["node_id"],
+                    "status": upd["status"],
+                    "message": upd["message"],
+                    "xray_version": upd["xray_version"],
+                    "node_version": upd["node_version"],
+                    "now": now,
+                }
+                for upd in ordered_updates
+                if (row := rows_by_id.get(upd["node_id"])) is not None and _row_matches_expected(row, upd)
+            ]
+
+            if matched_updates:
+                # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
+                conn = await db.connection()
+                await conn.execute(stmt, matched_updates)
             await db.commit()
-            return
+            return {upd["node_id"] for upd in matched_updates}
         except DBAPIError as err:
             await db.rollback()
             if attempt == DEADLOCK_MAX_RETRIES or not is_retriable_db_error(err):
                 raise
             await asyncio.sleep(0.1 * attempt)
+
+    return set()
 
 
 async def clear_usage_data(

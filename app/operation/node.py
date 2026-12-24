@@ -834,7 +834,7 @@ class NodeOperation(BaseOperation):
 
     async def connect_nodes_bulk(
         self,
-        db: AsyncSession,
+        db: AsyncSession | None,
         nodes: list[Node],
         *,
         force_start: bool = False,
@@ -1054,15 +1054,39 @@ class NodeOperation(BaseOperation):
     async def _remove_node_remote(self, node_id: int) -> None:
         await node_nats_client.publish("remove_node", {"node_id": node_id})
 
+    @staticmethod
+    async def _release_read_session(db: AsyncSession | None) -> None:
+        """Return a clean read-only session's connection to the pool before long-running node I/O."""
+        if db is None or not hasattr(db, "in_transaction") or not db.in_transaction():
+            return
+        if getattr(db, "new", None) or getattr(db, "dirty", None) or getattr(db, "deleted", None):
+            return
+        await db.close()
+
     async def _connect_nodes_bulk_local(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         if not nodes:
             return
 
+        # Snapshot observed node state upfront so concurrent updates after a retry never overwrite fresher rows
+        # and notifications never depend on live ORM attributes.
+        node_names: dict[int, str] = {}
+        expected_by_id: dict[int, dict] = {}
+        for node in nodes:
+            if node is None:
+                continue
+            node_names[node.id] = node.name
+            guard: dict = {"expected_status": node.status}
+            for field in ("last_status_change", "message", "xray_version", "node_version"):
+                if hasattr(node, field):
+                    guard[f"expected_{field}"] = getattr(node, field)
+            expected_by_id[node.id] = guard
+
         core_ids = {node.core_config_id or 1 for node in nodes}
         cores_by_id, users_by_core = await self._get_core_users_map(core_ids)
         sem = asyncio.Semaphore(CONNECT_CONCURRENCY)
+        status_write_lock = asyncio.Lock()
 
         async def connect_single(node: Node) -> dict | None:
             if node is None or node.status in (NodeStatus.disabled, NodeStatus.limited):
@@ -1090,24 +1114,26 @@ class NodeOperation(BaseOperation):
                     stop_first=stop_first,
                 )
 
-        nodes_dict = {node.id: node for node in nodes}
-
         async def connect_group(group: list[Node]) -> None:
             results = await asyncio.gather(*[connect_single(node) for node in group])
 
             # Filter out None results
             valid_results = [r for r in results if r is not None]
+            if not valid_results:
+                return
+
+            guarded_results = [{**expected_by_id.get(result["node_id"], {}), **result} for result in valid_results]
 
             notifications_to_send = []
             for result in valid_results:
-                node = nodes_dict.get(result["node_id"])
-                if not node:
+                node_name = node_names.get(result["node_id"])
+                if node_name is None:
                     continue
 
                 # Create lightweight notification object
                 node_notif = NodeNotification(
                     id=result["node_id"],
-                    name=node.name,
+                    name=node_name,
                     xray_version=result.get("xray_version"),
                     node_version=result.get("node_version"),
                     message=result.get("message"),
@@ -1121,13 +1147,16 @@ class NodeOperation(BaseOperation):
                     }
                 )
 
-            # Bulk update the group's statuses in ONE query, on its own session: a retry after a deadlock rolls back,
-            # which would expire the nodes that the other group still reads.
-            async with GetDB() as status_db:
-                await bulk_update_node_status(status_db, valid_results)
+            # Bulk update the group's statuses in ONE query, on its own short-lived session: a retry after a
+            # deadlock rolls back, which would expire ORM instances on a shared caller session. Serializing the
+            # write lock keeps a single bulk connect within one pool connection even when both groups finish together.
+            async with status_write_lock, GetDB() as status_db:
+                applied_ids = await bulk_update_node_status(status_db, guarded_results)
 
-            # Send notifications using pre-built objects
+            # Send notifications only for rows whose status transition actually landed.
             for notif in notifications_to_send:
+                if applied_ids is not None and notif["node"].id not in applied_ids:
+                    continue
                 if notif["status"] == NodeStatus.connected and notif["old_status"] != NodeStatus.connected:
                     asyncio.create_task(notification.connect_node(notif["node"]))
                 elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
@@ -1146,7 +1175,7 @@ class NodeOperation(BaseOperation):
         await asyncio.gather(*[connect_group(group) for group in groups if group])
 
     async def _connect_nodes_bulk_sync(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         await self._connect_nodes_bulk_local(db, nodes, force_start=force_start, stop_first=stop_first)
         for node in nodes:
@@ -1154,7 +1183,7 @@ class NodeOperation(BaseOperation):
                 await publish_node_sync("connect", node.id)
 
     async def _connect_nodes_bulk_remote(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         if not nodes:
             return
@@ -1276,7 +1305,8 @@ class NodeOperation(BaseOperation):
             ),
             load_usage_logs=False,
         )
-        await self.connect_nodes_bulk(db, nodes, force_start=True, stop_first=stop_first)
+        await NodeOperation._release_read_session(db)
+        await self.connect_nodes_bulk(None, nodes, force_start=True, stop_first=stop_first)
 
     async def _restart_all_nodes_remote(
         self, db: AsyncSession, admin: AdminDetails, core_id: int | None, *, stop_first: bool = True
@@ -1749,13 +1779,15 @@ class NodeOperation(BaseOperation):
         self, db: AsyncSession, bulk_nodes: BulkNodeSelection, admin: AdminDetails
     ) -> BulkNodesActionResponse:
         db_nodes = await self._get_validated_nodes(db, bulk_nodes.ids)
+        response = self._build_bulk_action_response(db_nodes)
+        await NodeOperation._release_read_session(db)
 
-        await self.connect_nodes_bulk(db, db_nodes, force_start=True)
+        await self.connect_nodes_bulk(None, db_nodes, force_start=True)
 
-        for db_node in db_nodes:
-            logger.info(f'Node "{db_node.name}" restarted by admin "{admin.username}"')
+        for node_name in response.nodes:
+            logger.info(f'Node "{node_name}" restarted by admin "{admin.username}"')
 
-        return self._build_bulk_action_response(db_nodes)
+        return response
 
     async def bulk_update_nodes(
         self, db: AsyncSession, bulk_nodes: BulkNodeSelection, admin: AdminDetails
