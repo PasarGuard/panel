@@ -1,4 +1,4 @@
-"""The subscription-update cleanup keeps each user's newest updates with one statement of fixed size. Runs on SQLite
+"""The subscription-update cleanup keeps each user's newest updates with statements of fixed size. Runs on SQLite
 by default and on PostgreSQL/MySQL/MariaDB with TEST_FROM=github."""
 
 from __future__ import annotations
@@ -194,3 +194,34 @@ async def test_cleanup_orders_equal_timestamps_by_id_desc(cleanup_db):
 
     assert remaining_over == list(reversed(over_ids))[:LIMIT]
     assert remaining_exact == list(reversed(exact_ids))
+
+
+@pytest.mark.asyncio
+async def test_cleanup_runs_no_delete_when_nobody_is_over_the_limit(cleanup_db):
+    before = await _seed(cleanup_db, [LIMIT, 1, 0], "none_over")
+    statements: list[str] = []
+    async with cleanup_db() as db:
+        sync_engine = db.bind.sync_engine
+
+    def record(_conn, _cursor, statement, *_args):
+        statements.append(statement.lstrip().upper())
+
+    event.listen(sync_engine, "before_cursor_execute", record)
+    try:
+        await job.cleanup_user_subscription_updates()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", record)
+
+    assert not [statement for statement in statements if statement.startswith("DELETE")]
+    assert await _updates_by_user(cleanup_db, list(before)) == before
+
+
+@pytest.mark.asyncio
+async def test_cleanup_covers_every_user_when_split_into_several_deletes(cleanup_db, monkeypatch):
+    monkeypatch.setattr(job, "USERS_PER_DELETE", 2)
+    before = await _seed(cleanup_db, [LIMIT + 1, LIMIT + 2, LIMIT, LIMIT + 3, LIMIT + 4, LIMIT + 5], "split")
+
+    await job.cleanup_user_subscription_updates()
+
+    after = await _updates_by_user(cleanup_db, list(before))
+    assert after == {user_id: ids[:LIMIT] for user_id, ids in before.items()}
