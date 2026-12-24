@@ -17,7 +17,6 @@ def test_general_settings_custom_variables_round_trip(access_token):
             headers=auth_headers(access_token),
             json={
                 "general": {
-                    "default_method": settings_response.json()["general"]["default_method"],
                     "custom_variables": custom_variables,
                 }
             },

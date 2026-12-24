@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.core.manager import core_manager
+from app.core.xray import XRayConfig
 from app.db import AsyncSession, GetDB
 from app.db.crud.node import (
     bulk_reset_node_usage,
@@ -30,7 +31,7 @@ from app.db.crud.node import (
     reset_node_usage,
     update_node_status,
 )
-from app.db.crud.user import get_user_by_id, get_user_count_metric_stats
+from app.db.crud.user import get_user_count_metric_stats
 from app.db.models import Node, NodeStatus
 from app.models.admin import AdminDetails
 from app.models.core import CoreType
@@ -72,13 +73,15 @@ from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
 from app.nats.node_rpc import node_nats_client
 from app.node import UserSyncPreemptedError, core_users, node_manager
-from app.node.bridge import FullSyncConflictError
+from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
 from app.node.manager_sync import publish_node_sync
 from app.node.nats_memory import clear_bridge_memory_for_node
 from app.operation import BaseOperation, OperatorType
 from app.operation.permissions import PermissionDenied, enforce_permission
 from app.utils.logger import get_logger
+from app.utils.pending_reads import PendingReads
+from app.utils.performance import phase
 from config import runtime_settings
 
 MAX_MESSAGE_LENGTH = 128
@@ -162,6 +165,7 @@ class NodeOperation(BaseOperation):
     def __init__(self, operator_type: OperatorType):
         """Select local or remote node-operation handlers for this process role."""
         super().__init__(operator_type)
+        self._node_stats_reads = PendingReads[NodeRealtimeStats]()
         if runtime_settings.role.runs_node:
             sync = needs_shared_bridge_memory()
             self._update_node_impl = self._update_node_sync if sync else self._update_node_local
@@ -448,6 +452,10 @@ class NodeOperation(BaseOperation):
                     # Skip; the next retry cycle will check again once it's done.
                     return
 
+        if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+            info = await pg_node.info()
+            require_inbound_shadowsocks_support(info.node_version if info else "")
+
         # Healthy attachments and in-flight starts do not need a user snapshot.
         # Resolve it only when the remote backend really needs to be started,
         # inside the node's full-sync fence: Start replaces the core's user set
@@ -564,6 +572,8 @@ class NodeOperation(BaseOperation):
         if not force_start:
             try:
                 if await pg_node.get_health() == Health.HEALTHY:
+                    if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+                        require_inbound_shadowsocks_support(await pg_node.node_version())
                     if old_status == NodeStatus.connected:
                         return None
                     node_version, core_version = await pg_node.get_versions()
@@ -726,7 +736,7 @@ class NodeOperation(BaseOperation):
         if modified_node.core_config_id is not None:
             await self.get_validated_core_config(db, modified_node.core_config_id)
 
-        updates = modified_node.model_dump(exclude_none=True)
+        updates = modified_node.model_dump(exclude_none=True, exclude_unset=True)
         current = {field: getattr(db_node, field) for field in NODE_RESTART_FIELDS}
         # A node without a core runs the default core; sending it is not a core change.
         current["core_config_id"] = current["core_config_id"] or 1
@@ -928,7 +938,8 @@ class NodeOperation(BaseOperation):
         return await get_node_stats(db, node_id, start, end, period=query.period)
 
     async def get_node_system_stats(self, node_id: int) -> NodeRealtimeStats:
-        return await self._get_node_stats_impl(node_id)
+        with phase("node.realtime"):
+            return await self._node_stats_reads.run(node_id, lambda: self._get_node_stats_impl(node_id))
 
     async def get_nodes_system_stats(self) -> dict[int, NodeRealtimeStats | None]:
         return await self._get_nodes_stats_impl()
@@ -1364,18 +1375,15 @@ class NodeOperation(BaseOperation):
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
+    # The routes have already loaded the user and checked access, so the three lookups below only need the id.
     async def _get_user_online_stats_local(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
         node = await node_manager.get_node(node_id)
 
         if node is None:
             await self.raise_error(message="Node not found", code=404)
 
         try:
-            stats = await node.get_user_online_stats(email=f"{db_user.id}")
+            stats = await node.get_user_online_stats(email=f"{user_id}")
         except NodeAPIError as e:
             await self.raise_error(message=e.detail, code=e.code)
 
@@ -1391,11 +1399,7 @@ class NodeOperation(BaseOperation):
             await self.handle_rpc_error(exc)
 
     async def _get_user_ip_list_local(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
-        email = f"{db_user.id}"
+        email = f"{user_id}"
         ips = await self._get_node_user_ip_list_safe(node_id, email)
 
         if ips is None:
@@ -1411,12 +1415,8 @@ class NodeOperation(BaseOperation):
             await self.handle_rpc_error(exc)
 
     async def _get_user_ip_list_all_local(self, db: AsyncSession, user_id: int) -> UserIPListAll:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
         nodes = await node_manager.get_healthy_nodes()
-        email = f"{db_user.id}"
+        email = f"{user_id}"
 
         ip_list_tasks = {id: asyncio.create_task(self._get_node_user_ip_list_safe(id, email)) for id, _ in nodes}
 

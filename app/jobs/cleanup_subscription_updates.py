@@ -1,4 +1,4 @@
-from sqlalchemy import delete, func, select
+from sqlalchemy import bindparam, delete, func, select
 
 from app import scheduler
 from app.db import GetDB
@@ -9,6 +9,8 @@ from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
 
 logger = get_logger("jobs")
+
+USERS_PER_DELETE = 1000
 
 
 async def cleanup_user_subscription_updates():
@@ -22,29 +24,47 @@ async def cleanup_user_subscription_updates():
     await flush_user_sub_updates()
 
     async with GetDB() as db:
-        # Rank each user's updates newest first and delete everything past the limit in one statement: no list of
-        # user ids (asyncpg rejects more than 32767 bind parameters) and no per-user loop. Window functions need
-        # SQLite 3.25+, MySQL 8.0+ or MariaDB 10.2+. Reading from the derived table also lets MySQL delete from the
-        # table the subquery reads.
-        ranked = select(
-            UserSubscriptionUpdate.id,
-            func.row_number()
-            .over(
-                partition_by=UserSubscriptionUpdate.user_id,
-                order_by=(UserSubscriptionUpdate.created_at.desc(), UserSubscriptionUpdate.id.desc()),
+        # Find the users over the limit first: usually there are few or none, and then no DELETE runs at all.
+        over_limit = (
+            await db.scalars(
+                select(UserSubscriptionUpdate.user_id)
+                .group_by(UserSubscriptionUpdate.user_id)
+                .having(func.count(UserSubscriptionUpdate.id) > clients_limit)
             )
-            .label("rn"),
-        ).subquery()
-        excess_ids = select(ranked.c.id).where(ranked.c.rn > clients_limit)
-        result = await db.execute(
-            delete(UserSubscriptionUpdate)
-            .where(UserSubscriptionUpdate.id.in_(excess_ids))
-            .execution_options(synchronize_session=False)
-        )
+        ).all()
+
+        deleted = 0
+        for start in range(0, len(over_limit), USERS_PER_DELETE):
+            # The ids are rendered into the statement: asyncpg rejects more than 32767 bind parameters.
+            user_ids = bindparam(
+                None, list(over_limit[start : start + USERS_PER_DELETE]), expanding=True, literal_execute=True
+            )
+            # Rank these users' updates newest first and delete everything past the limit. Window functions need
+            # SQLite 3.25+, MySQL 8.0+ or MariaDB 10.2+. Reading from the derived table also lets MySQL delete from
+            # the table the subquery reads.
+            ranked = (
+                select(
+                    UserSubscriptionUpdate.id,
+                    func.row_number()
+                    .over(
+                        partition_by=UserSubscriptionUpdate.user_id,
+                        order_by=(UserSubscriptionUpdate.created_at.desc(), UserSubscriptionUpdate.id.desc()),
+                    )
+                    .label("rn"),
+                )
+                .where(UserSubscriptionUpdate.user_id.in_(user_ids))
+                .subquery()
+            )
+            result = await db.execute(
+                delete(UserSubscriptionUpdate)
+                .where(UserSubscriptionUpdate.id.in_(select(ranked.c.id).where(ranked.c.rn > clients_limit)))
+                .execution_options(synchronize_session=False)
+            )
+            deleted += result.rowcount
         await db.commit()
 
-        if result.rowcount:
-            logger.info(f"Cleaned up {result.rowcount} old subscription updates")
+        if deleted:
+            logger.info(f"Cleaned up {deleted} old subscription updates")
         else:
             logger.info("No users with excess subscription updates")
 
