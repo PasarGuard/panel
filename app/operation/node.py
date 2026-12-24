@@ -1079,6 +1079,8 @@ class NodeOperation(BaseOperation):
         # so routine version syncs do not suppress real status transitions or core-apply rejections.
         node_names: dict[int, str] = {}
         expected_by_id: dict[int, dict] = {}
+        target_by_id: dict[int, dict] = {}
+        started_bridges: dict[int, object] = {}
         for node in nodes:
             if node is None:
                 continue
@@ -1088,6 +1090,9 @@ class NodeOperation(BaseOperation):
                 if hasattr(node, field):
                     guard[f"expected_{field}"] = getattr(node, field)
             expected_by_id[node.id] = guard
+            target_by_id[node.id] = {
+                field: getattr(node, field) for field in ("address", "port", "core_config_id") if hasattr(node, field)
+            }
 
         core_ids = {node.core_config_id or 1 for node in nodes}
         cores_by_id, users_by_core = await self._get_core_users_map(core_ids)
@@ -1100,7 +1105,7 @@ class NodeOperation(BaseOperation):
 
             async with sem:
                 try:
-                    await node_manager.update_node(node)
+                    started_bridge = await node_manager.update_node(node)
                 except NodeAPIError as e:
                     return {
                         "node_id": node.id,
@@ -1110,6 +1115,9 @@ class NodeOperation(BaseOperation):
                         "node_version": "",
                         "old_status": node.status,
                     }
+
+                if isinstance(started_bridge, PasarGuardNode):
+                    started_bridges[node.id] = started_bridge
 
                 core_id = node.core_config_id or 1
                 return await self.connect_node(
@@ -1162,11 +1170,18 @@ class NodeOperation(BaseOperation):
             async def reconcile_skipped_connect(node_id: int) -> None:
                 async with status_write_lock, GetDB() as check_db:
                     live_node = await get_node_by_id(check_db, node_id, load_usage_logs=False)
-                if live_node is None or live_node.status not in (NodeStatus.connecting, NodeStatus.error):
+                # Only reconcile rows still in error: connecting/disabled/limited/connected mean a newer
+                # edit, enable/disable, or connect owns the node's lifecycle.
+                if live_node is None or live_node.status != NodeStatus.error:
+                    return
+                if any(
+                    getattr(live_node, field, None) != value for field, value in target_by_id.get(node_id, {}).items()
+                ):
                     return
 
+                expected_bridge = started_bridges.get(node_id)
                 pg_node = await node_manager.get_node(node_id)
-                if pg_node is None:
+                if pg_node is None or (expected_bridge is not None and pg_node is not expected_bridge):
                     return
                 try:
                     if await pg_node.get_health() != Health.HEALTHY:
@@ -1175,15 +1190,33 @@ class NodeOperation(BaseOperation):
                 except Exception:
                     return
 
+                # Bail out if a concurrent edit or reconnect replaced the bridge while probing health.
+                if await node_manager.get_node(node_id) is not pg_node:
+                    return
+
+                reconcile_update = {
+                    "node_id": node_id,
+                    "status": NodeStatus.connected,
+                    "message": "",
+                    "xray_version": core_version,
+                    "node_version": node_version,
+                    "expected_status": live_node.status,
+                    "expected_last_status_change": live_node.last_status_change,
+                    "expected_message": live_node.message,
+                }
                 async with status_write_lock, GetDB() as reconcile_db:
-                    await NodeOperation._update_single_node_status(
-                        reconcile_db,
-                        node_id,
-                        NodeStatus.connected,
-                        message="",
-                        xray_version=core_version,
-                        node_version=node_version,
-                        expected_status=live_node.status,
+                    reconciled_ids = await bulk_update_node_status(reconcile_db, [reconcile_update])
+
+                if isinstance(reconciled_ids, set) and node_id in reconciled_ids:
+                    asyncio.create_task(
+                        notification.connect_node(
+                            NodeNotification(
+                                id=node_id,
+                                name=live_node.name,
+                                xray_version=core_version,
+                                node_version=node_version,
+                            )
+                        )
                     )
 
             has_applied_set = isinstance(applied_ids, set)

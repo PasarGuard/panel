@@ -508,3 +508,214 @@ async def test_bulk_connect_reconciles_skipped_success_after_in_flight_health_er
             connect_notif.assert_not_called()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bulk_connect_reconcile_preserves_newer_error_committed_during_health_probe(tmp_path, monkeypatch):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=1, pool_timeout=1.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("reconcile-race-node", 1, NodeStatus.error)])
+        t0 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+
+        async with session_factory() as setup_db:
+            live = (await setup_db.scalars(select(Node).where(Node.id == node_id))).one()
+            live.message = "old error"
+            live.last_status_change = t0
+            await setup_db.commit()
+
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                await update_node_status(other_db, live, status=NodeStatus.error, message="probe failed during start")
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.connected,
+                "message": "",
+                "xray_version": "1.8.24",
+                "node_version": "0.13.0",
+                "old_status": db_node.status,
+            }
+
+        async def racing_get_health():
+            # Another health check commits a newer error while reconciliation's health probe is in flight.
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                await update_node_status(
+                    other_db, live, status=NodeStatus.error, message="newer probe failed during reconcile"
+                )
+            return Health.HEALTHY
+
+        bridge = SimpleNamespace(
+            get_health=AsyncMock(side_effect=racing_get_health),
+            get_versions=AsyncMock(return_value=("0.13.0", "1.8.24")),
+        )
+        connect_notif = AsyncMock()
+
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(node_module.node_manager, "get_node", AsyncMock(return_value=bridge))
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", connect_notif)
+        monkeypatch.setattr(node_module.notification, "error_node", AsyncMock())
+
+        op = object.__new__(NodeOperation)
+        await op._connect_nodes_bulk_local(None, nodes)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            row = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
+            assert row.status == NodeStatus.error
+            assert row.message == "newer probe failed during reconcile"
+
+        connect_notif.assert_not_called()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bulk_connect_reconcile_skips_node_reopened_as_connecting_by_modify(tmp_path, monkeypatch):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=1, pool_timeout=1.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("modified-node", 1, NodeStatus.error)])
+        t0 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+
+        async with session_factory() as setup_db:
+            live = (await setup_db.scalars(select(Node).where(Node.id == node_id))).one()
+            live.message = "old error"
+            live.last_status_change = t0
+            await setup_db.commit()
+
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            # Concurrent modify_node resets status to connecting before replacing the bridge.
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                live.address = "10.0.0.99"
+                live.status = NodeStatus.connecting
+                live.message = None
+                await other_db.commit()
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.connected,
+                "message": "",
+                "xray_version": "1.8.24",
+                "node_version": "0.13.0",
+                "old_status": db_node.status,
+            }
+
+        old_bridge = SimpleNamespace(
+            get_health=AsyncMock(return_value=Health.HEALTHY),
+            get_versions=AsyncMock(return_value=("0.13.0", "1.8.24")),
+        )
+        connect_notif = AsyncMock()
+
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(node_module.node_manager, "get_node", AsyncMock(return_value=old_bridge))
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", connect_notif)
+        monkeypatch.setattr(node_module.notification, "error_node", AsyncMock())
+
+        op = object.__new__(NodeOperation)
+        await op._connect_nodes_bulk_local(None, nodes)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            row = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
+            assert row.status == NodeStatus.connecting
+            assert row.address == "10.0.0.99"
+
+        connect_notif.assert_not_called()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bulk_connect_reconcile_skips_when_bridge_instance_replaced_during_probe(tmp_path, monkeypatch):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=1, pool_timeout=1.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("bridge-swap-node", 1, NodeStatus.error)])
+        t0 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+
+        async with session_factory() as setup_db:
+            live = (await setup_db.scalars(select(Node).where(Node.id == node_id))).one()
+            live.message = "old error"
+            live.last_status_change = t0
+            await setup_db.commit()
+
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                await update_node_status(other_db, live, status=NodeStatus.error, message="probe failed during start")
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.connected,
+                "message": "",
+                "xray_version": "1.8.24",
+                "node_version": "0.13.0",
+                "old_status": db_node.status,
+            }
+
+        new_bridge = SimpleNamespace(
+            get_health=AsyncMock(return_value=Health.BROKEN),
+            get_versions=AsyncMock(return_value=("", "")),
+        )
+        active_bridge = {"current": None}
+
+        async def swap_during_health():
+            active_bridge["current"] = new_bridge
+            return Health.HEALTHY
+
+        old_bridge = SimpleNamespace(
+            get_health=AsyncMock(side_effect=swap_during_health),
+            get_versions=AsyncMock(return_value=("0.13.0", "1.8.24")),
+        )
+        active_bridge["current"] = old_bridge
+        connect_notif = AsyncMock()
+
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(
+            node_module.node_manager,
+            "get_node",
+            AsyncMock(side_effect=lambda _node_id: active_bridge["current"]),
+        )
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", connect_notif)
+        monkeypatch.setattr(node_module.notification, "error_node", AsyncMock())
+
+        op = object.__new__(NodeOperation)
+        await op._connect_nodes_bulk_local(None, nodes)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            row = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
+            assert row.status == NodeStatus.error
+            assert row.message == "probe failed during start"
+
+        connect_notif.assert_not_called()
+    finally:
+        await engine.dispose()
