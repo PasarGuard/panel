@@ -3234,8 +3234,8 @@ def test_bulk_create_wireguard_users_checks_keys_and_access_once_per_batch(acces
         key_lookups = [s for s, params in statements if "FROM users" in s and "public_key" in s + params]
         core_reads = [s for s, _ in statements if "FROM core_configs" in s]
         # one batched lookup before the insert and one in the allocator, not one per user
-        assert len(key_lookups) <= 2
-        assert len(core_reads) < count
+        assert 1 <= len(key_lookups) <= 2
+        assert 1 <= len(core_reads) < count
 
         peer_ips, public_keys = [], []
         for username in usernames:
