@@ -23,7 +23,6 @@ const BulkCreatePage = lazyWithChunkRecovery(() => import('../pages/_dashboard.b
 const BulkDataPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.bulk.data'))
 const BulkExpirePage = lazyWithChunkRecovery(() => import('../pages/_dashboard.bulk.expire'))
 const BulkGroupsPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.bulk.groups'))
-const BulkProxyPage = lazyWithChunkRecovery(() => import('../pages/_dashboard.bulk.proxy'))
 const Groups = lazyWithChunkRecovery(() => import('../pages/_dashboard.groups'))
 const Hosts = lazyWithChunkRecovery(() => import('../pages/_dashboard.hosts'))
 const Nodes = lazyWithChunkRecovery(() => import('../pages/_dashboard.nodes'))
@@ -371,14 +370,6 @@ export const router = createHashRouter([
             element: (
               <Suspense fallback={<LoadingSpinner />}>
                 <BulkCreatePage />
-              </Suspense>
-            ),
-          },
-          {
-            path: '/bulk/proxy',
-            element: (
-              <Suspense fallback={<LoadingSpinner />}>
-                <BulkProxyPage />
               </Suspense>
             ),
           },

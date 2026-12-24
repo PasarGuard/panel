@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { XrayParityFormControl, isBooleanParityField, type XrayProfileTagOptions } from '@/features/core-editor/components/shared/xray-parity-form-control'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
+import { XrayBurstObservatoryFields } from '@/features/core-editor/components/xray/xray-burst-observatory-fields'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from '@/features/core-editor/hooks/use-xray-persist-modify-guard'
@@ -17,6 +18,8 @@ import { inferParityFieldMode, parseRoutingRuleFieldValue, routingBalancerFieldT
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { validateBalancerForCommit } from '@/features/core-editor/kit/balancer-dialog-schema'
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '@/features/core-editor/kit/profile-tag-uniqueness'
+import { collectOutboundSelectors, uniqueNonEmptyTags } from '@/features/core-editor/kit/xray-burst-observatory'
+import { patchJsonObject, readTopLevelObject, setTopLevelObject } from '@/features/core-editor/kit/xray-config-sections'
 import { remapIndexAfterArrayMove } from '@/features/core-editor/kit/remap-index-after-move'
 import { createDefaultRoutingBalancer, getGeneratedRoutingBalancerFields } from '@pasarguard/xray-config-kit'
 import type { JsonObject, JsonValue, Profile, Routing, RoutingBalancer } from '@pasarguard/xray-config-kit'
@@ -72,29 +75,8 @@ function balancerSearchHaystack(b: RoutingBalancer): string {
   return parts.join(' ')
 }
 
-function uniqueNonEmptyTags(tags: (string | undefined)[] | undefined): string[] {
-  return [...new Set((tags ?? []).filter((t): t is string => typeof t === 'string' && t.trim() !== ''))]
-}
-
 /** Xray balancer.strategy.type values (see `conf/router` balancing strategy). */
 const BALANCING_STRATEGY_TYPES = ['random', 'roundRobin', 'leastPing', 'leastLoad'] as const
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function compactJsonObject(settings: Record<string, JsonValue | undefined>): JsonObject | undefined {
-  const next: Record<string, JsonValue> = {}
-  for (const [key, value] of Object.entries(settings)) {
-    if (value === undefined) continue
-    next[key] = value
-  }
-  return Object.keys(next).length > 0 ? next : undefined
-}
-
-function mutableJsonObject(value: JsonObject | undefined): Record<string, JsonValue | undefined> {
-  return isRecord(value) ? { ...(value as Record<string, JsonValue | undefined>) } : {}
-}
 
 function mergeBalancerPatch(balancer: RoutingBalancer, patch: Partial<RoutingBalancer>): RoutingBalancer {
   const next = { ...(balancer as unknown as Record<string, unknown>) }
@@ -113,53 +95,11 @@ function cloneJsonObject(value: JsonObject | undefined): JsonObject | undefined 
   return value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as JsonObject)
 }
 
-function parseOptionalNumber(raw: string): number | undefined {
-  const value = raw.trim()
-  if (!value) return undefined
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
-function readJsonObject(value: unknown): JsonObject | undefined {
-  return isRecord(value) ? (value as JsonObject) : undefined
-}
-
-function readTopLevelObject(profile: Profile, key: string): JsonObject | undefined {
-  return readJsonObject(profile.raw?.topLevel?.[key])
-}
-
-function setTopLevelValue(profile: Profile, key: string, value: JsonValue | undefined): Profile {
-  const topLevel: Record<string, JsonValue> = { ...(profile.raw?.topLevel ?? {}) }
-  if (value === undefined) delete topLevel[key]
-  else topLevel[key] = value
-
-  const source = readJsonObject(profile.raw?.source)
-  const nextSource = source ? { ...source } : undefined
-  if (nextSource) {
-    if (value === undefined) delete nextSource[key]
-    else nextSource[key] = value
-  }
-
-  return {
-    ...profile,
-    raw: {
-      ...(profile.raw ?? {}),
-      topLevel: Object.keys(topLevel).length > 0 ? topLevel : undefined,
-      ...(nextSource ? { source: Object.keys(nextSource).length > 0 ? nextSource : undefined } : {}),
-    },
-  } as Profile
-}
-
 function readStringProperty(obj: JsonObject | undefined, key: string, fallbackKey?: string): string {
   const value = obj?.[key]
   if (typeof value === 'string') return value
   const fallback = fallbackKey ? obj?.[fallbackKey] : undefined
   return typeof fallback === 'string' ? fallback : ''
-}
-
-function readNumberProperty(obj: JsonObject | undefined, key: string): string {
-  const value = obj?.[key]
-  return typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
 }
 
 function readBooleanProperty(obj: JsonObject | undefined, key: string): boolean {
@@ -195,14 +135,6 @@ function defaultBurstObservatory(subjectSelector: string[] = []): JsonObject {
   }
 }
 
-/** Outbound protocols that should never be auto-included as observation subjects (no useful probe target). */
-const OBSERVATION_EXCLUDED_PROTOCOLS = new Set(['blackhole', 'dns', 'loopback'])
-
-function collectOutboundSelectors(profile: Profile): string[] {
-  const observable = (profile.outbounds ?? []).filter(outbound => !OBSERVATION_EXCLUDED_PROTOCOLS.has(outbound.protocol as string))
-  return uniqueNonEmptyTags(observable.map(outbound => outbound.tag))
-}
-
 function balancerRequiresObservation(balancer: RoutingBalancer | undefined): boolean {
   const strategy = balancer?.strategy?.type
   return strategy === 'leastPing' || strategy === 'leastLoad'
@@ -222,7 +154,7 @@ function ensureObservationForProfile(profile: Profile, selector: string[]): Prof
   // otherwise default to `burstObservatory`, which works for any strategy that benefits from probes.
   const key: 'observatory' | 'burstObservatory' = profileHasLeastPingBalancer(profile) ? 'observatory' : 'burstObservatory'
   const value = key === 'observatory' ? defaultObservatory(selector) : defaultBurstObservatory(selector)
-  return setTopLevelValue(profile, key, value)
+  return setTopLevelObject(profile, key, value)
 }
 
 type DialogMode = 'add' | 'edit'
@@ -500,33 +432,15 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
     burstObservatory: cloneJsonObject(burstObservatory),
   })
 
-  const setTopLevelObject = (key: 'observatory' | 'burstObservatory', value: JsonObject | undefined) => {
+  const setObservationObject = (key: ObservationTab, value: JsonObject | undefined) => {
     setObservationDraft(current => ({ ...(current ?? createObservationDraft()), [key]: cloneJsonObject(value) }))
   }
 
-  const patchTopLevelObject = (key: 'observatory' | 'burstObservatory', patch: Record<string, JsonValue | undefined>) => {
+  const patchObservatory = (patch: Record<string, JsonValue | undefined>) => {
     setObservationDraft(current => {
       const draft = current ?? createObservationDraft()
-      const currentObject = mutableJsonObject(draft[key])
-      for (const [field, value] of Object.entries(patch)) {
-        if (value === undefined) delete currentObject[field]
-        else currentObject[field] = value
-      }
-      return { ...draft, [key]: compactJsonObject(currentObject) }
-    })
-  }
-
-  const patchBurstPingConfig = (patch: Record<string, JsonValue | undefined>) => {
-    setObservationDraft(current => {
-      const draft = current ?? createObservationDraft()
-      const burst = mutableJsonObject(draft.burstObservatory)
-      const pingConfig = mutableJsonObject(readJsonObject(burst.pingConfig))
-      for (const [field, value] of Object.entries(patch)) {
-        if (value === undefined) delete pingConfig[field]
-        else pingConfig[field] = value
-      }
-      burst.pingConfig = compactJsonObject(pingConfig) ?? {}
-      return { ...draft, burstObservatory: compactJsonObject(burst) }
+      const observatory = patchJsonObject(draft.observatory, patch)
+      return { ...draft, observatory: Object.keys(observatory).length ? observatory : undefined }
     })
   }
 
@@ -573,8 +487,8 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
   const commitObservationDraft = () => {
     if (!observationDraft) return
     updateXrayProfile(p => {
-      const withObservatory = setTopLevelValue(p, 'observatory', observationDraft.observatory)
-      return setTopLevelValue(withObservatory, 'burstObservatory', observationDraft.burstObservatory)
+      const withObservatory = setTopLevelObject(p, 'observatory', observationDraft.observatory)
+      return setTopLevelObject(withObservatory, 'burstObservatory', observationDraft.burstObservatory)
     })
     setObservationDialogOpen(false)
     setObservationDraft(null)
@@ -866,7 +780,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
                   checked={draftObservatory !== undefined}
                   onCheckedChange={checked => {
                     if (!checked && draftBurstObservatory === undefined && requiresObservationSource) return
-                    setTopLevelObject('observatory', checked ? defaultObservatory(defaultSubjectSelector) : undefined)
+                    setObservationObject('observatory', checked ? defaultObservatory(defaultSubjectSelector) : undefined)
                     if (checked) setObservationTab('observatory')
                   }}
                 />
@@ -904,7 +818,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
                   checked={draftBurstObservatory !== undefined}
                   onCheckedChange={checked => {
                     if (!checked && draftObservatory === undefined && requiresObservationSource) return
-                    setTopLevelObject('burstObservatory', checked ? defaultBurstObservatory(defaultSubjectSelector) : undefined)
+                    setObservationObject('burstObservatory', checked ? defaultBurstObservatory(defaultSubjectSelector) : undefined)
                     if (checked) setObservationTab('burstObservatory')
                   }}
                 />
@@ -932,7 +846,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
                     mode="multi"
                     options={profileTagOptions.outboundTags}
                     valueMulti={readStringArrayProperty(draftObservatory, 'subjectSelector')}
-                    onChangeMulti={next => patchTopLevelObject('observatory', { subjectSelector: next })}
+                    onChangeMulti={next => patchObservatory({ subjectSelector: next })}
                     placeholder={t('coreEditor.balancer.subjectSelectorPlaceholder', {
                       defaultValue: 'Select outbound tag prefixes...',
                     })}
@@ -947,7 +861,7 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
                       dir="ltr"
                       className="h-9 font-mono text-xs"
                       value={readStringProperty(draftObservatory, 'probeURL', 'probeUrl')}
-                      onChange={e => patchTopLevelObject('observatory', { probeURL: e.target.value.trim() || undefined, probeUrl: undefined })}
+                      onChange={e => patchObservatory({ probeURL: e.target.value.trim() || undefined, probeUrl: undefined })}
                       placeholder="https://www.google.com/generate_204"
                     />
                   </div>
@@ -957,109 +871,27 @@ export function XrayBalancersSection({ headerAddPulse, headerAddEpoch }: XrayBal
                       dir="ltr"
                       className="h-9 font-mono text-xs"
                       value={readStringProperty(draftObservatory, 'probeInterval')}
-                      onChange={e => patchTopLevelObject('observatory', { probeInterval: e.target.value.trim() || undefined })}
+                      onChange={e => patchObservatory({ probeInterval: e.target.value.trim() || undefined })}
                       placeholder="10m"
                     />
                   </div>
                   <div className="border-border/70 bg-background/60 flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2 sm:col-span-2">
                     <Label className="min-w-0 text-xs font-medium">{t('coreEditor.balancer.observation.enableConcurrency', { defaultValue: 'Enable concurrency' })}</Label>
-                    <Switch checked={readBooleanProperty(draftObservatory, 'enableConcurrency')} onCheckedChange={checked => patchTopLevelObject('observatory', { enableConcurrency: checked })} />
+                    <Switch checked={readBooleanProperty(draftObservatory, 'enableConcurrency')} onCheckedChange={checked => patchObservatory({ enableConcurrency: checked })} />
                   </div>
                 </div>
               </TabsContent>
             ) : null}
 
-            {draftBurstObservatory
-              ? (() => {
-                  const pingConfig = readJsonObject(draftBurstObservatory.pingConfig)
-                  return (
-                    <TabsContent value="burstObservatory" className="mt-4 space-y-3 text-start">
-                      <div className="flex min-w-0 flex-col gap-2.5">
-                        <Label className="text-xs font-medium">{t('coreEditor.balancer.subjectSelector', { defaultValue: 'Subject selector' })}</Label>
-                        <StringTagPicker
-                          mode="multi"
-                          options={profileTagOptions.outboundTags}
-                          valueMulti={readStringArrayProperty(draftBurstObservatory, 'subjectSelector')}
-                          onChangeMulti={next => patchTopLevelObject('burstObservatory', { subjectSelector: next })}
-                          placeholder={t('coreEditor.balancer.subjectSelectorPlaceholder', {
-                            defaultValue: 'Select outbound tag prefixes...',
-                          })}
-                          clearAllLabel={t('coreEditor.balancer.clearSelectors', { defaultValue: 'Clear all' })}
-                          addButtonLabel={t('coreEditor.balancer.addOutboundTag', { defaultValue: 'Add tag' })}
-                        />
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="flex min-w-0 flex-col gap-2.5 sm:col-span-2">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.destination', { defaultValue: 'Destination' })}</Label>
-                          <Input
-                            dir="ltr"
-                            className="h-9 font-mono text-xs"
-                            value={readStringProperty(pingConfig, 'destination')}
-                            onChange={e => patchBurstPingConfig({ destination: e.target.value.trim() || undefined })}
-                            placeholder="https://www.google.com/generate_204"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-col gap-2.5 sm:col-span-2">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.connectivity', { defaultValue: 'Connectivity' })}</Label>
-                          <Input
-                            dir="ltr"
-                            className="h-9 font-mono text-xs"
-                            value={readStringProperty(pingConfig, 'connectivity')}
-                            onChange={e => patchBurstPingConfig({ connectivity: e.target.value.trim() })}
-                            placeholder="https://www.google.com/generate_204"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-col gap-2.5">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.interval', { defaultValue: 'Interval' })}</Label>
-                          <Input
-                            dir="ltr"
-                            className="h-9 font-mono text-xs"
-                            value={readStringProperty(pingConfig, 'interval')}
-                            onChange={e => patchBurstPingConfig({ interval: e.target.value.trim() || undefined })}
-                            placeholder="1m"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-col gap-2.5">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.timeout', { defaultValue: 'Timeout' })}</Label>
-                          <Input
-                            dir="ltr"
-                            className="h-9 font-mono text-xs"
-                            value={readStringProperty(pingConfig, 'timeout')}
-                            onChange={e => patchBurstPingConfig({ timeout: e.target.value.trim() || undefined })}
-                            placeholder="5s"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-col gap-2.5">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.sampling', { defaultValue: 'Sampling' })}</Label>
-                          <Input
-                            dir="ltr"
-                            inputMode="numeric"
-                            className="h-9 font-mono text-xs"
-                            value={readNumberProperty(pingConfig, 'sampling')}
-                            onChange={e => patchBurstPingConfig({ sampling: parseOptionalNumber(e.target.value) })}
-                            placeholder="10"
-                          />
-                        </div>
-                        <div className="flex min-w-0 flex-col gap-2.5">
-                          <Label className="text-xs font-medium">{t('coreEditor.balancer.observation.httpMethod', { defaultValue: 'HTTP method' })}</Label>
-                          <Select value={readStringProperty(pingConfig, 'httpMethod') || 'HEAD'} onValueChange={value => patchBurstPingConfig({ httpMethod: value })}>
-                            <SelectTrigger className="h-9" dir="ltr">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {['HEAD', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map(method => (
-                                <SelectItem key={method} value={method}>
-                                  {method}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                    </TabsContent>
-                  )
-                })()
-              : null}
+            {draftBurstObservatory && (
+              <TabsContent value="burstObservatory" className="mt-4 text-start">
+                <XrayBurstObservatoryFields
+                  value={draftBurstObservatory}
+                  outboundTags={profileTagOptions.outboundTags}
+                  onChange={value => setObservationObject('burstObservatory', value)}
+                />
+              </TabsContent>
+            )}
           </Tabs>
         ) : (
           <div className="border-border text-muted-foreground rounded-md border border-dashed px-3 py-4 text-xs">

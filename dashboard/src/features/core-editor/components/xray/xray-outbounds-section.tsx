@@ -1,7 +1,8 @@
+import { isObservableOutbound } from '../../kit/xray-burst-observatory'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -11,6 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { isBooleanParityField, XrayParityFormControl } from '@/features/core-editor/components/shared/xray-parity-form-control'
 import { OutboundSpecialProtocolSettings } from '@/features/core-editor/components/xray/outbound-special-protocol-settings'
+import { VlessReverseSettings } from '@/features/core-editor/components/xray/vless-reverse-settings'
 import { FieldMessages } from '@/features/core-editor/components/xray/stream-form-inputs'
 import { guardStreamFormsCommit } from '@/features/core-editor/components/xray/stream-form-validity'
 import { XdriveSettingsFields } from '@/features/core-editor/components/xray/xdrive-settings-fields'
@@ -19,6 +21,8 @@ import { CoreEditorDataTable } from '@/features/core-editor/components/shared/co
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { OutboundLatencyTestDialog } from '@/features/core-editor/components/xray/outbound-latency-test-dialog'
+import { CertificateFingerprintButton } from '@/components/common/certificate-fingerprint-button'
+import { outboundCertificateFingerprintRequest } from '@/features/core-editor/kit/certificate-fingerprint'
 import { pruneSockoptObject, XrayStreamSockoptFields } from '@/features/core-editor/components/shared/xray-stream-sockopt-editor'
 import { XrayStreamFinalmaskFields } from '@/features/core-editor/components/shared/xray-stream-finalmask-editor'
 import { inferParityFieldMode, outboundScalarParityFieldPrefersFullGridWidth, outboundSettingToString, parseOutboundSettingValue } from '@/features/core-editor/kit/xray-parity-value'
@@ -55,6 +59,7 @@ import {
   mergeEditorBodyIntoOutbound,
   normalizeOutboundShareUriForImport,
   normalizeSettingsFromEditor,
+  normalizeVlessReverseSetting,
   outboundEditorBodyFromOutbound,
   stripEmptyStreamSettingsFromRecord,
   stripSparseOutboundEnvelope,
@@ -92,7 +97,7 @@ const PROXY_ENDPOINT_PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsoc
 const OUTBOUND_NO_GENERIC_STREAM_UI = new Set<string>(['freedom', 'blackhole', 'dns'])
 
 /** Parity manifest noise (not user-facing Xray JSON) — omit from the outbound settings grid. */
-const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed'])
+const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed', 'multiplex'])
 
 /**
  * Kit parity keys to hide in the outbound form (we render dedicated controls instead), or omit from JSON.
@@ -111,16 +116,16 @@ function outboundHiddenSettingsKeys(protocol: string): ReadonlySet<string> | und
   return OUTBOUND_HIDDEN_SETTINGS_KEYS[protocol]
 }
 
-/** Scalars edited in `OutboundProxyEndpointSection` — hide from parity grid to avoid duplicates. */
-const ENDPOINT_SCALAR_KEYS_BY_PROTOCOL: Record<string, Set<string>> = {
-  vless: new Set(['address', 'port', 'id', 'encryption', 'flow']),
+/** Fields with dedicated controls in the outbound editor. */
+const DEDICATED_OUTBOUND_SETTINGS_KEYS: Record<string, Set<string>> = {
+  vless: new Set(['address', 'port', 'id', 'encryption', 'flow', 'reverse']),
   vmess: new Set(['address', 'port', 'id', 'alterId', 'security']),
   trojan: new Set(['address', 'port', 'password']),
   shadowsocks: new Set(['address', 'port', 'password', 'method']),
 }
 
 function filterKitSettingsKeys(protocol: string, keys: readonly string[]): string[] {
-  const flatSkip = ENDPOINT_SCALAR_KEYS_BY_PROTOCOL[protocol] ?? new Set<string>()
+  const flatSkip = DEDICATED_OUTBOUND_SETTINGS_KEYS[protocol] ?? new Set<string>()
   return keys.filter(k => !SETTINGS_NESTED_ENDPOINT_KEYS.has(k) && !flatSkip.has(k) && !OUTBOUND_SETTINGS_KIT_BLOCKLIST.has(k))
 }
 
@@ -236,29 +241,12 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function vlessReverseTagFromSettings(settings: Record<string, unknown>): string {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim()
-  if (!reverse || typeof reverse !== 'object' || Array.isArray(reverse)) return ''
-  const tag = (reverse as Record<string, unknown>).tag
-  return typeof tag === 'string' ? tag.trim() : ''
-}
-
-function hasVlessReverseSettings(settings: Record<string, unknown>): boolean {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim().length > 0
-  return !!reverse && typeof reverse === 'object' && !Array.isArray(reverse)
-}
-
 function uniqueOutboundTags(outbounds: Outbound[] | undefined): string[] {
   return [...new Set((outbounds ?? []).map(outbound => String(outbound.tag ?? '').trim()).filter(Boolean))]
 }
 
-/** Outbound protocols that should never be auto-included as observation subjects (no useful probe target). */
-const OBSERVATION_EXCLUDED_PROTOCOLS = new Set(['blackhole', 'dns', 'loopback'])
-
 function uniqueObservableOutboundTags(outbounds: Outbound[] | undefined): string[] {
-  return uniqueOutboundTags((outbounds ?? []).filter(outbound => !OBSERVATION_EXCLUDED_PROTOCOLS.has(outbound.protocol as string)))
+  return uniqueOutboundTags((outbounds ?? []).filter(isObservableOutbound))
 }
 
 function readStringArray(value: unknown): string[] {
@@ -387,7 +375,7 @@ function simpleOutboundStreamSettingsForProtocolSwitch(ob: Outbound): Record<str
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Merge into flattened settings, then canonicalize (`vnext` / `servers`) for storage. */
+/** Apply an endpoint edit to flat settings. */
 function patchOutboundWithSettingsMerge(ob: Outbound, patchOutbound: (next: Outbound) => void, mut: (flat: Record<string, unknown>) => Record<string, unknown>) {
   const flat = { ...flattenOutboundSettings(ob) }
   const merged = mut(flat)
@@ -416,16 +404,16 @@ function collectOutboundRequiredIssues(ob: Outbound, t: (key: string, opts?: Rec
   if (PROXY_ENDPOINT_PROTOCOLS.has(p) || p === 'masque') {
     const s = flattenOutboundSettings(ob)
 
-    if (p === 'vless' && hasVlessReverseSettings(s)) {
-      if (!vlessReverseTagFromSettings(s)) {
+    if (p === 'vless') {
+      const reverse = normalizeVlessReverseSetting(s.reverse)
+      if (reverse && (typeof reverse.tag !== 'string' || !reverse.tag.trim())) {
         issues.push({
           field: 'reverse',
           message: t('coreEditor.outbound.validation.reverseTagRequired', {
-            defaultValue: 'Reverse outbound tag is required.',
+            defaultValue: 'Enter an inbound tag for the reverse proxy.',
           }),
         })
       }
-      return issues
     }
 
     const address = String(s.address ?? '').trim()
@@ -621,7 +609,9 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
   const showOutboundStackedAccordions = useMemo(
     () =>
-      !!ob && ob.protocol !== 'unmanaged' && (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || 'mux' in ob || 'proxySettings' in ob),
+      !!ob &&
+      ob.protocol !== 'unmanaged' &&
+      (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || ob.protocol === 'vless' || ob.protocol === 'vmess' || 'proxySettings' in ob),
     [ob, showOutboundStreamSettingsAccordion, showStandaloneOutboundSockoptAccordion, showOutboundFinalmaskAccordion],
   )
 
@@ -1075,7 +1065,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
               >
                 <Form {...form}>
                   <form className="flex flex-col gap-4" onSubmit={e => e.preventDefault()}>
-                    {/* ── Identity: Tag + Protocol ────────────────────────── */}
+                    {/* ── Outbound settings ──────────────────────────────── */}
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
@@ -1164,31 +1154,34 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                         )}
                       />
 
-                      {'sendThrough' in ob && (
-                        <FormField
-                          control={form.control}
-                          name={K_SEND}
-                          render={({ field }) => (
-                            <FormItem className="sm:col-span-2">
-                              <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send Through (local IP)' })}</FormLabel>
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  dir="ltr"
-                                  className="h-10"
-                                  placeholder="0.0.0.0"
-                                  onChange={e => {
-                                    const v = e.target.value
-                                    field.onChange(v)
-                                    patchOutbound({ ...ob, sendThrough: v || undefined } as Outbound)
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      )}
+                      <FormField
+                        control={form.control}
+                        name={K_SEND}
+                        render={({ field }) => (
+                          <FormItem className="sm:col-span-2">
+                            <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send through' })}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                value={field.value ?? ''}
+                                dir="ltr"
+                                className="h-10"
+                                placeholder="0.0.0.0"
+                                onChange={e => {
+                                  const value = e.target.value.trim()
+                                  field.onChange(value)
+                                  patchOutbound({ ...ob, sendThrough: value || undefined })
+                                }}
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t('coreEditor.field.sendThroughHint', {
+                                defaultValue: 'IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).',
+                              })}
+                            </FormDescription>
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
                     {/* Keyed per outbound: the MASQUE box keeps its authentication choice in local state. */}
@@ -1203,6 +1196,13 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
                     {/* ── Server / endpoint (replaces raw `vnext` / `servers` JSON) ── */}
                     {PROXY_ENDPOINT_PROTOCOLS.has(ob.protocol) && <OutboundProxyEndpointSection ob={ob} patchOutbound={patchOutbound} t={t} />}
+                    {ob.protocol === 'vless' && (
+                      <VlessReverseSettings
+                        reverse={normalizeVlessReverseSetting(flattenOutboundSettings(ob).reverse)}
+                        onChange={reverse => patchOutboundWithSettingsMerge(ob, patchOutbound, settings => ({ ...settings, reverse }))}
+                        t={t}
+                      />
+                    )}
 
                     {/* ── Protocol-specific settings ──────────────────────── */}
                     {visibility?.settings && ob.protocol !== 'freedom' && ob.protocol !== 'blackhole' && ob.protocol !== 'dns' && settingsOrder.length > 0 && (
@@ -1331,22 +1331,6 @@ function OutboundProxyEndpointSection({ ob, patchOutbound, t }: OutboundProxyEnd
     if (!vlessVisionFlowIncompatibleWithStreamSecurity(streamSecForFlow, flowStr)) return
     patchOutboundWithSettingsMerge(ob, patchOutbound, s => ({ ...s, flow: '' }))
   }, [p, ob, flowStr, streamSecForFlow, patchOutbound])
-
-  if (p === 'vless' && hasVlessReverseSettings(flat)) {
-    const reverseTag = vlessReverseTagFromSettings(flat)
-    return (
-      <div className="rounded-md border p-4">
-        <p className="text-sm font-medium">{t('coreEditor.outbound.reverseSection', { defaultValue: 'Reverse proxy' })}</p>
-        <p className="text-muted-foreground mt-2 text-xs">
-          {t('coreEditor.outbound.reverseHint', {
-            defaultValue: reverseTag
-              ? `Traffic routed to this outbound is forwarded through reverse tag "${reverseTag}".`
-              : 'Set a reverse tag below. VLESS reverse mode does not use address, port, UUID, or encryption fields.',
-          })}
-        </p>
-      </div>
-    )
-  }
 
   const address = String(flat.address ?? '')
   const portStr = flat.port != null && flat.port !== '' ? String(flat.port) : ''
@@ -1864,6 +1848,18 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                 <p className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('coreEditor.outbound.tlsSettings', { defaultValue: 'TLS Settings' })}</p>
               </div>
 
+              <FieldRow label={t('coreEditor.transportFields.pinnedpeercertsha256', { defaultValue: 'Pinned Peer Cert SHA256' })} wide>
+                <div className="flex flex-wrap items-start gap-2">
+                  <Input
+                    dir="ltr"
+                    className="h-10 min-w-0 flex-1 font-mono text-xs"
+                    value={typeof tlsSettings?.pinnedPeerCertSha256 === 'string' ? tlsSettings.pinnedPeerCertSha256 : ''}
+                    onChange={event => patchTls({ pinnedPeerCertSha256: event.target.value || undefined })}
+                  />
+                  <CertificateFingerprintButton request={outboundCertificateFingerprintRequest(ob)} onFingerprint={fingerprint => patchTls({ pinnedPeerCertSha256: fingerprint })} />
+                </div>
+              </FieldRow>
+
               <FieldRow label={t('coreEditor.field.serverName', { defaultValue: 'Server Name (SNI)' })}>
                 <Input
                   key={String(tlsSettings?.serverName ?? '')}
@@ -2335,13 +2331,16 @@ interface OutboundAdvancedAccordionProps {
 }
 
 function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAccordionProps) {
-  const mux = (ob as { mux?: Record<string, unknown> }).mux ?? null
+  const settings = flattenOutboundSettings(ob)
+  const mux = settings.multiplex as Record<string, unknown> | undefined
   const proxySettings = (ob as { proxySettings?: Record<string, unknown> }).proxySettings ?? null
 
   const patchMux = (patch: Record<string, unknown> | null) => {
     const base = { ...(ob as Record<string, unknown>) }
-    if (patch == null) delete base.mux
-    else base.mux = patch
+    delete base.mux
+    if (patch == null) delete settings.multiplex
+    else settings.multiplex = patch
+    base.settings = settings
     patchOutbound(stripSparseOutboundEnvelope(base) as Outbound)
   }
 
@@ -2360,13 +2359,13 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
   ]
 
   const muxBlock =
-    'mux' in ob ? (
+    ob.protocol === 'vless' || ob.protocol === 'vmess' ? (
       <AccordionItem key="mux" value="mux" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
         <AccordionTrigger>
           <div className="flex flex-wrap items-center gap-2">
             <RefreshCw className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
             <span>{t('coreEditor.outbound.muxSection', { defaultValue: 'Multiplexing (Mux)' })}</span>
-            {mux?.enabled === true && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
+            {mux !== undefined && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
           </div>
         </AccordionTrigger>
         <AccordionContent className="px-2 pb-4">
@@ -2376,47 +2375,26 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
                 <p className="text-sm font-medium">{t('coreEditor.outbound.mux.enabled', { defaultValue: 'Enable Mux' })}</p>
                 <p className="text-muted-foreground text-xs">{t('coreEditor.outbound.mux.enabledHint', { defaultValue: 'Multiplex multiple streams over one connection' })}</p>
               </div>
-              <Switch checked={mux?.enabled === true} onCheckedChange={checked => patchMux(checked ? { ...(mux ?? {}), enabled: true } : mux ? { ...mux, enabled: false } : null)} />
+              <Switch checked={mux !== undefined} onCheckedChange={checked => patchMux(checked ? { maxInnerConns: 128 } : null)} />
             </div>
 
-            {mux?.enabled === true && (
+            {mux !== undefined && (
               <>
                 <Separator />
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <FieldRow label={t('coreEditor.outbound.mux.concurrency', { defaultValue: 'Concurrency' })}>
-                    <Input
-                      key={String(mux.concurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.concurrency !== undefined ? String(mux.concurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, concurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
-                  <FieldRow label={t('coreEditor.outbound.mux.xudpConcurrency', { defaultValue: 'XUDP Concurrency' })}>
-                    <Input
-                      key={String(mux.xudpConcurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.xudpConcurrency !== undefined ? String(mux.xudpConcurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, xudpConcurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
+                  {(['maxInnerConns', 'xudpMaxInnerConns', 'maxReuseTimes', 'xudpMaxReuseTimes'] as const).map(key => (
+                    <FieldRow key={key} label={t('hostsDialog.' + key, { defaultValue: key })}>
+                      <Input
+                        type="number"
+                        dir="ltr"
+                        min={0}
+                        max={key.endsWith('Conns') ? 32767 : 2147483647}
+                        placeholder={key.endsWith('Conns') ? '0' : '1024'}
+                        value={String(mux[key] ?? '')}
+                        onChange={e => patchMux({ ...mux, [key]: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      />
+                    </FieldRow>
+                  ))}
                   <FieldRow label={t('coreEditor.outbound.mux.xudpProxyUDP443', { defaultValue: 'UDP Port 443 Handling' })} wide>
                     <Select
                       dir="ltr"
