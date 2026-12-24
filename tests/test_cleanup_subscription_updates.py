@@ -230,3 +230,26 @@ async def test_cleanup_covers_every_user_when_split_into_several_deletes(cleanup
     assert await _run_and_count_deletes(cleanup_db) == 3
     after = await _updates_by_user(cleanup_db, list(before))
     assert after == {user_id: ids[:LIMIT] for user_id, ids in before.items()}
+
+
+@pytest.mark.asyncio
+async def test_cleanup_deletes_under_read_committed_on_mysql(cleanup_db):
+    # Under REPEATABLE READ the delete deadlocks with the buffered subscription-update inserts (#1244)
+    await _seed(cleanup_db, [LIMIT + 2], "isolation")
+    async with cleanup_db() as db:
+        sync_engine = db.bind.sync_engine
+        dialect = db.bind.dialect.name
+    levels: list[str | None] = []
+
+    def record(conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("DELETE FROM USER_SUBSCRIPTION_UPDATES"):
+            levels.append(conn.get_execution_options().get("isolation_level"))
+
+    event.listen(sync_engine, "before_cursor_execute", record)
+    try:
+        await job.cleanup_user_subscription_updates()
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", record)
+
+    expected = "READ COMMITTED" if dialect in ("mysql", "mariadb") else None
+    assert levels == [expected]

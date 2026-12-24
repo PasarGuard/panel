@@ -24,6 +24,11 @@ async def cleanup_user_subscription_updates():
     await flush_user_sub_updates()
 
     async with GetDB() as db:
+        if db.bind.dialect.name in ("mysql", "mariadb"):
+            # Under REPEATABLE READ the delete also locks the gaps between the rows it reads, and the buffered
+            # subscription-update inserts deadlock on them. READ COMMITTED takes no gap locks here.
+            await db.connection(execution_options={"isolation_level": "READ COMMITTED"})
+
         # Find the users over the limit first: usually there are few or none, and then no DELETE runs at all.
         over_limit = (
             await db.scalars(
