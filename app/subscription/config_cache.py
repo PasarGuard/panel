@@ -80,12 +80,20 @@ async def get_or_create_sub_config(key: tuple, factory: Callable[[], Awaitable[s
     if cached is not None:
         return cached
 
-    # No await between lookup and registration. The task owns cleanup even
-    # when the last HTTP client disconnects before the render finishes.
-    generation = _generation
+    # No await between lookup and registration. The task owns the cache write and the cleanup, so both happen
+    # even when the last HTTP client disconnects before the render finishes.
     task = _inflight.get(key)
     if task is None:
-        task = asyncio.create_task(factory(), name="subscription-config-render")
+        generation = _generation
+
+        async def render() -> str | bytes:
+            value = await factory()
+            # A clear during the render means the value was built from old hosts or settings.
+            if generation == _generation:
+                put_sub_config(key, value)
+            return value
+
+        task = asyncio.create_task(render(), name="subscription-config-render")
         _inflight[key] = task
 
         def forget(done: asyncio.Task[str | bytes]) -> None:
@@ -96,10 +104,7 @@ async def get_or_create_sub_config(key: tuple, factory: Callable[[], Awaitable[s
 
         task.add_done_callback(forget)
 
-    value = await asyncio.shield(task)
-    if generation == _generation:
-        put_sub_config(key, value)
-    return value
+    return await asyncio.shield(task)
 
 
 def clear_sub_config_cache() -> None:
