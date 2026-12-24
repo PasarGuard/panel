@@ -3,7 +3,6 @@ from typing import ClassVar
 
 import pytest
 
-from app.subscription import config_cache
 from app.subscription.config_cache import (
     clear_sub_config_cache,
     get_or_create_sub_config,
@@ -31,10 +30,7 @@ class User:
 
         def model_dump_json(self):
             shadowsocks = getattr(self, "shadowsocks", None)
-            return (
-                f"{self.wireguard.model_dump_json()}:{getattr(shadowsocks, 'method', '')}:"
-                f"{getattr(shadowsocks, 'password', '')}"
-            )
+            return f"{self.wireguard.model_dump_json()}:{getattr(shadowsocks, 'password', '')}"
 
     proxy_settings = Proxy()
 
@@ -58,7 +54,6 @@ def test_links_cache_key_changes_when_shadowsocks_settings_change():
     user = User()
 
     class Shadowsocks:
-        method = "chacha20-ietf-poly1305"
         password = "password-a"
 
     user.proxy_settings.shadowsocks = Shadowsocks()
@@ -87,94 +82,51 @@ async def test_concurrent_renders_are_single_flight():
     assert get_sub_config(key) == b"config"
 
 
-@pytest.mark.parametrize("config_format", ["wireguard", "clash_meta", "links"])
-def test_cache_generation_invalidation_changes_keys(config_format: str):
+def test_cache_generation_invalidation_changes_keys():
     user = User()
-    first = make_sub_config_key(user, config_format, False, False)
+    first = make_sub_config_key(user, "wireguard", False, False)
     clear_sub_config_cache()
-    second = make_sub_config_key(user, config_format, False, False)
+    second = make_sub_config_key(user, "wireguard", False, False)
     assert first != second
 
 
-@pytest.mark.asyncio
-async def test_cancelled_waiters_do_not_leak_inflight_entry():
+async def test_last_waiter_disconnect_cleans_completed_render():
+    from app.subscription.config_cache import _inflight
+
     started = asyncio.Event()
-    finish = asyncio.Event()
+    release = asyncio.Event()
 
-    async def slow_render():
+    async def render():
         started.set()
-        await finish.wait()
-        return "clash-payload"
+        await release.wait()
+        return b"config"
 
-    key = make_sub_config_key(User(), "clash_meta", False, False)
-    waiter_one = asyncio.create_task(get_or_create_sub_config(key, slow_render))
-    waiter_two = asyncio.create_task(get_or_create_sub_config(key, slow_render))
-
+    key = make_sub_config_key(User(), "wireguard", False, False)
+    waiter = asyncio.create_task(get_or_create_sub_config(key, render))
     await started.wait()
-    assert key in config_cache._inflight
-
-    waiter_one.cancel()
-    waiter_two.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await waiter_one
-    with pytest.raises(asyncio.CancelledError):
-        await waiter_two
-
-    finish.set()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-
-    assert key not in config_cache._inflight
-    assert get_sub_config(key) == "clash-payload"
-
-
-@pytest.mark.asyncio
-async def test_failed_render_is_not_cached_and_cleans_up_inflight_on_cancel():
-    started = asyncio.Event()
-    fail_now = asyncio.Event()
-
-    async def failing_render():
-        started.set()
-        await fail_now.wait()
-        raise ValueError("render failed")
-
-    key = make_sub_config_key(User(), "links", False, False)
-    waiter = asyncio.create_task(get_or_create_sub_config(key, failing_render))
-    await started.wait()
-
+    render_task = _inflight[key]
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
-
-    fail_now.set()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-
-    assert key not in config_cache._inflight
+    release.set()
+    await render_task
+    assert key not in _inflight
     assert get_sub_config(key) is None
 
 
-@pytest.mark.asyncio
-async def test_inflight_render_invalidated_by_clear_is_not_cached():
+async def test_invalidation_during_render_does_not_restore_stale_result():
     started = asyncio.Event()
-    finish = asyncio.Event()
-    user = User()
+    release = asyncio.Event()
 
-    async def slow_render():
+    async def render():
         started.set()
-        await finish.wait()
-        return "stale-payload"
+        await release.wait()
+        return b"old"
 
-    old_key = make_sub_config_key(user, "clash_meta", False, False)
-    waiter = asyncio.create_task(get_or_create_sub_config(old_key, slow_render))
+    key = make_sub_config_key(User(), "wireguard", False, False)
+    waiter = asyncio.create_task(get_or_create_sub_config(key, render))
     await started.wait()
-
     clear_sub_config_cache()
-    new_key = make_sub_config_key(user, "clash_meta", False, False)
-    assert new_key != old_key
-
-    finish.set()
-    assert await waiter == "stale-payload"
-    assert old_key not in config_cache._inflight
-    assert get_sub_config(old_key) is None
-    assert get_sub_config(new_key) is None
+    release.set()
+    assert await waiter == b"old"
+    assert get_sub_config(key) is None

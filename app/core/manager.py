@@ -26,7 +26,8 @@ from app.utils.logger import get_logger
 
 
 class CoreManager:
-    STATE_CACHE_KEY = "state"
+    # Rebuild inbound metadata for legacy Shadowsocks inbounds.
+    STATE_CACHE_KEY = "state_v3"
     KV_BUCKET_NAME = "core_manager_state"
     CORE_CLASSES: ClassVar[dict] = {
         CoreType.xray: XRayConfig,
@@ -66,6 +67,9 @@ class CoreManager:
         state = await self._snapshot_state()
         try:
             state_bytes = json.dumps(state).encode("utf-8")
+            # Force older versions to load from the database after a rollback.
+            await self._kv.delete("state")
+            await self._kv.delete("state_v2")
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
         except Exception as exc:
             self._logger.warning(f"Failed to persist core state to NATS KV: {exc}")

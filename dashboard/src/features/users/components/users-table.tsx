@@ -9,7 +9,6 @@ import { Filters } from '@/features/users/components/filters'
 import { type UseEditFormValues } from '@/features/users/forms/user-form'
 import useDirDetection from '@/hooks/use-dir-detection'
 import {
-  getGetUsersQueryOptions,
   bulkDeleteUsers,
   bulkDisableUsers,
   bulkEnableUsers,
@@ -25,7 +24,7 @@ import { useAdmin } from '@/hooks/use-admin'
 import { getUsersPerPageLimitSize, setUsersPerPageLimitSize } from '@/utils/userPreferenceStorage'
 import { bytesToFormGigabytes, gbToBytes } from '@/utils/formatByte'
 import { normalizeDatePickerValueForEditForm } from '@/utils/userEditDateUtils'
-import { useQueryClient, useMutation } from '@tanstack/react-query'
+import { hashKey, useQueryClient, useMutation } from '@tanstack/react-query'
 import { endOfDay, startOfDay } from 'date-fns'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -33,7 +32,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Layers, Link2Off, Power, PowerOff, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
 import UserModal from '../dialogs/user-modal.lazy'
-import { PaginationControls } from './filters'
+import { PaginationControls } from '@/components/common/pagination-controls'
 import AdvanceSearchModal from '@/features/users/dialogs/advance-search-modal'
 import type { AdvanceSearchFormValue } from '@/features/users/forms/advance-search-form'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
@@ -494,6 +493,7 @@ const UsersTable = memo(() => {
     refetch,
     isLoading,
     isFetching,
+    isPlaceholderData,
   } = useGetUsers(filters, {
     query: {
       staleTime: 0,
@@ -730,15 +730,15 @@ const UsersTable = memo(() => {
     }
   }, [])
 
-  const handleManualRefresh = async () => {
+  const handleManualRefresh = useCallback(() => {
     isAutoRefreshingRef.current = false
     return refetch()
-  }
+  }, [refetch])
 
-  const handleAutoRefresh = async () => {
+  const handleAutoRefresh = useCallback(() => {
     isAutoRefreshingRef.current = true
-    return refetch()
-  }
+    return refetch({ cancelRefetch: false })
+  }, [refetch])
 
   const clearSelection = useCallback(() => {
     setResetSelectionKey(prev => prev + 1)
@@ -1035,33 +1035,24 @@ const UsersTable = memo(() => {
       offset: 0,
     }
 
+    // The table owns the request. An eager fetch here followed by a stale
+    // observer mount would execute the same search twice.
+    isAutoRefreshingRef.current = false
     setIsAdvanceSearchApplying(true)
-
-    try {
-      try {
-        await queryClient.fetchQuery(
-          getGetUsersQueryOptions(nextFilters, {
-            query: {
-              staleTime: 0,
-              gcTime: 0,
-              retry: 1,
-            },
-          }),
-        )
-      } catch {
-        // Preserve previous behavior: apply filters even if the eager fetch fails.
-      }
-
-      setFilters(() => ({
-        ...nextFilters,
-      }))
-      setCurrentPage(0)
-      setIsAdvanceSearchOpen(false)
-      advanceSearchForm.reset(values)
-    } finally {
-      setIsAdvanceSearchApplying(false)
+    if (hashKey([filters]) === hashKey([nextFilters])) {
+      void refetch({ cancelRefetch: false })
+    } else {
+      setFilters(nextFilters)
     }
+    setCurrentPage(0)
+    advanceSearchForm.reset(values)
   }
+
+  useEffect(() => {
+    if (!isAdvanceSearchApplying || isFetching) return
+    setIsAdvanceSearchApplying(false)
+    setIsAdvanceSearchOpen(false)
+  }, [isAdvanceSearchApplying, isFetching])
 
   const handleAdvanceSearchOpenChange = (open: boolean) => {
     if (isAdvanceSearchApplying && !open) return
@@ -1127,7 +1118,7 @@ const UsersTable = memo(() => {
 
   const totalUsers = usersData?.total || 0
   const totalPages = Math.ceil(totalUsers / itemsPerPage)
-  const isPageLoading = isChangingPage || (isFetching && !isFirstLoadRef.current && !isAutoRefreshingRef.current)
+  const isPageLoading = isPlaceholderData || isChangingPage || (isFetching && !isFirstLoadRef.current && !isAutoRefreshingRef.current)
   const hasActiveFilters = !!(
     filters.search ||
     filters.proxy_id ||
@@ -1180,6 +1171,7 @@ const UsersTable = memo(() => {
         filters={filters}
         onFilterChange={handleFilterChange}
         advanceSearchOnOpen={setIsAdvanceSearchOpen}
+        isFetching={isFetching}
         refetch={handleManualRefresh}
         autoRefetch={handleAutoRefresh}
         handleSort={handleSort}
@@ -1254,11 +1246,9 @@ const UsersTable = memo(() => {
       <PaginationControls
         currentPage={currentPage}
         totalPages={totalPages}
-        itemsPerPage={itemsPerPage}
-        totalUsers={totalUsers}
         isLoading={isPageLoading}
         onPageChange={handlePageChange}
-        onItemsPerPageChange={handleItemsPerPageChange}
+        pageSize={{ value: itemsPerPage, onChange: handleItemsPerPageChange }}
       />
       {canUpdateUsers && selectedUser && (
         <UserModal

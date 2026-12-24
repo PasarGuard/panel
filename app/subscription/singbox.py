@@ -11,7 +11,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact
+from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact
 
 
 class SingBoxConfiguration(BaseSubscription):
@@ -314,20 +314,14 @@ class SingBoxConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks outbound"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         config = {
             "type": "shadowsocks",
             "tag": remark,
             "server": address,
             "server_port": self._select_port(inbound.port),
-            "method": method,
+            "method": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
 
@@ -486,35 +480,3 @@ class SingBoxConfiguration(BaseSubscription):
             config["multiplex"] = multiplex_config
 
         return self._normalize_and_remove_none_values(config)
-
-    def _select_port(self, port: int | str) -> int:
-        """Select a random port if multiple are provided"""
-        if isinstance(port, str):
-            ports = port.split(",")
-            return int(choice(ports))
-        return port
-
-    @staticmethod
-    def _parse_wireguard_reserved(reserved: str | None) -> list[int] | None:
-        """Parse WireGuard reserved bytes from common persisted string formats."""
-        if not reserved:
-            return None
-
-        raw = reserved.strip()
-        if not raw:
-            return None
-
-        if raw.startswith("[") and raw.endswith("]"):
-            raw = raw[1:-1]
-
-        values: list[int] = []
-        for part in raw.split(","):
-            piece = part.strip()
-            if not piece:
-                continue
-            try:
-                values.append(int(piece))
-            except ValueError:
-                return None
-
-        return values or None

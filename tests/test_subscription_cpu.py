@@ -140,7 +140,7 @@ async def test_concurrent_generate_subscription_clash_meta_coalesces_to_single_r
     monkeypatch.setattr("app.subscription.share.subscription_client_templates", fake_templates)
     monkeypatch.setattr(
         "app.subscription.share.subscription_settings",
-        AsyncMock(return_value=SimpleNamespace(custom_variables=[])),
+        AsyncMock(return_value=SimpleNamespace(custom_variables=[], external_links=[])),
     )
     monkeypatch.setattr("app.subscription.share.process_inbounds_and_tags", fake_process_inbounds)
 
@@ -150,6 +150,38 @@ async def test_concurrent_generate_subscription_clash_meta_coalesces_to_single_r
     assert results == ["proxies:\n  - name: node-1\n"] * 10
     key = config_cache.make_sub_config_key(user, "clash_meta", False, False)
     assert config_cache.get_sub_config(key) == "proxies:\n  - name: node-1\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_format", ["links", "clash_meta", "xray", "wireguard"])
+async def test_render_started_before_a_settings_change_is_not_cached(monkeypatch: pytest.MonkeyPatch, config_format):
+    rendering, finish = asyncio.Event(), asyncio.Event()
+    user = SimpleNamespace(id=10, status=UserStatus.active, inbounds=["in1"], proxy_settings=None)
+
+    async def templates():
+        rendering.set()
+        await finish.wait()
+        return {}
+
+    monkeypatch.setattr("app.subscription.share.subscription_client_templates", templates)
+    monkeypatch.setattr("app.subscription.share.subscription_xray_templates", AsyncMock(return_value={}))
+    monkeypatch.setattr("app.subscription.share._build_subscription_config", lambda *_args: object())
+    monkeypatch.setattr("app.subscription.share.get_effective_custom_variables", lambda *_args: [])
+    monkeypatch.setattr("app.subscription.share.setup_format_variables", lambda *_args: {})
+    monkeypatch.setattr(
+        "app.subscription.share.subscription_settings",
+        AsyncMock(return_value=SimpleNamespace(custom_variables=[], external_links=[])),
+    )
+    monkeypatch.setattr("app.subscription.share.process_inbounds_and_tags", AsyncMock(return_value="old config"))
+
+    request = asyncio.create_task(generate_subscription(user, config_format, False))
+    await rendering.wait()
+    config_cache.clear_sub_config_cache()
+    finish.set()
+
+    assert await request == "old config"
+    key = config_cache.make_sub_config_key(user, config_format, False, False)
+    assert config_cache.get_sub_config(key) is None
 
 
 @pytest.mark.asyncio

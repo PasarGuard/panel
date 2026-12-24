@@ -19,7 +19,6 @@ SUB_CONFIG_CACHE_MAX = 4096
 _cache: OrderedDict[tuple, tuple[float, str | bytes]] = OrderedDict()
 _generation = 0
 _inflight: dict[tuple, asyncio.Task[str | bytes]] = {}
-_inflight_lock = asyncio.Lock()
 
 
 def make_sub_config_key(
@@ -42,7 +41,7 @@ def make_sub_config_key(
     else:
         proxy_key = ""
     return (
-        _generation,
+        _generation if config_format == "wireguard" else 0,
         getattr(user, "id", None),
         config_format,
         bool(as_base64),
@@ -81,37 +80,30 @@ async def get_or_create_sub_config(key: tuple, factory: Callable[[], Awaitable[s
     if cached is not None:
         return cached
 
-    async with _inflight_lock:
-        cached = get_sub_config(key)
-        if cached is not None:
-            return cached
-        task = _inflight.get(key)
-        if task is None:
-            start_generation = _generation
+    # No await between lookup and registration. The task owns cleanup even
+    # when the last HTTP client disconnects before the render finishes.
+    generation = _generation
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(factory(), name="subscription-config-render")
+        _inflight[key] = task
 
-            async def _render() -> str | bytes:
-                value = await factory()
-                # A clear that landed mid-render means this value was built from stale state.
-                if _generation == start_generation:
-                    put_sub_config(key, value)
-                return value
+        def forget(done: asyncio.Task[str | bytes]) -> None:
+            if _inflight.get(key) is done:
+                _inflight.pop(key)
+            if not done.cancelled():
+                done.exception()
 
-            task = asyncio.create_task(_render(), name="subscription-config-render")
+        task.add_done_callback(forget)
 
-            def _forget(done_task: asyncio.Task[str | bytes]) -> None:
-                # Runs even when every waiter was cancelled, so the entry never outlives the render.
-                if _inflight.get(key) is done_task:
-                    _inflight.pop(key, None)
-                if not done_task.cancelled():
-                    done_task.exception()
-
-            task.add_done_callback(_forget)
-            _inflight[key] = task
-
-    return await asyncio.shield(task)
+    value = await asyncio.shield(task)
+    if generation == _generation:
+        put_sub_config(key, value)
+    return value
 
 
 def clear_sub_config_cache() -> None:
     global _generation
     _generation += 1
     _cache.clear()
+    _inflight.clear()
