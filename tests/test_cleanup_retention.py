@@ -536,10 +536,10 @@ async def test_remove_expired_users_job_removes_the_deleted_users_from_nodes(ret
     await retention_db.commit()
     user_ids = {user.username: user.id for user in (await retention_db.scalars(select(User).order_by(User.id))).all()}
 
-    removed_emails: list[str] = []
+    batches: list[list[str]] = []
 
-    async def record_node_removal(proto_user):
-        removed_emails.append(proto_user.email)
+    async def record_node_removal(proto_users):
+        batches.append([user.email for user in proto_users])
 
     db_context = MagicMock()
     db_context.__aenter__.return_value = retention_db
@@ -550,7 +550,7 @@ async def test_remove_expired_users_job_removes_the_deleted_users_from_nodes(ret
     )
     monkeypatch.setattr(remove_expired_users_job, "GetDB", MagicMock(return_value=db_context))
     monkeypatch.setattr(remove_expired_users_job.notification, "bulk_remove_users", AsyncMock())
-    monkeypatch.setattr(node_sync, "_dispatch_user_update", record_node_removal)
+    monkeypatch.setattr(node_sync, "_dispatch_users_update", record_node_removal)
 
     await remove_expired_users_job.remove_expired_users()
     for _ in range(5):
@@ -558,6 +558,5 @@ async def test_remove_expired_users_job_removes_the_deleted_users_from_nodes(ret
 
     remaining = (await retention_db.scalars(select(User.username))).all()
     assert remaining == ["expired-node-removal-recent"]
-    assert sorted(removed_emails) == sorted(str(user_ids[f"expired-node-removal-{index}"]) for index in range(2)), (
-        "users deleted by the auto-delete job were never removed from the nodes"
-    )
+    assert len(batches) == 1
+    assert sorted(batches[0]) == sorted(str(user_ids[f"expired-node-removal-{index}"]) for index in range(2))
