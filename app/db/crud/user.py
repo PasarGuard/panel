@@ -1638,7 +1638,8 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
     db_user.on_hold_expire_duration = None
     db_user.on_hold_timeout = None
     db_user.edit_at = now
-    remaining_traffic = (db_user.data_limit or 0) - db_user.used_traffic
+    # Traffic used past the limit leaves nothing to carry over: a negative rest would turn the plan unlimited.
+    remaining_traffic = max((db_user.data_limit or 0) - db_user.used_traffic, 0)
     if db_user.next_plan.user_template_id is None:
         db_user.data_limit = db_user.next_plan.data_limit + (
             0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic

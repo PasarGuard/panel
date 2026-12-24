@@ -56,8 +56,9 @@ from app.db.crud.user import (
     set_owner,
 )
 from app.db.crud.wireguard import ensure_wireguard_subnet_pools
-from app.db.models import User, UserStatus, UserTemplate
+from app.db.models import NextPlan, User, UserStatus, UserTemplate
 from app.models.admin import AdminDetails
+from app.models.admin_role import RoleLimits
 from app.models.proxy import ProxyTable
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
@@ -138,6 +139,13 @@ def _has_permission(admin: AdminDetails, resource: str, action: str) -> bool:
         return True
     except PermissionDenied:
         return False
+
+
+def _is_same_next_plan(stored: NextPlan | None, sent: NextPlanModel | None) -> bool:
+    """True when an edit resends the stored plan. Null and 0 are the same value: unlimited."""
+    if stored is None or sent is None:
+        return False
+    return all((getattr(stored, name) or 0) == (getattr(sent, name) or 0) for name in NextPlanModel.model_fields)
 
 
 async def _resolve_users_usage_admins_filter(
@@ -530,6 +538,7 @@ class UserOperation(BaseOperation):
         require_finite_expire: bool = True,
         require_finite_on_hold_timeout: bool = True,
         require_finite_hwid_limit: bool = True,
+        check_next_plan_limits: bool = True,
         reference_time: dt | None = None,
     ) -> None:
         """Enforce role-level limits and feature flags. No-op for owner."""
@@ -668,6 +677,30 @@ class UserOperation(BaseOperation):
                     await self.raise_error(message="Reset strategy is not allowed for your role", code=403, db=db)
             if next_plan is not None and not features.can_use_next_plan:
                 await self.raise_error(message="Next plan is not allowed for your role", code=403, db=db)
+
+        # A template plan takes its limits from the template, which has its own access check.
+        if next_plan is not None and next_plan.user_template_id is None and check_next_plan_limits:
+            await self._enforce_next_plan_limits(db, limits, next_plan)
+
+    async def _enforce_next_plan_limits(self, db: AsyncSession, limits: RoleLimits, next_plan: NextPlanModel) -> None:
+        """Hold a manual next plan to the same data and expire limits as the user itself."""
+        # A data limit of 0 is refused even with add_remaining_traffic: with nothing left to carry over it is unlimited.
+        for name, value, minimum, maximum, readable in (
+            ("data limit", next_plan.data_limit or 0, limits.data_limit_min, limits.data_limit_max, readable_size),
+            ("expire", next_plan.expire or 0, limits.expire_min, limits.expire_max, readable_duration),
+        ):
+            if value <= 0:
+                if maximum is not None:
+                    await self.raise_error(
+                        message=f"Next plan {name} cannot be unlimited; maximum is {readable(maximum)}", code=400, db=db
+                    )
+                continue
+            if minimum is not None and value < minimum:
+                await self.raise_error(
+                    message=f"Next plan {name} must be at least {readable(minimum)}", code=400, db=db
+                )
+            if maximum is not None and value > maximum:
+                await self.raise_error(message=f"Next plan {name} cannot exceed {readable(maximum)}", code=400, db=db)
 
     async def _enforce_template_hwid_limit(
         self, db: AsyncSession, admin: AdminDetails, user_template: UserTemplate
@@ -835,6 +868,8 @@ class UserOperation(BaseOperation):
                 hwid_limit=effective_hwid_limit,
                 data_limit_reset_strategy=modified_user.data_limit_reset_strategy,
                 next_plan=modified_user.next_plan,
+                # The dashboard resends the stored plan on every save, and an owner may have set a larger one.
+                check_next_plan_limits=not _is_same_next_plan(db_user.next_plan, modified_user.next_plan),
                 require_finite_data_limit=data_limit_was_changed,
                 require_finite_expire=expire_requires_finite_limit,
                 require_finite_on_hold_timeout=on_hold_timeout_requires_finite_limit,
