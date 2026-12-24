@@ -373,6 +373,13 @@ async def _unique_recipe(
             await db.execute(select(ConfigRecipe).where(ConfigRecipe.fingerprint == fingerprint))
         ).scalar_one_or_none()
         if existing is not None:
+            if (existing.extra or {}).get("spider_x") == (candidate["extra"] or {}).get("spider_x"):
+                # Same profile, scenario and salt: this is the recipe the profile already owns, so
+                # hand it back instead of burning a new candidate on every test. Without this, the
+                # seventeenth test of a profile would exhaust the candidate sequence and answer 409
+                # forever, long before the daily quota would ever kick in. ``usage_count`` is bumped
+                # by the caller, exactly like for a freshly created recipe.
+                return existing
             continue
         recipe = ConfigRecipe(
             fingerprint=fingerprint,

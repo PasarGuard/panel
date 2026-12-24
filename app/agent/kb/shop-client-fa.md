@@ -9,7 +9,11 @@
 ۲. سفارش بسازید: `POST /api/shop/orders` با `plan_id`. مبلغ از کیف پول رزرو می‌شود.
 ۳. اگر `shop.require_admin_approval=true` باشد، سفارش در وضعیت `pending_approval` می‌ماند.
 ۴. ادمین با `POST /api/shop/orders/{order_no}/approve` سفارش را تأیید می‌کند و پنل کاربر را
-   می‌سازد. نام کاربری و لینک اشتراک در پاسخ سفارش برمی‌گردد.
+   می‌سازد. پاسخ تأیید (`OrderResponse`) فقط `status`، `username` و `fulfilled_user_id` را دارد و
+   `subscription_url` در آن نیست؛ لینک اشتراک را از خود کاربر بگیرید:
+   `GET /api/user/{username}` (نام کاربری یا شناسه) و فیلد `subscription_url`.
+   لینک فقط در پاسخِ **ساخت سفارش** (`ShopCheckoutResult.subscription_url`) و آن هم وقتی سفارش
+   بی‌درنگ تحویل شده باشد برمی‌گردد.
 ۵. با `cancel` مبلغ رزروشده آزاد می‌شود.
 
 ## شارژ کیف پول

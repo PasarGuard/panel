@@ -26,7 +26,9 @@ sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarg
 ۱. کلید یک‌بارمصرف بسازید: `pasarguard cli generate-temp-key`
 ۲. آدرس `https://YOUR_DOMAIN:8000/dashboard/` را باز کنید.
 ۳. صفحه ورود، فرم «راه‌اندازی مالک» را نشان می‌دهد؛ کلید، نام‌کاربری و رمز قوی را وارد کنید.
-۴. اگر مالک از قبل وجود دارد، می‌توانید با `POST /api/setup/owner/upgrade` یک ادمین موجود را به مالک ارتقا دهید.
+۴. ارتقای یک ادمین موجود به مالک فقط وقتی ممکن است که **مالکی در پنل نباشد** (مثلاً پس از حذف مالک قبلی):
+   `POST /api/setup/owner/upgrade` با بدنهٔ `key` (کلید یک‌بارمصرف) و `username`. تا وقتی مالکی وجود دارد این
+   مسیر `409 owner already exists` برمی‌گرداند؛ برای تغییر مالک باید ابتدا مالک فعلی حذف شود.
 
 رمز باید حداقل ۸ کاراکتر، شامل حرف بزرگ، حرف کوچک، رقم و کاراکتر ویژه باشد.
 
@@ -79,9 +81,12 @@ hosts، settings، hwids، agent، shop و …) و هر عمل (create، read، 
 
 ## افزودن نود (Node)
 
-نود، سروری است که ترافیک کاربران را سرو می‌کند. `POST /api/node` با `name`، `address`، `port`،
-`api_port`، `usage_coefficient` و `xray_config`/`wg_config`. پس از افزودن، دکمهٔ «اتصال» در
-داشبورد نود را راه‌اندازی می‌کند و وضعیت `connected` یا `error` نمایش داده می‌شود.
+نود، سروری است که ترافیک کاربران را سرو می‌کند. `POST /api/node` بدنهٔ `NodeCreate` را می‌خواهد و این
+فیلدها اجباری‌اند: `name`، `address`، `connection_type` (`grpc` یا `rest`)، `server_ca` (گواهی سروری که
+هنگام نصب نود ساخته می‌شود)، `keep_alive` (ثانیه)، `core_config_id` (شناسهٔ CoreConfig موجود) و `api_key`
+(کلید API همان نود). `port` (پیش‌فرض ۶۲۰۵۰)، `api_port` (۶۲۰۵۱)، `usage_coefficient` و `data_limit`
+اختیاری‌اند. کانفیگ پروتکل‌ها در CoreConfig و Host تعریف می‌شود، نه در بدنهٔ نود. پس از افزودن، دکمهٔ
+«اتصال» در داشبورد نود را راه‌اندازی می‌کند و وضعیت `connected` یا `error` نمایش داده می‌شود.
 
 - `usage_coefficient` ضریب محاسبهٔ ترافیک است (مثلاً ۱.۵ برای نودی که ترافیک مصرفی را گران‌تر حساب می‌کند).
 - برای نودهای NAT یا تونل‌شده، آدرس را همان آدرس عمومی و پورت را پورت سرویس بدهید.
@@ -114,9 +119,11 @@ hosts، settings، hwids، agent، shop و …) و هر عمل (create، read، 
 `POST /api/user` با `username`، `data_limit` (بایت، ۰ یعنی نامحدود)، `expire` (ثانیه یا تاریخ ISO)،
 `status` (active/on_hold/disabled)، `group_ids`، `hwid_limit` و در صورت نیاز `next_plan`.
 
-لینک اشتراک: `https://YOUR_DOMAIN:8000/sub/<token>` و فرمت‌های اختصاصی:
-`/sub/<token>/clash-meta`، `/sub/<token>/sing-box`، `/sub/<token>/xray`، `/sub/<token>/outline`،
-`/sub/<token>/links` و `/sub/<token>/info` برای اطلاعات حساب.
+لینک اشتراک: `https://YOUR_DOMAIN:8000/sub/<token>` و فرمت‌های اختصاصی با مقدارهای `ConfigFormat`:
+`/sub/<token>/clash_meta`، `/sub/<token>/sing_box`، `/sub/<token>/clash`، `/sub/<token>/xray`،
+`/sub/<token>/wireguard`، `/sub/<token>/outline`، `/sub/<token>/links`، `/sub/<token>/links_base64` و
+`/sub/<token>/info` برای اطلاعات حساب. (نام‌ها با زیرخط نوشته می‌شوند؛ `clash-meta` یا `sing-box`
+خطای اعتبارسنجی می‌دهد.)
 
 - `on_hold`: کاربر تا اولین اتصال، تاریخ انقضا مصرف نمی‌شود.
 - `next_plan`: پس از پایان حجم یا زمان، پلن بعدی خودکار فعال می‌شود.
@@ -125,9 +132,12 @@ hosts، settings، hwids، agent، shop و …) و هر عمل (create، read، 
 
 ## محدودیت دستگاه (HWID)
 
-با `POST /api/user/{username}/hwid` می‌توان دستگاه ثبت کرد و با `hwid_limit` سقف دستگاه تعیین کرد.
-اگر `settings.hwid.forced=true` باشد، اشتراک بدون هدر HWID کار نمی‌کند. دستگاه‌ها را با
-`GET /api/user/{username}/hwids` ببینید و با `DELETE /api/user/{username}/hwids/{id}` آزاد کنید.
+ثبت دستگاه از سمت کلاینت انجام می‌شود: درخواست اشتراک باید هدر `X-HWID` داشته باشد و پنل آن را
+(`register_user_hwid`) ثبت می‌کند. با `hwid_limit` سقف دستگاه تعیین می‌شود؛ اگر
+`settings.hwid.forced=true` باشد، اشتراک بدون هدر HWID کار نمی‌کند. این مسیرهای ادمین `user_id`
+**عددی** می‌خواهند (نه نام کاربری): `GET /api/user/{user_id}/hwids` برای دیدن،
+`DELETE /api/user/{user_id}/hwids/{hwid}` برای آزادکردن یک دستگاه مشخص (مقدار خودِ HWID، نه شناسهٔ
+رکورد) و `POST /api/user/{user_id}/hwids/reset` برای پاک‌کردن همهٔ دستگاه‌ها.
 
 ## ربات تلگرام
 
