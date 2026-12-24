@@ -150,3 +150,15 @@ def test_scenario_groups_network_and_restrictions() -> None:
 
     assert scenario.startswith("cellular|mci|udp_blocked")
     assert "packet_loss" not in scenario
+
+
+def test_recipe_attempts_share_one_profile_marker() -> None:
+    """Reuse in `_unique_recipe` relies on every attempt of a profile sharing `spider_x`."""
+    seed = b"salt|general|profile-token"
+    first = _build_recipe(seed, attempt=0, protocol="vless", transport="reality", score=80.0)
+    second = _build_recipe(seed, attempt=1, protocol="vless", transport="reality", score=80.0)
+    other = _build_recipe(b"salt|general|other-profile", attempt=0, protocol="vless", transport="reality", score=80.0)
+
+    assert first["extra"]["spider_x"] == second["extra"]["spider_x"]
+    assert first["extra"]["short_id"] != second["extra"]["short_id"]
+    assert other["extra"]["spider_x"] != first["extra"]["spider_x"]

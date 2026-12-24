@@ -103,6 +103,26 @@ def test_every_profile_gets_a_unique_recipe(access_token: str) -> None:
     assert len(set(fingerprints)) == 3, "recipes must never be shared between profiles"
 
 
+def test_repeated_tests_of_one_profile_reuse_its_recipe(access_token: str) -> None:
+    first = client.post("/api/agent/smart-connection/tests", headers=auth_headers(access_token), json=_payload())
+    assert first.status_code == status.HTTP_200_OK, first.text
+    token = first.json()["profile_token"]
+    fingerprint = first.json()["recommended"]["fingerprint"]
+
+    seen = [fingerprint]
+    for _ in range(3):
+        again = client.post(
+            "/api/agent/smart-connection/tests",
+            headers=auth_headers(access_token),
+            json=_payload(token=token),
+        )
+        assert again.status_code == status.HTTP_200_OK, again.text
+        seen.append(again.json()["recommended"]["fingerprint"])
+
+    # A profile keeps the recipe it owns; without reuse the 17th test would answer 409 forever.
+    assert set(seen) == {fingerprint}
+
+
 def test_smart_test_requires_a_subscription_token_for_anonymous_users() -> None:
     response = client.post("/api/agent/smart-connection/tests", json=_payload())
 
