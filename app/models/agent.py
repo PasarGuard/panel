@@ -6,6 +6,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.settings import (
+    AgentKnowledgeSettings,
+    AgentLandingSettings,
+    AgentLimitSettings,
+    AgentProvider,
+    SmartConnectionSettings,
+)
 from app.models.validators import URLValidator
 
 # ---------------------------------------------------------------------------
@@ -121,6 +128,53 @@ class AgentStatusResponse(BaseModel):
     shared_sub_configs: int
     shared_sub_healthy: int
     landing_slug: str
+    instructions_custom: bool = False
+    instructions_chars: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Agent settings and operating principles
+# ---------------------------------------------------------------------------
+
+
+class AgentSettingsUpdate(BaseModel):
+    """Partial update of the ``settings.agent`` section, safe to call over the API."""
+
+    enable: bool | None = None
+    provider: AgentProvider | None = None
+    base_url: str | None = Field(default=None, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=128)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=64, le=8192)
+    timeout_seconds: int | None = Field(default=None, ge=3, le=180)
+    language: str | None = Field(default=None, max_length=8)
+    telegram_enable: bool | None = None
+    telegram_allow_clients: bool | None = None
+    require_confirmation_for_writes: bool | None = None
+    allow_tools: list[str] | None = None
+    system_prompt_extra: str | None = Field(default=None, max_length=4000)
+    instructions: str | None = None
+    knowledge: AgentKnowledgeSettings | None = None
+    limits: AgentLimitSettings | None = None
+    smart_connection: SmartConnectionSettings | None = None
+    landing: AgentLandingSettings | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AgentInstructionsResponse(BaseModel):
+    content: str
+    is_default: bool
+    default_content: str
+    max_chars: int
+    prompt_chars: int
+
+
+class AgentInstructionsUpdate(BaseModel):
+    content: str = Field(default="", max_length=20_000)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 # ---------------------------------------------------------------------------
