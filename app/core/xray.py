@@ -19,6 +19,8 @@ from app.utils.crypto import (
     validate_wireguard_key,
 )
 
+DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = "chacha20-ietf-poly1305"
+
 
 def _protocols_from_inbounds_by_tag(inbounds_by_tag: dict[str, dict]) -> frozenset[ProxyProtocol]:
     return frozenset(
@@ -500,7 +502,31 @@ class XRayConfig(dict):
 
     def _handle_shadowsocks_settings(self, inbound_settings: dict, settings: dict):
         """Handle shadowsocks special settings."""
-        settings["method"] = inbound_settings.get("method", "")
+        method = inbound_settings.get("method")
+        if method is not None and not isinstance(method, str):
+            raise ValueError("Shadowsocks method must be a string")
+        method = method or DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        if not method.startswith("2022-blake3"):
+            method = method.lower()
+            aliases = {
+                "aead_aes_128_gcm": "aes-128-gcm",
+                "aead_aes_256_gcm": "aes-256-gcm",
+                "aead_chacha20_poly1305": "chacha20-ietf-poly1305",
+                "aead_xchacha20_poly1305": "xchacha20-poly1305",
+            }
+            method = aliases.get(method, method)
+            if method not in {
+                "aes-128-gcm",
+                "aes-256-gcm",
+                "chacha20-poly1305",
+                "chacha20-ietf-poly1305",
+                "xchacha20-poly1305",
+                "xchacha20-ietf-poly1305",
+            }:
+                # Legacy classic inbounds could carry placeholders such as "none" and "plain"
+                # because the actual cipher was selected per user.
+                method = DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        settings["method"] = method
         if settings["method"] == "2022-blake3-chacha20-poly1305":
             raise ValueError("only 2022-blake3-aes-*-gcm methods are supported")
         if settings["method"].startswith("2022-blake3"):
@@ -637,6 +663,9 @@ class XRayConfig(dict):
 
         if inbound["protocol"] == "shadowsocks":
             self._handle_shadowsocks_settings(inbound["settings"], settings)
+            # The config is a deep copy. Send the same cipher that subscriptions advertise.
+            if not settings["is_2022"]:
+                inbound["settings"]["method"] = settings["method"]
 
         if inbound["protocol"] == "masque":
             settings["remote_dns"] = inbound["settings"].get("remoteDNS") or inbound["settings"].get("remote_dns")
@@ -717,15 +746,16 @@ class XRayConfig(dict):
             if inbound["tag"] == tag:
                 return inbound
 
-    def get_outbound(self, tag) -> dict:
-        """Get an outbound by tag."""
-        for outbound in self["outbounds"]:
-            if outbound["tag"] == tag:
-                return outbound
-
     def to_str(self, **json_kwargs) -> str:
         """Convert the config to a JSON string."""
         return json.dumps(self, **json_kwargs)
+
+    @property
+    def has_classic_shadowsocks(self) -> bool:
+        return any(
+            inbound["protocol"] == "shadowsocks" and not inbound["is_2022"]
+            for inbound in self._inbounds_by_tag.values()
+        )
 
     @property
     def inbounds_by_tag(self) -> dict:

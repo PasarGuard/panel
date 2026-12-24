@@ -1,3 +1,4 @@
+import contextlib
 from datetime import UTC, datetime as dt
 
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +14,7 @@ from app.db.crud.api_key import (
     revoke_api_key as revoke_api_key_crud,
     update_api_key,
 )
+from app.db.models import APIKey
 from app.models.admin import AdminDetails
 from app.models.admin_role import PermissionScope, RolePermissions
 from app.models.api_key import (
@@ -31,7 +33,13 @@ from app.notification import (
     remove_api_key as notify_delete,
 )
 from app.operation import BaseOperation
-from app.operation.api_key_usage_buffer import flush_api_key_usage
+from app.operation.api_key_usage_buffer import buffered_api_key_usage, flush_api_key_usage
+
+
+def _with_buffered_usage(db_key: APIKey) -> APIKeyResponse:
+    response = APIKeyResponse.model_validate(db_key)
+    response.request_count += buffered_api_key_usage(db_key.id, db_key.key_hash)
+    return response
 
 
 def _check_permissions_not_exceed_admin(admin: AdminDetails, requested: RolePermissions) -> None:
@@ -84,6 +92,27 @@ def _check_permissions_not_exceed_admin(admin: AdminDetails, requested: RolePerm
 _CUSTOM_KEY_INHERIT_DENIED = "An API key with custom permissions cannot create, change or rotate inheriting keys"
 
 
+def _build_api_key_create_response(db_key: APIKey, raw_key: str) -> APIKeyCreateResponse:
+    return APIKeyCreateResponse(
+        id=db_key.id,
+        admin_id=db_key.admin_id,
+        name=db_key.name,
+        note=db_key.note,
+        permissions=RolePermissions.model_validate(db_key.permissions),
+        inherit_permissions=db_key.inherit_permissions,
+        created_at=db_key.created_at,
+        expire_date=db_key.expire_date,
+        max_requests=db_key.max_requests,
+        request_count=db_key.request_count,
+        delete_on_limit=db_key.delete_on_limit,
+        revoked_at=db_key.revoked_at,
+        status=db_key.status,
+        is_expired=db_key.is_expired,
+        api_key=raw_key,
+        api_key_trimmed=db_key.api_key_trimmed,
+    )
+
+
 class APIKeyOperation(BaseOperation):
     async def create_api_key(
         self, db: AsyncSession, *, admin: AdminDetails, model: APIKeyCreate
@@ -133,24 +162,7 @@ class APIKeyOperation(BaseOperation):
         except IntegrityError:
             await self.raise_error(message="API key already exists", code=409, db=db)
 
-        return APIKeyCreateResponse(
-            id=db_key.id,
-            admin_id=db_key.admin_id,
-            name=db_key.name,
-            note=db_key.note,
-            permissions=RolePermissions.model_validate(db_key.permissions),
-            inherit_permissions=db_key.inherit_permissions,
-            created_at=db_key.created_at,
-            expire_date=db_key.expire_date,
-            max_requests=db_key.max_requests,
-            request_count=db_key.request_count,
-            delete_on_limit=db_key.delete_on_limit,
-            revoked_at=db_key.revoked_at,
-            status=db_key.status,
-            is_expired=db_key.is_expired,
-            api_key=raw_key,
-            api_key_trimmed=db_key.api_key_trimmed,
-        )
+        return _build_api_key_create_response(db_key, raw_key)
 
     async def list_api_keys(self, db: AsyncSession, *, admin: AdminDetails, query: APIKeysQuery) -> APIKeysResponse:
         scope_admin_id = None if admin.is_owner else admin.id
@@ -163,19 +175,15 @@ class APIKeyOperation(BaseOperation):
             name=query.name,
             status=query.status,
         )
-        return APIKeysResponse(api_keys=[APIKeyResponse.model_validate(row) for row in rows], total=total)
+        return APIKeysResponse(api_keys=[_with_buffered_usage(row) for row in rows], total=total)
 
     async def modify_api_key(
         self, db: AsyncSession, *, admin: AdminDetails, key_id: int, model: APIKeyUpdate
     ) -> APIKeyResponse:
-        # A new limit must see requests this process buffered while the key had none.
-        try:
-            await flush_api_key_usage()
-        except Exception:
-            # Usage is only a statistic here; unwritten requests stay buffered and are
-            # carried into the counter by the next request of a limited key.
-            # flush_api_key_usage has already logged the failure.
-            pass
+        if model.max_requests is not None:
+            # A new limit also counts the requests made before it. If this fails, the periodic flush adds them.
+            with contextlib.suppress(Exception):
+                await flush_api_key_usage()
         db_key = await get_api_key_by_id(db, key_id)
         if db_key is None:
             await self.raise_error(message="API key not found", code=404)
@@ -272,31 +280,14 @@ class APIKeyOperation(BaseOperation):
         admin_username = db_key.admin.username if db_key.admin else "Unknown"
         await notify_modify(api_key_resp, admin_username, admin.username)
 
-        return APIKeyCreateResponse(
-            id=db_key.id,
-            admin_id=db_key.admin_id,
-            name=db_key.name,
-            note=db_key.note,
-            permissions=RolePermissions.model_validate(db_key.permissions),
-            inherit_permissions=db_key.inherit_permissions,
-            created_at=db_key.created_at,
-            expire_date=db_key.expire_date,
-            max_requests=db_key.max_requests,
-            request_count=db_key.request_count,
-            delete_on_limit=db_key.delete_on_limit,
-            revoked_at=db_key.revoked_at,
-            status=db_key.status,
-            is_expired=db_key.is_expired,
-            api_key=raw_key,
-            api_key_trimmed=db_key.api_key_trimmed,
-        )
+        return _build_api_key_create_response(db_key, raw_key)
 
     async def get_api_key(self, db: AsyncSession, *, admin: AdminDetails, key_id: int) -> APIKeyResponse:
         scope_admin_id = None if admin.is_owner else admin.id
         rows, _ = await get_api_keys(db, admin_id=scope_admin_id, offset=0, limit=1, key_id=key_id)
         if not rows:
             await self.raise_error(message="API key not found", code=404)
-        return APIKeyResponse.model_validate(rows[0])
+        return _with_buffered_usage(rows[0])
 
     async def delete_api_key(self, db: AsyncSession, *, admin: AdminDetails, key_id: int) -> None:
         db_key = await get_api_key_by_id(db, key_id)

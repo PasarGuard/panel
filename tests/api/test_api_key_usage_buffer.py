@@ -15,11 +15,11 @@ from tests.api.helpers import auth_headers, create_admin, delete_admin, unique_n
 
 @pytest.fixture(autouse=True)
 def empty_usage_buffer(monkeypatch):
-    api_key_usage_buffer.reset_api_key_usage_buffer()
+    api_key_usage_buffer._pending.clear()
     # Each test runs its own event loop; a lock that was waited on stays bound to the old one.
     monkeypatch.setattr(api_key_usage_buffer, "_drain_lock", asyncio.Lock())
     yield
-    api_key_usage_buffer.reset_api_key_usage_buffer()
+    api_key_usage_buffer._pending.clear()
 
 
 @pytest.fixture
@@ -71,6 +71,10 @@ def _set_limit_directly(key_id: int, max_requests: int) -> None:
     asyncio.run(_set())
 
 
+def _pending_count(key_id: int) -> int:
+    return sum(count for (pending_id, _), count in api_key_usage_buffer._pending.items() if pending_id == key_id)
+
+
 def _authenticate(raw_key: str) -> int:
     return client.get("/api/admin", headers={"X-Api-Key": raw_key}).status_code
 
@@ -100,12 +104,14 @@ def test_unlimited_key_requests_do_not_update_the_row_until_flush(key_owner):
             assert _authenticate(created["api_key"]) == status.HTTP_200_OK
 
     assert updates.count == 0
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 5
+    assert _pending_count(created["id"]) == 5
     assert _stored_count(created["id"]) == 0
 
-    assert asyncio.run(api_key_usage_buffer.flush_api_key_usage()) == 5
+    shown = client.get(f"/api/api_key/{created['id']}", headers=auth_headers(admin_token)).json()
+    assert shown["request_count"] == 5
+    asyncio.run(api_key_usage_buffer.flush_api_key_usage())
     assert _stored_count(created["id"]) == 5
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
+    assert _pending_count(created["id"]) == 0
 
 
 def test_limited_key_still_updates_the_row_on_every_request(key_owner):
@@ -117,7 +123,7 @@ def test_limited_key_still_updates_the_row_on_every_request(key_owner):
             assert _authenticate(created["api_key"]) == status.HTTP_200_OK
 
     assert updates.count == 3
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
+    assert _pending_count(created["id"]) == 0
     assert _stored_count(created["id"]) == 3
 
 
@@ -168,31 +174,19 @@ def test_limit_set_through_api_counts_buffered_requests(key_owner):
     assert _stored_count(created["id"]) == 5
 
 
-def test_limit_set_elsewhere_counts_buffered_requests_on_next_request(key_owner):
+def test_limit_set_by_another_process_counts_buffered_requests_after_the_next_flush(key_owner):
     _, admin_token = key_owner
     created = _create_key(admin_token)
     for _ in range(3):
         assert _authenticate(created["api_key"]) == status.HTTP_200_OK
-    _set_limit_directly(created["id"], 5)
+    _set_limit_directly(created["id"], 4)
 
     assert _authenticate(created["api_key"]) == status.HTTP_200_OK
+    assert _stored_count(created["id"]) == 1
+    asyncio.run(api_key_usage_buffer.flush_api_key_usage())
+
     assert _stored_count(created["id"]) == 4
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
-    assert _authenticate(created["api_key"]) == status.HTTP_200_OK
     assert _authenticate(created["api_key"]) == status.HTTP_401_UNAUTHORIZED
-    assert _stored_count(created["id"]) == 5
-
-
-def test_buffered_requests_beyond_a_new_limit_are_kept_and_block_the_key(key_owner):
-    _, admin_token = key_owner
-    created = _create_key(admin_token)
-    for _ in range(3):
-        assert _authenticate(created["api_key"]) == status.HTTP_200_OK
-    _set_limit_directly(created["id"], 2)
-
-    assert _authenticate(created["api_key"]) == status.HTTP_401_UNAUTHORIZED
-    assert _stored_count(created["id"]) == 3
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
 
 
 def test_revoke_resets_counter_despite_buffered_requests(key_owner):
@@ -222,7 +216,7 @@ def test_flush_skips_deleted_key(key_owner):
     asyncio.run(api_key_usage_buffer.flush_api_key_usage())
     assert _stored_count(deleted["id"]) is None
     assert _stored_count(kept["id"]) == 1
-    assert api_key_usage_buffer.pending_api_key_usage(deleted["id"]) == 0
+    assert _pending_count(deleted["id"]) == 0
 
 
 def test_requests_of_a_replaced_key_do_not_reach_a_key_with_the_same_id(key_owner):
@@ -259,7 +253,7 @@ def test_shutdown_flushes_buffer_and_stops_loop(key_owner, monkeypatch):
 
     asyncio.run(_lifecycle())
     assert _stored_count(created["id"]) == 4
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
+    assert _pending_count(created["id"]) == 0
 
 
 def test_failed_flush_keeps_requests_for_next_attempt(key_owner, monkeypatch):
@@ -280,7 +274,7 @@ def test_failed_flush_keeps_requests_for_next_attempt(key_owner, monkeypatch):
         patch.setattr(api_key_usage_buffer, "GetDB", _BrokenDB)
         with pytest.raises(RuntimeError):
             asyncio.run(api_key_usage_buffer.flush_api_key_usage())
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 2
+    assert _pending_count(created["id"]) == 2
 
     asyncio.run(api_key_usage_buffer.flush_api_key_usage())
     assert _stored_count(created["id"]) == 2
@@ -319,7 +313,7 @@ def test_shutdown_during_a_periodic_flush_does_not_drop_its_batch(key_owner, mon
 
     asyncio.run(_lifecycle())
     assert _stored_count(created["id"]) == 3
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 0
+    assert _pending_count(created["id"]) == 0
 
 
 def test_modify_key_survives_a_failed_usage_flush(key_owner, monkeypatch):
@@ -341,7 +335,7 @@ def test_modify_key_survives_a_failed_usage_flush(key_owner, monkeypatch):
             f"/api/api_key/{created['id']}", headers=auth_headers(admin_token), json={"max_requests": 5}
         )
     assert response.status_code == status.HTTP_200_OK
-    assert api_key_usage_buffer.pending_api_key_usage(created["id"]) == 1
+    assert _pending_count(created["id"]) == 1
 
-    assert _authenticate(created["api_key"]) == status.HTTP_200_OK
-    assert _stored_count(created["id"]) == 2
+    asyncio.run(api_key_usage_buffer.flush_api_key_usage())
+    assert _stored_count(created["id"]) == 1

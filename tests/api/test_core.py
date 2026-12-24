@@ -37,6 +37,16 @@ def test_core_create(access_token):
     delete_core(access_token, core["id"])
 
 
+def test_preserve_legacy_core_on_create(access_token):
+    legacy = deepcopy(xray_config)
+    legacy["outbounds"][1] = {"protocol": "blackhole", "tag": "BLOCK"}
+    core = create_core(access_token, name=unique_name("legacy"), config=legacy)
+    try:
+        assert core["config"] == legacy
+    finally:
+        delete_core(access_token, core["id"])
+
+
 def test_wireguard_core_create(access_token):
     """Test that a WireGuard core can be created."""
 
@@ -94,7 +104,7 @@ def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(access_tok
         assert any(row["subnet"] == "10.70.0.0/24" for row in usage.json())
 
         user_after_create = client.get(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(access_token),
         )
         assert user_after_create.status_code == status.HTTP_200_OK
@@ -111,7 +121,7 @@ def test_wireguard_core_create_skips_user_scan_and_allocates_on_group(access_tok
             assert add.status_code == status.HTTP_200_OK
 
             allocated = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers=auth_headers(access_token),
             )
             assert allocated.status_code == status.HTTP_200_OK

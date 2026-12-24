@@ -16,9 +16,7 @@ from app.settings import subscription_settings
 from app.subscription.client_templates import subscription_client_templates, subscription_xray_templates
 from app.subscription.config_cache import (
     get_or_create_sub_config,
-    get_sub_config,
     make_sub_config_key,
-    put_sub_config,
 )
 from app.utils.helpers import has_markup_unsafe_chars, has_oversized_format_spec
 from app.utils.system import readable_size
@@ -29,6 +27,7 @@ from . import (
     OutlineConfiguration,
     SingBoxConfiguration,
     StandardLinks,
+    TelegramLinks,
     WireGuardConfiguration,
     XrayConfiguration,
 )
@@ -42,6 +41,9 @@ XRAY_ONLY_NETWORKS = frozenset({"xdrive"})
 # Internal format for the subscription page and the dashboard: share links plus Telegram proxy links.
 # Not a ConfigFormat, so no client and no subscription rule can request it.
 TELEGRAM_PAGE_LINKS_FORMAT = "links_telegram"
+
+# Formats that carry the external share links of the subscription settings (Outline and WireGuard do not).
+SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration)
 
 
 def _build_subscription_config(
@@ -65,7 +67,7 @@ def _build_subscription_config(
     if config_format == "links":
         return StandardLinks(**common_kwargs)
     if config_format == TELEGRAM_PAGE_LINKS_FORMAT:
-        return StandardLinks(include_telegram_proxy_links=True, **common_kwargs)
+        return TelegramLinks(**common_kwargs)
     if config_format == "clash":
         return ClashConfiguration(
             clash_template_content=client_templates["CLASH_SUBSCRIPTION_TEMPLATE"],
@@ -100,6 +102,7 @@ async def generate_subscription(
     randomize_order: bool = False,
 ) -> str | bytes:
     cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order)
+
     async def render() -> str | bytes:
         client_templates = await subscription_client_templates()
         xray_template_overrides = await subscription_xray_templates() if config_format == "xray" else None
@@ -118,17 +121,10 @@ async def generate_subscription(
             xray_template_overrides=xray_template_overrides,
             randomize_order=randomize_order,
             custom_variables=custom_variables,
+            external_links=sub_settings.external_links,
         )
         if as_base64 and not isinstance(config, bytes):
             config = base64.b64encode(config.encode()).decode()
-        return config
-
-    if config_format != "wireguard":
-        cached = get_sub_config(cache_key)
-        if cached is not None:
-            return cached
-        config = await render()
-        put_sub_config(cache_key, config)
         return config
 
     return await get_or_create_sub_config(cache_key, render)
@@ -442,7 +438,7 @@ async def _prepare_download_settings(
             user_agent_template_content=client_templates["USER_AGENT_TEMPLATE"],
             grpc_user_agent_template_content=client_templates["GRPC_USER_AGENT_TEMPLATE"],
         )
-        return xc._download_config(download_copy, link_format=True)
+        return xc._download_config(download_copy)
 
     return download_copy
 
@@ -461,6 +457,7 @@ async def process_inbounds_and_tags(
     xray_template_overrides: dict[int, str] | None = None,
     randomize_order: bool = False,
     custom_variables: list | tuple | None = None,
+    external_links: list[str] | None = None,
 ) -> str | bytes:
     proxy_settings = user.proxy_settings.dict()
     proxy_settings["_user_id"] = user.id
@@ -530,6 +527,9 @@ async def process_inbounds_and_tags(
                 inbound=inbound_copy,
                 settings=settings,
             )
+
+    if external_links and isinstance(conf, SHARE_LINK_FORMATS):
+        conf.add_share_links(external_links)
 
     return conf.render()
 

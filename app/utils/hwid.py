@@ -33,3 +33,11 @@ def resolve_effective_hwid_settings(
         min_limit=role_hwid.min_limit if role_hwid.min_limit is not None else global_hwid.min_limit,
         max_limit=role_hwid.max_limit if role_hwid.max_limit is not None else global_hwid.max_limit,
     )
+
+
+def resolve_effective_hwid_limit(user_hwid_limit: int | None, effective_hwid_conf: HWIDSettings | None) -> int | None:
+    if user_hwid_limit is not None:
+        return user_hwid_limit
+    if effective_hwid_conf is None or not effective_hwid_conf.enabled:
+        return None
+    return effective_hwid_conf.fallback_limit

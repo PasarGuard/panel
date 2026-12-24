@@ -43,6 +43,8 @@ from .general import (
     _build_trunc_expression,
     _get_next_period_boundary,
     attach_timezone_to_period_start,
+    fetch_simple_list,
+    reorder_rows,
     to_utc_for_filter,
 )
 
@@ -154,7 +156,13 @@ async def get_nodes(
         search_value = params.search.strip()
         if search_value:
             like_expression = f"%{search_value}%"
-            stmt = stmt.where(or_(Node.name.ilike(like_expression), Node.api_key.ilike(like_expression)))
+            stmt = stmt.where(
+                or_(
+                    Node.name.ilike(like_expression),
+                    Node.address.ilike(like_expression),
+                    Node.api_key.ilike(like_expression),
+                )
+            )
 
     # Get count before applying offset/limit
     count_query = select(func.count()).select_from(stmt.subquery())
@@ -214,24 +222,13 @@ async def get_nodes_simple(
     else:
         stmt = stmt.order_by(Node.sort_order.asc(), Node.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def get_limited_nodes(db: AsyncSession) -> list[Node]:
@@ -483,28 +480,7 @@ async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
 
 async def reorder_nodes(db: AsyncSession, ordered_ids: list[int]) -> bool:
     """Reorder a page-sized subset while preserving every other node's position."""
-    await begin_immediate_if_sqlite(db)
-    locked_ids = list(
-        (
-            await db.execute(select(Node.id).where(Node.id.in_(ordered_ids)).order_by(Node.id.asc()).with_for_update())
-        ).scalars()
-    )
-    if len(locked_ids) != len(ordered_ids):
-        return False
-
-    current_sort_orders = list(
-        (
-            await db.execute(
-                select(Node.id, Node.sort_order)
-                .where(Node.id.in_(ordered_ids))
-                .order_by(Node.sort_order.asc(), Node.id.asc())
-            )
-        ).all()
-    )
-    ordering = dict(zip(ordered_ids, (sort_order for _, sort_order in current_sort_orders), strict=True))
-    await db.execute(update(Node).where(Node.id.in_(ordered_ids)).values(sort_order=case(ordering, value=Node.id)))
-    await db.commit()
-    return True
+    return await reorder_rows(db, Node, ordered_ids)
 
 
 async def remove_node(db: AsyncSession, db_node: Node) -> None:
@@ -541,9 +517,17 @@ async def modify_node(db: AsyncSession, db_node: Node, modify: NodeModify) -> No
         Node: The modified Node object.
     """
 
-    node_data = modify.model_dump(exclude_none=True)
+    node_data = modify.model_dump(exclude_none=True, exclude_unset=True)
+    if "certificate_sha256" in modify.model_fields_set:
+        node_data["certificate_sha256"] = modify.certificate_sha256
     if "proxy_url" in modify.model_fields_set and modify.proxy_url is None:
         node_data["proxy_url"] = None
+
+    # Validate the effective configuration, retaining the legacy null-PEM no-op.
+    NodeModify(
+        server_ca=node_data.get("server_ca", db_node.server_ca),
+        certificate_sha256=node_data.get("certificate_sha256", db_node.certificate_sha256),
+    )
 
     for key, value in node_data.items():
         setattr(db_node, key, value)
