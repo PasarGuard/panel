@@ -1,15 +1,23 @@
-"""bulk_update_node_status: stable row order and MySQL deadlock retry (#1243)."""
+"""bulk_update_node_status: stable row order and deadlock retry (#1243)."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from app.db.crud import node as node_crud_module
 from app.db.models import NodeStatus
 
-DEADLOCK_ERROR = OperationalError("statement", {}, OSError(1213, "Deadlock found when trying to get lock"))
+
+class _PostgresDeadlock(Exception):
+    sqlstate = "40P01"
+
+
+DEADLOCKS = {
+    "mysql": OperationalError("statement", {}, OSError(1213, "Deadlock found when trying to get lock")),
+    "postgresql": DBAPIError("statement", {}, _PostgresDeadlock("could not finish")),
+}
 
 
 @pytest.mark.asyncio
@@ -28,8 +36,9 @@ async def test_bulk_update_node_status_sorts_by_node_id():
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_node_status_retries_on_mysql_deadlock():
-    execute = AsyncMock(side_effect=[DEADLOCK_ERROR, None])
+@pytest.mark.parametrize("dialect", DEADLOCKS)
+async def test_bulk_update_node_status_retries_on_a_deadlock(dialect):
+    execute = AsyncMock(side_effect=[DEADLOCKS[dialect], None])
     db = SimpleNamespace(
         connection=AsyncMock(return_value=SimpleNamespace(execute=execute)),
         commit=AsyncMock(),

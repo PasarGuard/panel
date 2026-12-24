@@ -139,7 +139,7 @@ HOSTS = {
         {"id": UUID},
     ),
     # Every value the link builder writes is read back: KCP MTU and TTI, the WebSocket heartbeat,
-    # cipher suites, the ECH query mode, the Xray fragment and finalmask.
+    # cipher suites, the ECH query mode, finalmask.
     "vless-kcp": (
         _host("vless", "kcp", KCPTransportConfig(mtu=1200, tti=10)),
         {"id": UUID},
@@ -180,16 +180,6 @@ HOSTS = {
         ),
         {"id": UUID},
     ),
-    "vless-tls-fragment": (
-        _host(
-            "vless",
-            "tcp",
-            TCPTransportConfig(),
-            TLSConfig(tls="tls", sni="cdn.example.com"),
-            fragment_settings={"xray": {"packets": "tlshello", "length": "100-200", "interval": "10-20"}},
-        ),
-        {"id": UUID},
-    ),
     "vless-finalmask": (
         _host(
             "vless",
@@ -202,7 +192,7 @@ HOSTS = {
         {"id": UUID},
     ),
     "shadowsocks": (
-        _host("shadowsocks", "tcp", TCPTransportConfig()),
+        _host("shadowsocks", "tcp", TCPTransportConfig(), method="aes-128-gcm"),
         {"method": "chacha20-ietf-poly1305", "password": "secret"},
     ),
     "shadowsocks-2022": (
@@ -214,7 +204,7 @@ HOSTS = {
             method="2022-blake3-aes-128-gcm",
             password="AAAAAAAAAAAAAAAAAAAAAA==",
         ),
-        {"method": "2022-blake3-aes-128-gcm", "password": "user"},
+        {"password": "user"},
     ),
 }
 
@@ -292,6 +282,20 @@ def test_xray_external_links_read_each_link_and_skip_unsupported():
 
 
 @pytest.mark.parametrize(
+    ("name", "credentials"),
+    [
+        ("vless-reality-tcp", {"id": UUID, "encryption": "none", "flow": "xtls-rprx-vision"}),
+        ("vmess-ws-tls", {"id": UUID, "security": "auto"}),
+        ("trojan-grpc-tls", {"password": "p@ss:w/rd#1"}),
+    ],
+)
+def test_xray_external_links_use_flat_outbound_settings(name, credentials):
+    (config,) = _render_xray([_share_link(*HOSTS[name])])
+
+    assert config["outbounds"][0]["settings"] == {"address": "203.0.113.10", "port": 443, **credentials}
+
+
+@pytest.mark.parametrize(
     ("link", "password"),
     [
         ("ss://" + base64.b64encode(b"aes-128-gcm:pa:ss@203.0.113.10:8388").decode() + "#Legacy", "pa:ss"),
@@ -304,9 +308,12 @@ def test_xray_external_links_read_each_link_and_skip_unsupported():
 def test_xray_external_links_read_shadowsocks_link_forms(link, password):
     (config,) = _render_xray([link])
 
-    assert config["outbounds"][0]["settings"]["servers"] == [
-        {"address": "203.0.113.10", "port": 8388, "password": password, "method": "aes-128-gcm"}
-    ]
+    assert config["outbounds"][0]["settings"] == {
+        "address": "203.0.113.10",
+        "port": 8388,
+        "password": password,
+        "method": "aes-128-gcm",
+    }
 
 
 @pytest.mark.parametrize("query", ["type=ws&path=%2Fws", "type=xhttp&path=%2Fx&extra=%7B%22noGRPCHeader%22%3Atrue%7D"])
@@ -453,3 +460,36 @@ async def test_generate_subscription_passes_external_links_from_settings(monkeyp
         config_cache.clear_sub_config_cache()
 
     assert process.await_args.kwargs["external_links"] == ["vless://a"]
+
+
+def test_legacy_xray_fragment_is_ignored_while_singbox_and_finalmask_still_work():
+    singbox_fragment = {"fragment": True, "fragment_fallback_delay": "100ms", "record_fragment": True}
+    inbound = _host(
+        "vless",
+        "tcp",
+        TCPTransportConfig(),
+        TLSConfig(tls="tls", sni="cdn.example.com"),
+        fragment_settings={
+            "xray": {"packets": "tlshello", "length": "100-200", "interval": "10-20"},
+            "sing_box": singbox_fragment,
+        },
+        finalmask=FINALMASK,
+        finalmask_link=json.dumps(FINALMASK, separators=(",", ":")),
+    )
+    settings = {"id": UUID}
+    link = _share_link(inbound, settings)
+    assert "fragment=" not in link
+    assert "fm=" in link
+
+    xray = XrayConfiguration(xray_template_content=XRAY_TEMPLATE)
+    xray.add(remark=inbound.remark, address=inbound.address, inbound=inbound, settings=settings)
+    outbounds = xray.config[0]["outbounds"]
+    assert all(outbound["tag"] not in ("dialer", "dsdialer") for outbound in outbounds)
+    stream = next(outbound for outbound in outbounds if outbound["tag"] == "proxy")["streamSettings"]
+    assert "sockopt" not in stream
+    assert stream["finalmask"] == FINALMASK
+
+    singbox = SingBoxConfiguration()
+    singbox.add(remark=inbound.remark, address=inbound.address, inbound=inbound, settings=settings)
+    tls = singbox.config["outbounds"][0]["tls"]
+    assert all(tls[key] == value for key, value in singbox_fragment.items())

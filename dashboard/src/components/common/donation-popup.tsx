@@ -1,8 +1,9 @@
+import { Root as Dialog } from '@radix-ui/react-dialog'
 import { Heart, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { getAuthToken } from '@/utils/authStorage'
 
 const DONATION_STORAGE_KEY = 'donation_popup_data'

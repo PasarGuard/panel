@@ -21,14 +21,22 @@ async def get_jetstream_context(nc: nats.NATS) -> JetStreamContext:
 async def get_or_create_kv_bucket(
     js: JetStreamContext, bucket_name: str, *, ttl: float | None = None
 ) -> KeyValue | None:
-    """Get or create a JetStream KV bucket; `ttl` (seconds) expires every key of a new bucket."""
+    """Get or create a JetStream KV bucket, requiring the supplied TTL in seconds if set."""
     try:
         if ttl is None:
             return await js.create_key_value(bucket=bucket_name)
-        return await js.create_key_value(bucket=bucket_name, ttl=ttl)
+        kv = await js.create_key_value(bucket=bucket_name, ttl=ttl)
     except Exception:
         # Bucket already exists
-        return await js.key_value(bucket=bucket_name)
+        kv = await js.key_value(bucket=bucket_name)
+
+    if ttl is not None:
+        actual_ttl = (await kv.status()).ttl
+        if actual_ttl != ttl:
+            raise ValueError(
+                f"JetStream KV bucket {bucket_name!r} has incompatible TTL ({actual_ttl!r} seconds, expected {ttl} seconds)"
+            )
+    return kv
 
 
 async def setup_nats_kv(bucket_name: str) -> tuple[nats.NATS | None, JetStreamContext | None, KeyValue | None]:
