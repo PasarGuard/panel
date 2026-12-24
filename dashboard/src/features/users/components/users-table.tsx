@@ -124,6 +124,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
   const noDataLimit = parseBooleanFlag(searchParams.get('no_data_limit'))
   const noExpire = parseBooleanFlag(searchParams.get('no_expire'))
   const noGroup = parseBooleanFlag(searchParams.get('no_group'))
+  const noAdmin = parseBooleanFlag(searchParams.get('no_admin'))
 
   return {
     page: Math.max(0, page),
@@ -132,7 +133,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
     search: isId ? undefined : search,
     ids,
     status,
-    admin: admin.length > 0 ? admin : undefined,
+    admin: !noAdmin && admin.length > 0 ? admin : undefined,
     group: noGroup ? undefined : group.length > 0 ? group : undefined,
     isProtocol,
     isId,
@@ -146,6 +147,7 @@ const parseURLParams = (searchParams: URLSearchParams, defaultItemsPerPage: numb
     noDataLimit,
     noExpire,
     noGroup,
+    noAdmin,
   }
 }
 
@@ -186,6 +188,7 @@ const UsersTable = memo(() => {
         admin: urlParams.admin,
         group: urlParams.group,
         no_group: urlParams.noGroup || undefined,
+        no_admin: urlParams.noAdmin || undefined,
         data_limit_min: toOptionalBytesFilter(urlParams.dataLimitMin),
         data_limit_max: toOptionalBytesFilter(urlParams.dataLimitMax),
         expire_after: urlParams.expireAfter,
@@ -245,6 +248,7 @@ const UsersTable = memo(() => {
     admin?: string[]
     group?: number[]
     no_group?: boolean
+    no_admin?: boolean
     data_limit_min?: number | null
     data_limit_max?: number | null
     expire_after?: string | null
@@ -303,6 +307,9 @@ const UsersTable = memo(() => {
     if (filters.no_group) {
       searchParams.set('no_group', 'true')
     }
+    if (filters.no_admin) {
+      searchParams.set('no_admin', 'true')
+    }
     if (filters.data_limit_min) {
       searchParams.set('data_limit_min', String(bytesToFormGigabytes(filters.data_limit_min)))
     }
@@ -344,6 +351,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.data_limit_min,
     filters.data_limit_max,
     filters.expire_after,
@@ -370,6 +378,7 @@ const UsersTable = memo(() => {
       no_data_limit: urlParams.noDataLimit,
       no_expire: urlParams.noExpire,
       no_group: urlParams.noGroup,
+      no_admin: urlParams.noAdmin,
       data_limit_min: urlParams.dataLimitMin,
       data_limit_max: urlParams.dataLimitMax,
       expire_after: urlParams.expireAfter ? new Date(urlParams.expireAfter) : undefined,
@@ -453,6 +462,7 @@ const UsersTable = memo(() => {
       advanceSearchForm.setValue('admin', filters.admin || [])
       advanceSearchForm.setValue('group', filters.group || [])
       advanceSearchForm.setValue('no_group', Boolean(filters.no_group))
+      advanceSearchForm.setValue('no_admin', Boolean(filters.no_admin))
       advanceSearchForm.setValue('is_id', Boolean(filters.ids?.length || filters.is_id))
       advanceSearchForm.setValue('is_protocol', Boolean(filters.proxy_id || filters.is_protocol))
       advanceSearchForm.setValue('is_username', !Boolean(filters.proxy_id || filters.is_protocol || filters.ids?.length || filters.is_id))
@@ -473,6 +483,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.proxy_id,
     filters.is_protocol,
     filters.is_id,
@@ -550,6 +561,10 @@ const UsersTable = memo(() => {
       if (nextNoGroup !== filters.no_group) {
         setFilters(prev => ({ ...prev, no_group: nextNoGroup }))
       }
+      const nextNoAdmin = urlParams.noAdmin || undefined
+      if (nextNoAdmin !== filters.no_admin) {
+        setFilters(prev => ({ ...prev, no_admin: nextNoAdmin }))
+      }
       const nextDataLimitMin = toOptionalBytesFilter(urlParams.dataLimitMin)
       if (nextDataLimitMin !== filters.data_limit_min) {
         setFilters(prev => ({ ...prev, data_limit_min: nextDataLimitMin }))
@@ -599,6 +614,7 @@ const UsersTable = memo(() => {
     filters.admin,
     filters.group,
     filters.no_group,
+    filters.no_admin,
     filters.data_limit_min,
     filters.data_limit_max,
     filters.expire_after,
@@ -725,7 +741,8 @@ const UsersTable = memo(() => {
       return hasChanged ? updated : prev
     })
 
-    if ('search' in newFilters) {
+    // Filters that are removed ask for the first page with offset 0
+    if ('search' in newFilters || newFilters.offset === 0) {
       setCurrentPage(0)
     }
   }, [])
@@ -1017,9 +1034,10 @@ const UsersTable = memo(() => {
       search: values.is_protocol || values.is_id ? undefined : currentSearch,
       proxy_id: values.is_protocol ? currentSearch : undefined,
       ids: values.is_id ? parseIdsInput(currentSearch) : undefined,
-      admin: values.admin && values.admin.length > 0 ? values.admin : undefined,
+      admin: !values.no_admin && values.admin && values.admin.length > 0 ? values.admin : undefined,
       group: values.no_group ? undefined : values.group && values.group.length > 0 ? values.group : undefined,
       no_group: values.no_group || undefined,
+      no_admin: values.no_admin || undefined,
       status: values.status && values.status !== '0' ? values.status : undefined,
       no_data_limit: values.no_data_limit || undefined,
       no_expire: values.no_expire || undefined,
@@ -1081,6 +1099,7 @@ const UsersTable = memo(() => {
       no_data_limit: false,
       no_expire: false,
       no_group: false,
+      no_admin: false,
       online: false,
       admin: [],
       group: [],
@@ -1098,6 +1117,7 @@ const UsersTable = memo(() => {
       admin: undefined,
       group: undefined,
       no_group: undefined,
+      no_admin: undefined,
       status: undefined,
       data_limit_min: undefined,
       data_limit_max: undefined,
@@ -1127,6 +1147,7 @@ const UsersTable = memo(() => {
     filters.admin?.length ||
     filters.group?.length ||
     filters.no_group ||
+    filters.no_admin ||
     filters.data_limit_min ||
     filters.data_limit_max ||
     filters.expire_after ||

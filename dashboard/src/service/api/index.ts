@@ -1899,6 +1899,17 @@ export interface ModifyUserByTemplate {
   note?: string | null;
 }
 
+export interface MoveOwnerlessUsers {
+  /** The admin that receives the users. */
+  admin_id: number;
+  /** Also disable the active and on_hold users. */
+  disable_users?: boolean;
+}
+
+export interface MovedUsersResponse {
+  count: number;
+}
+
 export interface MtprotoSettings {
   secret?: string | null;
   user_ad_tag?: string;
@@ -3173,6 +3184,7 @@ admin?: string[] | null;
 admin_ids?: number[] | null;
 group?: number[] | null;
 no_group?: boolean;
+no_admin?: boolean;
 search?: string | null;
 status?: UserStatus | UserStatus[] | null;
 sort?: string | null;
@@ -3261,6 +3273,7 @@ export const GetExpiredUsersTarget = {
   on_hold: 'on_hold',
   disabled: 'disabled',
   inactive: 'inactive',
+  ownerless: 'ownerless',
 } as const;
 
 export type DeleteExpiredUsersParams = {
@@ -3280,6 +3293,7 @@ export const DeleteExpiredUsersTarget = {
   on_hold: 'on_hold',
   disabled: 'disabled',
   inactive: 'inactive',
+  ownerless: 'ownerless',
 } as const;
 
 export type GetSubUserUsageParams = {
@@ -18512,11 +18526,12 @@ export const getGetExpiredUsersUrl = (params?: GetExpiredUsersParams,) => {
 /**
  * Get cleanup-target users in the specified scope.
  *
- * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+ * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
  * - **expired_after** / **expired_before** UTC datetime (optional)
  * - For `expired`: filters by expiration date.
  * - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
  * - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+ * - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
  * @summary Get Expired Users
  */
 export const getExpiredUsers = async (params?: GetExpiredUsersParams, options?: RequestInit): Promise<string[]> => {
@@ -18627,11 +18642,12 @@ export const getDeleteExpiredUsersUrl = (params?: DeleteExpiredUsersParams,) => 
 /**
  * Delete cleanup-target users in the specified scope.
  *
- * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+ * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
  * - **expired_after** / **expired_before** UTC datetime (optional)
  * - For `expired`: filters by expiration date.
  * - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
  * - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+ * - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
  * - **dry_run**: if true, returns users that would be deleted without deleting them.
  * @summary Delete Expired Users
  */
@@ -19125,6 +19141,80 @@ export const useBulkSetOwner = <TError = ErrorType<HTTPException | Unauthorized 
         TContext
       > => {
       return useMutation(getBulkSetOwnerMutationOptions(options), queryClient);
+    }
+
+export const getMoveOwnerlessUsersUrl = () => {
+
+
+
+
+  return `/api/users/ownerless/set_owner`
+}
+
+/**
+ * Move every user without an admin to an admin, for example users left behind by a deleted admin.
+ *
+ * `GET /api/users?no_admin=true` lists them. **disable_users** also needs `users.update` on all users.
+ * @summary Move Ownerless Users
+ */
+export const moveOwnerlessUsers = async (moveOwnerlessUsers: MoveOwnerlessUsers, options?: RequestInit): Promise<MovedUsersResponse> => {
+
+  return orvalFetcher<MovedUsersResponse>(getMoveOwnerlessUsersUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(moveOwnerlessUsers)
+  }
+);}
+
+
+
+
+
+export const getMoveOwnerlessUsersMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext> => {
+
+const mutationKey = ['moveOwnerlessUsers'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof moveOwnerlessUsers>>, {data: BodyType<MoveOwnerlessUsers>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  moveOwnerlessUsers(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MoveOwnerlessUsersMutationResult = NonNullable<Awaited<ReturnType<typeof moveOwnerlessUsers>>>
+    export type MoveOwnerlessUsersMutationBody = BodyType<MoveOwnerlessUsers>
+    export type MoveOwnerlessUsersMutationError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>
+
+    /**
+ * @summary Move Ownerless Users
+ */
+export const useMoveOwnerlessUsers = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof moveOwnerlessUsers>>,
+        TError,
+        {data: BodyType<MoveOwnerlessUsers>},
+        TContext
+      > => {
+      return useMutation(getMoveOwnerlessUsersMutationOptions(options), queryClient);
     }
 
 export const getCreateUserFromTemplateUrl = () => {

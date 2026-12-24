@@ -626,6 +626,22 @@
         "save": "保存精度设置",
         "firstRun": "首次开启：如果面板已有大量流量历史，合并旧数据可能需要数小时到数天。它每小时只运行几分钟，因此面板保持流畅；在处理到之前，旧图表保持当前精度。"
       },
+      "ownerless": {
+        "title": "无管理员的用户",
+        "description": "因管理员被删除而遗留的用户，或由旧版本面板创建的用户。任何管理员的限制都不适用于他们。",
+        "none": "所有用户都有管理员。",
+        "count": "无管理员的用户：{{count}}",
+        "show": "查看用户",
+        "moveDescription": "此后他们将遵循该管理员的规则。其已使用的流量不会计入该管理员的用量。",
+        "moveButton": "转移用户",
+        "deleteButton": "删除用户",
+        "confirmMove": "全部 {{count}} 个无管理员的用户将归 {{admin}} 所有。",
+        "confirmMoveDisable": "全部 {{count}} 个无管理员的用户将归 {{admin}} 所有并被禁用。",
+        "confirmDelete": "全部 {{count}} 个无管理员的用户将被删除。此操作无法撤销。",
+        "moveSuccess": "已转移给 {{admin}} 的用户：{{count}}",
+        "deleteSuccess": "已删除的用户：{{count}}",
+        "failed": "无法更改用户"
+      },
       "expiredUsers": {
         "title": "按状态删除账户",
         "description": "删除符合特定状态的账户，可选按日期过滤",
@@ -4099,6 +4115,11 @@
     "endDate": "结束日期"
   },
   "usersTable": {
+    "ownerless": {
+      "message": "无管理员的用户：{{count}}。任何管理员的限制都不适用于他们，建议将其转移给管理员。",
+      "show": "查看用户",
+      "manage": "转移或删除"
+    },
     "usageChart": "用量图表",
     "noUsageData": "此期间没有可用数据。",
     "tryDifferentRange": "请尝试其他时间范围。",
@@ -4384,6 +4405,8 @@
     "onlineDescription": "显示当前在线窗口内活跃的用户。",
     "noExpire": "仅显示无到期日期的用户",
     "noExpireDescription": "只显示账户没有到期日期的用户。",
+    "noAdmin": "仅显示无管理员的用户",
+    "noAdminDescription": "显示不属于任何管理员的用户。",
     "noGroup": "仅显示无分组的用户",
     "noGroupDescription": "显示未加入任何分组的用户。",
     "byAdmin": "管理员",

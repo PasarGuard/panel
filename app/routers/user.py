@@ -23,6 +23,8 @@ from app.models.user import (
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     RemoveUsersResponse,
     UserCreate,
     UserListQuery,
@@ -604,11 +606,12 @@ async def get_expired_users(
     """
     Get cleanup-target users in the specified scope.
 
-    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
     - **expired_after** / **expired_before** UTC datetime (optional)
     - For `expired`: filters by expiration date.
     - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
     - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+    - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
     """
 
     return await user_operator.get_expired_users(db, query=query)
@@ -623,11 +626,12 @@ async def delete_expired_users(
     """
     Delete cleanup-target users in the specified scope.
 
-    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
     - **expired_after** / **expired_before** UTC datetime (optional)
     - For `expired`: filters by expiration date.
     - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
     - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+    - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
     - **dry_run**: if true, returns users that would be deleted without deleting them.
     """
     return await user_operator.delete_expired_users(db, admin, query=query)
@@ -715,6 +719,24 @@ async def bulk_set_owner(
 ):
     """Set a new owner for selected users by ID."""
     return await user_operator.bulk_set_owner(db, bulk_users, admin)
+
+
+@router.post(
+    "s/ownerless/set_owner",
+    response_model=MovedUsersResponse,
+    responses={403: responses._403, 404: responses._404},
+)
+async def move_ownerless_users(
+    body: MoveOwnerlessUsers,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_scope_all("users", "set_owner")),
+):
+    """
+    Move every user without an admin to an admin, for example users left behind by a deleted admin.
+
+    `GET /api/users?no_admin=true` lists them. **disable_users** also needs `users.update` on all users.
+    """
+    return await user_operator.move_ownerless_users(db, admin, body)
 
 
 @router.post("/from_template", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
