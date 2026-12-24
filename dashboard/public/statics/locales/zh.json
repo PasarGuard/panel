@@ -877,8 +877,8 @@
     "deleteUsers": {
       "question": "该管理员拥有 {{count}} 个用户。如何处理这些用户？",
       "bulkQuestion": "所选管理员共拥有 {{count}} 个用户。如何处理这些用户？",
-      "transfer": "转移给其他管理员",
-      "transferDescription": "用户将归所选管理员所有，其已用流量会计入该管理员的用量。",
+      "move": "转移给管理员",
+      "moveDescription": "用户将归所选管理员所有，其已用流量会计入该管理员的用量。",
       "selectTarget": "选择管理员",
       "alsoDisable": "同时禁用这些用户",
       "delete": "删除用户",
