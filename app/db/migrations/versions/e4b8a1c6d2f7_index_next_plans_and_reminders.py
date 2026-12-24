@@ -6,6 +6,7 @@ Create Date: 2026-11-15 00:00:00.000000
 
 """
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "e4b8a1c6d2f7"
@@ -25,15 +26,25 @@ _INDEXES = (
 )
 
 
+def _has_index(table_name: str, name: str) -> bool:
+    return any(index["name"] == name for index in sa.inspect(op.get_bind()).get_indexes(table_name))
+
+
+# MySQL commits every statement on its own, so each step looks at what is already there: a run that stopped halfway
+# is finished by running it again.
 def upgrade() -> None:
     for name, table_name, columns in _INDEXES:
-        op.create_index(name, table_name, columns)
+        if not _has_index(table_name, name):
+            op.create_index(name, table_name, columns)
 
 
 def downgrade() -> None:
     for name, table_name, _ in reversed(_INDEXES):
-        if op.get_context().dialect.name in ("mysql", "mariadb"):
+        if op.get_bind().dialect.name in ("mysql", "mariadb"):
             # MySQL dropped its own index under the foreign key when ours covered user_id, and it refuses to drop
             # the last index a foreign key needs. Put a plain one back first, so the foreign key stays in place.
-            op.create_index(f"fk_{table_name}_user_id_users", table_name, ["user_id"])
-        op.drop_index(name, table_name=table_name)
+            foreign_key_index = f"fk_{table_name}_user_id_users"
+            if not _has_index(table_name, foreign_key_index):
+                op.create_index(foreign_key_index, table_name, ["user_id"])
+        if _has_index(table_name, name):
+            op.drop_index(name, table_name=table_name)
