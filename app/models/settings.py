@@ -530,6 +530,8 @@ class AgentSettings(BaseModel):
     require_confirmation_for_writes: bool = Field(default=True)
     allow_tools: list[str] = Field(default_factory=list)
     system_prompt_extra: str = Field(default="", max_length=4000)
+    # Markdown "operating principles" for every agent channel. Empty means: use the bundled file.
+    instructions: str = Field(default="", max_length=20_000)
     knowledge: AgentKnowledgeSettings = Field(default_factory=AgentKnowledgeSettings)
     limits: AgentLimitSettings = Field(default_factory=AgentLimitSettings)
     smart_connection: SmartConnectionSettings = Field(default_factory=SmartConnectionSettings)

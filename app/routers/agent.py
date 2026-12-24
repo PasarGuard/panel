@@ -4,9 +4,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, Response
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from app.agent import knowledge, landing, shared_subs
+from app.agent import instructions, knowledge, landing, shared_subs
 from app.agent.access import AgentActor
 from app.agent.runtime import AgentError, agent_runtime
 from app.agent.shop import ShopError
@@ -27,7 +28,10 @@ from app.models.agent import (
     AgentChatResponse,
     AgentConversationResponse,
     AgentConversationsResponse,
+    AgentInstructionsResponse,
+    AgentInstructionsUpdate,
     AgentMessageResponse,
+    AgentSettingsUpdate,
     AgentStatusResponse,
     KnowledgeDocumentResponse,
     KnowledgeSearchResult,
@@ -46,6 +50,9 @@ from app.models.agent import (
     SmartTestPayload,
     SmartTestResponse,
 )
+from app.models.settings import AgentSettings, SettingsSchema
+from app.operation import OperatorType
+from app.operation.settings import SettingsOperation
 from app.settings import agent_settings
 from app.utils import responses
 
@@ -84,6 +91,7 @@ async def agent_status(
     settings = await agent_settings()
     kb = await knowledge.stats(db)
     pool = await shared_subs.stats(db)
+    principles, principles_custom = instructions.resolve(await _stored_agent_settings(db))
     return AgentStatusResponse(
         enabled=settings.enable,
         provider=settings.provider.value,
@@ -98,6 +106,8 @@ async def agent_status(
         shared_sub_configs=pool.configs,
         shared_sub_healthy=pool.healthy,
         landing_slug=settings.landing.slug,
+        instructions_custom=principles_custom,
+        instructions_chars=len(principles),
     )
 
 
@@ -117,6 +127,100 @@ async def agent_tools(
         }
         for tool in available_tools(actor, settings)
     ]
+
+
+# ---------------------------------------------------------------------------
+# Settings and operating principles
+# ---------------------------------------------------------------------------
+
+settings_operator = SettingsOperation(OperatorType.API)
+
+
+async def _stored_agent_settings(db: AsyncSession) -> AgentSettings:
+    """The current ``settings.agent`` section, with the provider key masked as the API returns it."""
+    schema = await settings_operator.get_settings(db)
+    return schema.agent or AgentSettings()
+
+
+async def _save_agent_settings(db: AsyncSession, agent: AgentSettings) -> AgentSettings:
+    result = await settings_operator.modify_settings(db, SettingsSchema(agent=agent))
+    return result.agent or AgentSettings()
+
+
+def _invalid_settings(exc: ValidationError) -> HTTPException:
+    first = exc.errors()[0] if exc.errors() else {}
+    return HTTPException(status_code=422, detail=f"Invalid agent settings: {first.get('msg', 'validation error')}")
+
+
+@router.get("/settings", response_model=AgentSettings)
+async def get_agent_configuration(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("agent", "configure")),
+):
+    """Read the agent section of the panel settings (the provider key is always masked)."""
+    return await _stored_agent_settings(db)
+
+
+@router.put("/settings", response_model=AgentSettings)
+async def update_agent_configuration(
+    payload: AgentSettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("agent", "configure")),
+):
+    """Partially update the agent settings over the API.
+
+    Fields that are left out keep their stored value, ``api_key="***"`` keeps the stored key, and
+    the merged section is validated before it is persisted so the panel can never boot with an
+    agent configuration it cannot parse.
+    """
+    current = await _stored_agent_settings(db)
+    merged = {**current.model_dump(), **payload.model_dump(exclude_unset=True)}
+    try:
+        candidate = AgentSettings.model_validate(merged)
+    except ValidationError as exc:
+        raise _invalid_settings(exc) from exc
+    return await _save_agent_settings(db, candidate)
+
+
+@router.get("/instructions", response_model=AgentInstructionsResponse)
+async def get_agent_instructions(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("agent", "read")),
+):
+    """The operating principles every agent channel follows, plus the bundled defaults."""
+    return AgentInstructionsResponse(**instructions.summary(await _stored_agent_settings(db)))
+
+
+@router.put("/instructions", response_model=AgentInstructionsResponse)
+async def update_agent_instructions(
+    payload: AgentInstructionsUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("agent", "configure")),
+):
+    """Replace the operating principles (Markdown) used by every agent channel."""
+    try:
+        content = instructions.validate(payload.content)
+    except instructions.InstructionsError as exc:
+        raise _http_error(exc) from exc
+    current = await _stored_agent_settings(db)
+    try:
+        candidate = AgentSettings.model_validate({**current.model_dump(), "instructions": content})
+    except ValidationError as exc:
+        raise _invalid_settings(exc) from exc
+    await _save_agent_settings(db, candidate)
+    return AgentInstructionsResponse(**instructions.summary(candidate))
+
+
+@router.post("/instructions/reset", response_model=AgentInstructionsResponse)
+async def reset_agent_instructions(
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("agent", "configure")),
+):
+    """Drop the custom principles and fall back to the Markdown file shipped with the panel."""
+    current = await _stored_agent_settings(db)
+    candidate = AgentSettings.model_validate({**current.model_dump(), "instructions": ""})
+    await _save_agent_settings(db, candidate)
+    return AgentInstructionsResponse(**instructions.summary(candidate))
 
 
 # ---------------------------------------------------------------------------
