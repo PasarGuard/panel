@@ -32,6 +32,13 @@ from app.notification import (
     remove_api_key as notify_delete,
 )
 from app.operation import BaseOperation
+from app.operation.api_key_usage_buffer import buffered_api_key_usage, flush_api_key_usage
+
+
+def _with_buffered_usage(db_key: APIKey) -> APIKeyResponse:
+    response = APIKeyResponse.model_validate(db_key)
+    response.request_count += buffered_api_key_usage(db_key.id, db_key.key_hash)
+    return response
 
 
 def _check_permissions_not_exceed_admin(admin: AdminDetails, requested: RolePermissions) -> None:
@@ -167,11 +174,15 @@ class APIKeyOperation(BaseOperation):
             name=query.name,
             status=query.status,
         )
-        return APIKeysResponse(api_keys=[APIKeyResponse.model_validate(row) for row in rows], total=total)
+        return APIKeysResponse(api_keys=[_with_buffered_usage(row) for row in rows], total=total)
 
     async def modify_api_key(
         self, db: AsyncSession, *, admin: AdminDetails, key_id: int, model: APIKeyUpdate
     ) -> APIKeyResponse:
+        if model.max_requests is not None:
+            # A limit also counts the requests made before it, so they must be saved first. If that fails, so does
+            # this change: with a counter that is too low the key would admit too many requests.
+            await flush_api_key_usage()
         db_key = await get_api_key_by_id(db, key_id)
         if db_key is None:
             await self.raise_error(message="API key not found", code=404)
@@ -275,7 +286,7 @@ class APIKeyOperation(BaseOperation):
         rows, _ = await get_api_keys(db, admin_id=scope_admin_id, offset=0, limit=1, key_id=key_id)
         if not rows:
             await self.raise_error(message="API key not found", code=404)
-        return APIKeyResponse.model_validate(rows[0])
+        return _with_buffered_usage(rows[0])
 
     async def delete_api_key(self, db: AsyncSession, *, admin: AdminDetails, key_id: int) -> None:
         db_key = await get_api_key_by_id(db, key_id)

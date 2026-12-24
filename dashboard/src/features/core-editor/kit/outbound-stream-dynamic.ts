@@ -110,29 +110,18 @@ export function applyOutboundStreamNetwork(stream: Record<string, unknown>, netw
   return next
 }
 
-/**
- * The mux an outbound needs on the xdrive network: Xray v26.10.17 runs every XDrive connection over Mux.Cool, so mux
- * is enabled, stored fields stay, and the values Xray refuses there (a negative `concurrency` or `xudpConcurrency`,
- * `xudpProxyUDP443: "skip"`) are dropped.
- */
-function muxForXdrive(mux: unknown): Record<string, unknown> {
-  const next: Record<string, unknown> = isRecord(mux) ? { ...mux } : {}
-  for (const key of ['concurrency', 'xudpConcurrency']) {
-    const value = next[key]
-    if (typeof value === 'number' && value < 0) delete next[key]
-  }
-  if (next.xudpProxyUDP443 === 'skip') delete next.xudpProxyUDP443
-  return { ...next, enabled: true }
-}
-
-/**
- * A copy of the outbound with its stream network set by `applyOutboundStreamNetwork`. Entering `xdrive` also enables
- * mux (see `muxForXdrive`); other networks leave `mux` as it is (absent stays absent).
- */
 export function outboundWithStreamNetwork(outbound: Record<string, unknown>, network: string): Record<string, unknown> {
   const stream = isRecord(outbound.streamSettings) ? outbound.streamSettings : {}
   const next: Record<string, unknown> = { ...outbound, streamSettings: applyOutboundStreamNetwork(stream, network) }
-  if (normalizedName(network) === 'xdrive') next.mux = muxForXdrive(outbound.mux)
+  if (normalizedName(network) === 'xdrive') {
+    delete next.mux
+    const settings = next.settings
+    if (isRecord(settings) && isRecord(settings.multiplex) && settings.multiplex.xudpProxyUDP443 === 'skip') {
+      const multiplex = { ...settings.multiplex }
+      delete multiplex.xudpProxyUDP443
+      next.settings = { ...settings, multiplex }
+    }
+  }
   return next
 }
 

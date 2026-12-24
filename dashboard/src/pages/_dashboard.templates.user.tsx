@@ -89,7 +89,6 @@ export default function UserTemplates() {
       data_limit: bytesToFormGigabytes(userTemplate.data_limit),
       hwid_limit: userTemplate.hwid_limit ?? null,
       expire_duration: userTemplate.expire_duration || undefined,
-      method: userTemplate.extra_settings?.method || undefined,
       groups: userTemplate.group_ids || undefined,
       username_prefix: userTemplate.username_prefix || undefined,
       username_suffix: userTemplate.username_suffix || undefined,
@@ -120,7 +119,6 @@ export default function UserTemplates() {
           is_disabled: !template.is_disabled,
           data_limit_reset_strategy: template.data_limit_reset_strategy,
           on_hold_timeout: template.on_hold_timeout,
-          extra_settings: template.extra_settings,
         },
       })
 

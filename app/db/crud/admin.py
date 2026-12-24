@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, not_, select, update
+from sqlalchemy import Row, case, delete, func, not_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -11,6 +11,7 @@ from app.db.crud.general import (
     get_scoped_user_usage,
 )
 from app.db.crud.locking import locked_in_id_order
+from app.db.crud.user import NODE_SERVED_STATUSES, MovedUsers, delete_users_by_ids, move_users_to_admin
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -720,17 +721,8 @@ async def get_admins_count(db: AsyncSession) -> int:
     return count
 
 
-async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
-    """
-    Removes multiple admins from the database by ID.
-
-    Args:
-        db (AsyncSession): Database session.
-        admin_ids (list[int]): List of admin IDs to remove.
-    """
-    if not admin_ids:
-        return
-
+async def _delete_admin_rows(db: AsyncSession, admin_ids: list[int]) -> None:
+    """Delete admins and every row they own, leaving any remaining users without an owner. Does not commit."""
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
     # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
     # whoever gets the id next.
@@ -743,4 +735,74 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
     await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
+
+
+async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
+    """
+    Removes multiple admins from the database by ID. Their users are kept without an owner.
+
+    Args:
+        db (AsyncSession): Database session.
+        admin_ids (list[int]): List of admin IDs to remove.
+    """
+    if not admin_ids:
+        return
+
+    await _delete_admin_rows(db, admin_ids)
     await db.commit()
+
+
+async def lock_admins(db: AsyncSession, admin_ids: list[int]) -> dict[int, Admin]:
+    """Lock admins until the commit and return their current state, by ID; missing admins are left out.
+
+    A user created for one of them meanwhile waits on its foreign key, so it is not overlooked. SQLite has no row
+    locks and ignores this.
+    """
+    admins = await db.scalars(
+        select(Admin)
+        .options(selectinload(Admin.role))
+        .where(Admin.id.in_(admin_ids))
+        .order_by(Admin.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {admin.id: admin for admin in admins}
+
+
+async def remove_admins_and_move_users(
+    db: AsyncSession, admin_ids: list[int], target_id: int, *, disable_users: bool = False
+) -> MovedUsers:
+    """Move the users of the given admins to another admin with their traffic, then delete the admins.
+
+    Lock all of these admins first with ``lock_admins``.
+    """
+    if target_id in admin_ids:
+        raise ValueError("The users must go to an admin that is not being deleted")
+    moved = await move_users_to_admin(db, User.admin_id.in_(admin_ids), target_id, disable=disable_users)
+    # The receiving admin takes over the users' traffic, like set_owner does.
+    await db.execute(
+        update(Admin).where(Admin.id == target_id).values(used_traffic=Admin.used_traffic + moved.used_traffic)
+    )
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return moved
+
+
+async def remove_admins_and_users(db: AsyncSession, admin_ids: list[int]) -> tuple[int, list[Row]]:
+    """Delete the given admins with all of their users.
+
+    Lock the admins first with ``lock_admins``. Returns the number of deleted users, and the `id`/`proxy_settings`
+    rows of those that nodes may still serve.
+    """
+    rows = (
+        await db.execute(
+            select(User.id, User.status, User.proxy_settings)
+            .where(User.admin_id.in_(admin_ids))
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    await delete_users_by_ids(db, [row.id for row in rows])
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return len(rows), [row for row in rows if row.status in NODE_SERVED_STATUSES]

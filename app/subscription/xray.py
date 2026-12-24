@@ -26,6 +26,23 @@ from .share_links import SHARE_LINK_ERRORS, parse_share_link
 type OutboundResult = tuple[dict, list[dict]]
 
 
+def _native_multiplex(mux: dict | None, network: str | None) -> dict | None:
+    if not mux or not mux.get("enabled"):
+        return None
+    result = {
+        k: mux[k]
+        for k in ("maxInnerConns", "xudpMaxInnerConns", "maxReuseTimes", "xudpMaxReuseTimes", "xudpProxyUDP443")
+        if mux.get(k) is not None
+    }
+    if "maxInnerConns" not in result and "xudpMaxInnerConns" not in result:
+        tcp = mux.get("concurrency") or 0
+        result["maxInnerConns"] = 0 if tcp < 0 else max(128, tcp)
+        result["xudpMaxInnerConns"] = max(0, mux.get("xudpConcurrency") or 0)
+    if network == "xdrive" and result.get("xudpProxyUDP443") == "skip":
+        result.pop("xudpProxyUDP443")
+    return result
+
+
 class XrayConfiguration(BaseSubscription):
     def __init__(
         self,
@@ -433,13 +450,7 @@ class XrayConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         """Build Shadowsocks outbound"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         outbound = {
             "protocol": "shadowsocks",
@@ -620,22 +631,18 @@ class XrayConfiguration(BaseSubscription):
             outbound["streamSettings"]["method"] = "masque"
             outbound["streamSettings"]["masqueSettings"] = network_setting
 
-        # Add mux
-        if (
-            not is_masque
-            and inbound.mux_settings
-            and (xray_mux := inbound.mux_settings.get("xray"))
-            and xray_mux.get("enabled")
-        ):
-            outbound["mux"] = self._normalize_and_remove_none_values(xray_mux)
-
+        # Empty XMC paddings disables padding, while an omitted key selects the preset.
+        mask = outbound.get("streamSettings", {}).get("finalmask")
         outbound = self._normalize_and_remove_none_values(outbound)
-        if network == "xdrive":
-            if "mux" not in outbound:
-                outbound["mux"] = {"enabled": True}
-            if network_setting:
-                # The cleanup drops false like 0, but Xray reads XDrive settings as given (s3 "pathStyle" defaults to true).
-                outbound["streamSettings"]["xdriveSettings"] = network_setting
+        if mask:
+            outbound.setdefault("streamSettings", {})["finalmask"] = mask
+        if protocol_type in ("vless", "vmess"):
+            multiplex = _native_multiplex((inbound.mux_settings or {}).get("xray"), network)
+            if multiplex:
+                outbound["settings"]["multiplex"] = multiplex
+        if network == "xdrive" and network_setting:
+            # S3 pathStyle defaults to true, so preserve an explicit false.
+            outbound["streamSettings"]["xdriveSettings"] = network_setting
         return outbound, []
 
     @staticmethod

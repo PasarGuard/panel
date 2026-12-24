@@ -16,6 +16,7 @@ from PasarGuardNodeBridge.controller import FailedUsers
 from PasarGuardNodeBridge.grpclib import Node as GrpcNode
 from PasarGuardNodeBridge.rest import Node as RestNode
 
+from app.core.xray import XRayConfig
 from app.nats.kv_cas import MemoryCasKv, kv_get_json
 from app.node import NodeManager, bridge as bridge_module
 from app.node.bridge import create_node, register_refresh_handler
@@ -105,6 +106,38 @@ def attach_fake_transport(monkeypatch, node, state: FakeNodeState):
     fake("sync_users", with_lock=True)
     fake("_sync_batch_users", with_lock=False)
     return state
+
+
+@pytest.mark.parametrize("transport", ["rest", "grpc"])
+async def test_legacy_node_cannot_attach_or_receive_classic_shadowsocks_users(monkeypatch, transport):
+    node = make_node(transport, extra={"core_config_id": 1})
+    core = XRayConfig(
+        {
+            "inbounds": [{"tag": "ss", "protocol": "shadowsocks", "port": 8388}],
+            "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+        }
+    )
+    monkeypatch.setattr(bridge_module.core_manager, "get_core", AsyncMock(return_value=core))
+    state = FakeNodeState()
+    attach_fake_transport(monkeypatch, node, state)
+    users = [User(email="1", inbounds=["ss"])]
+
+    try:
+        with pytest.raises(NodeAPIError, match="require node v0.5.8"):
+            await node.connect("v0.5.7", "26.3.27")
+        for deliver in (node.sync_users, node.sync_users_chunked, node._sync_batch_users):
+            with pytest.raises(NodeAPIError, match="require node v0.5.8"):
+                await deliver(users)
+        assert not state.snapshots
+        assert not state.deltas
+
+        await node.connect("v0.5.8", "26.3.27")
+        await node.sync_users(users)
+        await node.sync_users_chunked(users)
+        assert state.snapshots == [["1"]]
+        assert state.deltas == [["1"]]
+    finally:
+        await close_node(node)
 
 
 async def wait_until(predicate, timeout=5):
