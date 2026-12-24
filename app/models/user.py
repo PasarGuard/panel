@@ -272,6 +272,7 @@ class UserListQuery(BaseModel):
     admin_ids: list[int] | None = Field(default=None, validation_alias=AliasChoices("admin_ids", "admin_id"))
     group_ids: list[int] | None = Field(default=None, alias="group")
     no_group: bool = Field(default=False)
+    no_admin: bool = Field(default=False)
     search: str | None = Field(default=None)
     status: UserStatus | list[UserStatus] | None = Field(default=None)
     sort: list[UserSortOption] = Field(default_factory=list)
@@ -358,6 +359,15 @@ class ExpiredUsersQuery(BaseModel):
             if self.expired_after is not None or self.expired_before is not None:
                 raise ValueError("expired_after and expired_before cannot be used when target is ownerless")
         return self
+
+
+class MoveOwnerlessUsers(BaseModel):
+    admin_id: int = Field(description="The admin that receives the users.")
+    disable_users: bool = Field(default=False, description="Also disable the active and on_hold users.")
+
+
+class MovedUsersResponse(BaseModel):
+    count: int
 
 
 class UserSubscriptionUpdateSchema(BaseModel):

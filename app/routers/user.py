@@ -23,6 +23,8 @@ from app.models.user import (
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     RemoveUsersResponse,
     UserCreate,
     UserListQuery,
@@ -717,6 +719,24 @@ async def bulk_set_owner(
 ):
     """Set a new owner for selected users by ID."""
     return await user_operator.bulk_set_owner(db, bulk_users, admin)
+
+
+@router.post(
+    "s/ownerless/set_owner",
+    response_model=MovedUsersResponse,
+    responses={403: responses._403, 404: responses._404},
+)
+async def move_ownerless_users(
+    body: MoveOwnerlessUsers,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_scope_all("users", "set_owner")),
+):
+    """
+    Move every user without an admin to an admin, for example users left behind by a deleted admin.
+
+    `GET /api/users?no_admin=true` lists them. **disable_users** also needs `users.update` on all users.
+    """
+    return await user_operator.move_ownerless_users(db, admin, body)
 
 
 @router.post("/from_template", status_code=status.HTTP_201_CREATED, response_model=UserResponse)

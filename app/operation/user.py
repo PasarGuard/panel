@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.db import AsyncSession
-from app.db.crud.admin import get_admin
+from app.db.crud.admin import get_admin, lock_admins
 from app.db.crud.bulk import (
     BulkUserUpdateConflict,
     count_bulk_datalimit_targets,
@@ -45,6 +45,8 @@ from app.db.crud.user import (
     load_user_attrs,
     lock_admin_quota_row,
     modify_user as crud_modify_user,
+    move_users_to_admin,
+    ownerless_users,
     remove_expired_users,
     remove_user,
     remove_users,
@@ -77,6 +79,8 @@ from app.models.user import (
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     NextPlanModel,
     RemoveUsersResponse,
     UserCreate,
@@ -102,7 +106,7 @@ from app.models.user import (
 from app.node.sync import remove_user as sync_remove_user, remove_users as sync_remove_users, sync_user, sync_users
 from app.node.user import node_payload_signature
 from app.operation import BaseOperation, OperatorType
-from app.operation.admin_sync import admin_users_sync_blocked, sync_users_for_owner_change
+from app.operation.admin_sync import admin_users_sync_blocked, sync_moved_users, sync_users_for_owner_change
 from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
@@ -1653,6 +1657,26 @@ class UserOperation(BaseOperation):
     async def remove_users_logger(users: list[str], by: str):
         for user in users:
             logger.info(f'User "{user}" deleted by admin "{by}"')
+
+    async def move_ownerless_users(
+        self, db: AsyncSession, admin: AdminDetails, body: MoveOwnerlessUsers
+    ) -> MovedUsersResponse:
+        """Give every user without an admin to an admin. Like set_owner, this does not add their earlier traffic."""
+        if body.disable_users and not is_scope_all(admin, "users", "update"):
+            await self.raise_error(message="Permission denied: users.update (scope: all)", code=403)
+        target = (await lock_admins(db, [body.admin_id])).get(body.admin_id)
+        if target is None:
+            await self.raise_error(message="Admin not found", code=404, db=db)
+        target_username = target.username
+        blocked_before = {target.id: await admin_users_sync_blocked(target)}
+        moved = await move_users_to_admin(db, ownerless_users(), target.id, disable=body.disable_users)
+        await db.commit()
+        await sync_moved_users(db, target, moved, blocked_before)
+        logger.info(
+            f'{moved.count} users without an admin were moved to admin "{target_username}"'
+            f'{" and disabled" if body.disable_users else ""} by admin "{admin.username}"'
+        )
+        return MovedUsersResponse(count=moved.count)
 
     async def get_expired_users(
         self,

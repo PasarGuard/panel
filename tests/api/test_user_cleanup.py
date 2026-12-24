@@ -154,7 +154,7 @@ async def test_ownerless_cleanup_deletes_only_users_without_an_admin(access_toke
         # The active ownerless user was still on the nodes; the disabled one was not.
         assert users["ownerless"]["id"] in removed_from_nodes
         assert users["ownerless_disabled"]["id"] not in removed_from_nodes
-        owned = client.get(f"/api/user/{users['owned']['username']}", headers=auth_headers(access_token))
+        owned = client.get(f"/api/user/by-username/{users['owned']['username']}", headers=auth_headers(access_token))
         assert owned.status_code == status.HTTP_200_OK
     finally:
         _cleanup_leftovers(access_token, list(users.values()))

@@ -726,6 +726,8 @@ async def get_users(
 
     if query.group_ids:
         filters.append(User.groups.any(Group.id.in_(query.group_ids)))
+    if query.no_admin:
+        filters.append(ownerless_users())
     if query.no_group:
         filters.append(~User.groups.any())
     if query.proxy_id:
@@ -807,6 +809,15 @@ async def get_expired_users(
     return (await db.execute(stmt)).unique().scalars().all()
 
 
+def ownerless_users() -> ColumnElement[bool]:
+    """Users without an admin, e.g. left behind when their admin was deleted or created with the .env login.
+
+    SQLite does not enforce foreign keys, so a user can also point at an admin that no longer exists.
+    """
+    # correlate(User): the user list may join the admins itself
+    return or_(User.admin_id.is_(None), ~exists().where(Admin.id == User.admin_id).correlate(User))
+
+
 def _cleanup_target_user_conditions(
     expired_after: datetime | None = None,
     expired_before: datetime | None = None,
@@ -814,9 +825,7 @@ def _cleanup_target_user_conditions(
     target: CleanupTarget = "expired",
 ):
     if target == "ownerless":
-        # Users without an admin, e.g. left behind when their admin was deleted. SQLite does not enforce
-        # foreign keys, so a user can also point at an admin that no longer exists.
-        return [or_(User.admin_id.is_(None), ~exists().where(Admin.id == User.admin_id))]
+        return [ownerless_users()]
 
     if target == "expired":
         # Time-expired users: date range filters on the expiration date.
