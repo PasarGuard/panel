@@ -174,7 +174,7 @@ def stats_reader(access_token):
         yield admin
     finally:
         client.put(
-            f"/api/admin/{admin['username']}",
+            f"/api/admin/{admin['id']}",
             headers=auth_headers(access_token),
             json={"password": admin["password"], "status": "active"},
         )
@@ -198,7 +198,7 @@ def test_routes_refuse_a_disabled_admin(access_token, route_user, stats_reader, 
         assert client.get(route, headers=auth_headers(stats_reader["token"])).status_code == status.HTTP_200_OK
 
         disable_response = client.put(
-            f"/api/admin/{stats_reader['username']}",
+            f"/api/admin/{stats_reader['id']}",
             headers=auth_headers(access_token),
             json={"password": stats_reader["password"], "status": "disabled"},
         )
