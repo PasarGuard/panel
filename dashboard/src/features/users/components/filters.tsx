@@ -101,6 +101,7 @@ interface FiltersProps {
     admin?: string[]
     group?: number[]
     no_group?: boolean
+    no_admin?: boolean
     data_limit_min?: number | null
     data_limit_max?: number | null
     expire_after?: string | null
@@ -309,6 +310,7 @@ export const Filters = ({ filters, onFilterChange, isFetching, refetch, autoRefe
       (admin && admin.length > 0) ||
       (group && group.length > 0) ||
       Boolean(filters.no_group) ||
+      Boolean(filters.no_admin) ||
       (status !== undefined && status !== null) ||
       hasDataLimit ||
       hasExpireDate ||
@@ -332,6 +334,7 @@ export const Filters = ({ filters, onFilterChange, isFetching, refetch, autoRefe
     if (admin && admin.length > 0) count++
     if (group && group.length > 0) count++
     if (filters.no_group) count++
+    if (filters.no_admin) count++
     if (status !== undefined && status !== null) count++
     if (hasDataLimit) count++
     if (hasExpireDate) count++
@@ -387,6 +390,13 @@ export const Filters = ({ filters, onFilterChange, isFetching, refetch, autoRefe
       key: 'no_group',
       label: t('advanceSearch.noGroup', { defaultValue: 'No group' }),
       onRemove: () => onFilterChange({ no_group: undefined, offset: 0 }),
+    })
+  }
+  if (filters.no_admin) {
+    activeFilterChips.push({
+      key: 'no_admin',
+      label: t('advanceSearch.noAdmin', { defaultValue: 'No admin' }),
+      onRemove: () => onFilterChange({ no_admin: undefined, offset: 0 }),
     })
   }
   if (filters.ids && filters.ids.length > 0) {

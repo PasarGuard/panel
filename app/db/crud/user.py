@@ -810,7 +810,7 @@ async def get_expired_users(
 
 
 def ownerless_users() -> ColumnElement[bool]:
-    """Users without an admin, e.g. left behind when their admin was deleted or created with the .env login.
+    """Users without an admin, e.g. left behind when their admin was deleted.
 
     SQLite does not enforce foreign keys, so a user can also point at an admin that no longer exists.
     """

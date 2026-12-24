@@ -35,6 +35,7 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
   const noExpireOnly = form.watch('no_expire')
   const onlineOnly = form.watch('online')
   const noGroupOnly = form.watch('no_group')
+  const noAdminOnly = form.watch('no_admin')
 
   const { data: groupsData } = useGetGroupsSimple({ all: true })
 
@@ -499,9 +500,37 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
                     {isSudo && (
                       <FormField
                         control={form.control}
+                        name="no_admin"
+                        render={({ field }) => (
+                          <FormItem className="flex w-full items-start justify-between gap-4 space-y-0 rounded-md border p-4">
+                            <div className="space-y-1">
+                              <FormLabel>{t('advanceSearch.noAdmin', { defaultValue: 'Only users with no admin' })}</FormLabel>
+                              <FormDescription>{t('advanceSearch.noAdminDescription', { defaultValue: 'Shows users that belong to no admin.' })}</FormDescription>
+                            </div>
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                disabled={isApplying}
+                                onCheckedChange={checked => {
+                                  field.onChange(checked)
+                                  if (checked) {
+                                    form.setValue('admin', [], { shouldDirty: true })
+                                  }
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+
+                    {isSudo && (
+                      <FormField
+                        control={form.control}
                         name="admin"
                         render={({ field }) => (
-                          <FormItem className="w-full">
+                          <FormItem className={cn('w-full', noAdminOnly && 'pointer-events-none opacity-60')}>
                             <div className="flex items-center justify-between gap-3">
                               <FormLabel>{t('advanceSearch.byAdmin')}</FormLabel>
                               {!!field.value?.length && <Badge variant="secondary">{field.value.length}</Badge>}
