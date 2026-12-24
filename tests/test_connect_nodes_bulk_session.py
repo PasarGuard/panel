@@ -1,6 +1,7 @@
 """Bulk connect: pool safety, session isolation, and notification guards (#1243, #1265)."""
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -373,5 +374,137 @@ async def test_bulk_connect_skips_notifications_for_superseded_rows(tmp_path, mo
 
         assert [call.args[0].id for call in connect_notif.call_args_list] == [updated_id]
         error_notif.assert_not_called()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bulk_connect_preserves_core_apply_error_after_routine_version_refresh(tmp_path, monkeypatch):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=2, pool_timeout=2.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("core-apply-node", 1, NodeStatus.connected)])
+        initial_ts = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+
+        async with session_factory() as setup_db:
+            live = (await setup_db.scalars(select(Node).where(Node.id == node_id))).one()
+            live.xray_version = "1.8.0"
+            live.node_version = "0.5.0"
+            live.message = ""
+            live.last_status_change = initial_ts
+            await setup_db.commit()
+
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            # Health leader runs a routine version refresh without changing status or last_status_change.
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                live.node_version = "0.5.1"
+                await other_db.commit()
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.error,
+                "message": "node version too old for classic shadowsocks",
+                "xray_version": "",
+                "node_version": "",
+                "old_status": db_node.status,
+            }
+
+        error_notif = AsyncMock()
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", AsyncMock())
+        monkeypatch.setattr(node_module.notification, "error_node", error_notif)
+
+        op = object.__new__(NodeOperation)
+        await op._connect_nodes_bulk_local(None, nodes, force_start=True)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            row = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
+            assert row.status == NodeStatus.error
+            assert row.message == "node version too old for classic shadowsocks"
+
+        assert [call.args[0].id for call in error_notif.call_args_list] == [node_id]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("live_health", "expected_status", "expect_connect_notif"),
+    [
+        (Health.HEALTHY, NodeStatus.connected, True),
+        (Health.BROKEN, NodeStatus.error, False),
+    ],
+)
+async def test_bulk_connect_reconciles_skipped_success_after_in_flight_health_error(
+    tmp_path, monkeypatch, live_health, expected_status, expect_connect_notif
+):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=1, pool_timeout=1.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("reconcile-node", 1, NodeStatus.error)])
+        t0 = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+
+        async with session_factory() as setup_db:
+            live = (await setup_db.scalars(select(Node).where(Node.id == node_id))).one()
+            live.message = "old error"
+            live.last_status_change = t0
+            await setup_db.commit()
+
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            # Health check updates error message/timestamp while Start is still running.
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                await update_node_status(other_db, live, status=NodeStatus.error, message="probe failed during start")
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.connected,
+                "message": "",
+                "xray_version": "1.8.24",
+                "node_version": "0.13.0",
+                "old_status": db_node.status,
+            }
+
+        bridge = SimpleNamespace(
+            get_health=AsyncMock(return_value=live_health),
+            get_versions=AsyncMock(return_value=("0.13.0", "1.8.24")),
+        )
+        connect_notif = AsyncMock()
+
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(node_module.node_manager, "get_node", AsyncMock(return_value=bridge))
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", connect_notif)
+        monkeypatch.setattr(node_module.notification, "error_node", AsyncMock())
+
+        op = object.__new__(NodeOperation)
+        await op._connect_nodes_bulk_local(None, nodes)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            row = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
+            assert row.status == expected_status
+
+        if expect_connect_notif:
+            assert [call.args[0].id for call in connect_notif.call_args_list] == [node_id]
+        else:
+            connect_notif.assert_not_called()
     finally:
         await engine.dispose()

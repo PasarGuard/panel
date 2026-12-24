@@ -1056,7 +1056,12 @@ class NodeOperation(BaseOperation):
 
     @staticmethod
     async def _release_read_session(db: AsyncSession | None) -> None:
-        """Return a clean read-only session's connection to the pool before long-running node I/O."""
+        """Return a read-only session's connection to the pool before long-running node I/O.
+
+        Precondition: the caller must have committed any prior writes (or executed reads only).
+        SQLAlchemy does not expose a flag for flushed or Core DML, so this helper skips closing
+        only when ORM-tracked pending changes exist and must only be called at commit-clean points.
+        """
         if db is None or not hasattr(db, "in_transaction") or not db.in_transaction():
             return
         if getattr(db, "new", None) or getattr(db, "dirty", None) or getattr(db, "deleted", None):
@@ -1069,8 +1074,9 @@ class NodeOperation(BaseOperation):
         if not nodes:
             return
 
-        # Snapshot observed node state upfront so concurrent updates after a retry never overwrite fresher rows
-        # and notifications never depend on live ORM attributes.
+        # Snapshot observed status fields upfront so concurrent updates after a retry never overwrite fresher rows
+        # and notifications never depend on live ORM attributes. Version-only refreshes are intentionally excluded
+        # so routine version syncs do not suppress real status transitions or core-apply rejections.
         node_names: dict[int, str] = {}
         expected_by_id: dict[int, dict] = {}
         for node in nodes:
@@ -1078,7 +1084,7 @@ class NodeOperation(BaseOperation):
                 continue
             node_names[node.id] = node.name
             guard: dict = {"expected_status": node.status}
-            for field in ("last_status_change", "message", "xray_version", "node_version"):
+            for field in ("last_status_change", "message"):
                 if hasattr(node, field):
                     guard[f"expected_{field}"] = getattr(node, field)
             expected_by_id[node.id] = guard
@@ -1153,14 +1159,54 @@ class NodeOperation(BaseOperation):
             async with status_write_lock, GetDB() as status_db:
                 applied_ids = await bulk_update_node_status(status_db, guarded_results)
 
+            async def reconcile_skipped_connect(node_id: int) -> None:
+                async with status_write_lock, GetDB() as check_db:
+                    live_node = await get_node_by_id(check_db, node_id, load_usage_logs=False)
+                if live_node is None or live_node.status not in (NodeStatus.connecting, NodeStatus.error):
+                    return
+
+                pg_node = await node_manager.get_node(node_id)
+                if pg_node is None:
+                    return
+                try:
+                    if await pg_node.get_health() != Health.HEALTHY:
+                        return
+                    node_version, core_version = await pg_node.get_versions()
+                except Exception:
+                    return
+
+                async with status_write_lock, GetDB() as reconcile_db:
+                    await NodeOperation._update_single_node_status(
+                        reconcile_db,
+                        node_id,
+                        NodeStatus.connected,
+                        message="",
+                        xray_version=core_version,
+                        node_version=node_version,
+                        expected_status=live_node.status,
+                    )
+
+            has_applied_set = isinstance(applied_ids, set)
+
             # Send notifications only for rows whose status transition actually landed.
             for notif in notifications_to_send:
-                if applied_ids is not None and notif["node"].id not in applied_ids:
+                if has_applied_set and notif["node"].id not in applied_ids:
                     continue
                 if notif["status"] == NodeStatus.connected and notif["old_status"] != NodeStatus.connected:
                     asyncio.create_task(notification.connect_node(notif["node"]))
                 elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
                     asyncio.create_task(notification.error_node(notif["node"]))
+
+            # If a health check updated an errored/connecting node while Start was in flight, the pre-Start
+            # snapshot skipped our successful connected write; re-verify live health and reconcile if still healthy.
+            if has_applied_set:
+                skipped_connect_ids = [
+                    result["node_id"]
+                    for result in valid_results
+                    if result["status"] == NodeStatus.connected and result["node_id"] not in applied_ids
+                ]
+                if skipped_connect_ids:
+                    await asyncio.gather(*(reconcile_skipped_connect(node_id) for node_id in skipped_connect_ids))
 
         # An MTProto Start can take up to MTPROTO_START_TIMEOUT, so MTProto nodes get their own
         # status write instead of holding back the status and notifications of every other node.

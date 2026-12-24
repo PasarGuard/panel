@@ -630,11 +630,7 @@ def _row_matches_expected(row, upd: dict) -> bool:
         row.last_status_change, upd["expected_last_status_change"]
     ):
         return False
-    for field in ("message", "xray_version", "node_version"):
-        key = f"expected_{field}"
-        if key in upd and getattr(row, field) != upd[key]:
-            return False
-    return True
+    return not ("expected_message" in upd and row.message != upd["expected_message"])
 
 
 async def bulk_update_node_status(
@@ -686,8 +682,6 @@ async def bulk_update_node_status(
             Node.status,
             Node.last_status_change,
             Node.message,
-            Node.xray_version,
-            Node.node_version,
         )
         .where(Node.id.in_(node_ids))
         .order_by(Node.id)
