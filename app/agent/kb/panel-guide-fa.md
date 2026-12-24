@@ -1,0 +1,162 @@
+# راهنمای راه‌اندازی پنل PasarGuard
+
+این سند مرجع داخلی دستیار هوشمند پنل است. هر بخش یک موضوع کامل را پوشش می‌دهد تا دستیار
+بتواند مرحله‌به‌مرحله راهنمایی کند.
+
+## نصب و پیش‌نیازها
+
+نصب پنل با اسکریپت رسمی انجام می‌شود. برای دیتابیس پیشنهادی (TimescaleDB):
+
+```bash
+sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install --database timescaledb
+```
+
+برای نصب سبک و آزمایشی از SQLite استفاده کنید:
+
+```bash
+sudo bash -c "$(curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh)" @ install
+```
+
+پس از نصب، فایل‌ها در `/opt/pasarguard` و داده‌ها در `/var/lib/pasarguard` قرار می‌گیرند.
+تنظیمات محیطی در `/opt/pasarguard/.env` است. پیش‌نیازها: دامنه با گواهی SSL معتبر، پورت آزاد
+(پیش‌فرض ۸۰۰۰)، و دسترسی روت برای سرویس systemd. برای مشاهده لاگ‌ها از `pasarguard logs` استفاده کنید.
+
+## ساخت حساب مالک (Owner) و اولین ورود
+
+۱. کلید یک‌بارمصرف بسازید: `pasarguard cli generate-temp-key`
+۲. آدرس `https://YOUR_DOMAIN:8000/dashboard/` را باز کنید.
+۳. صفحه ورود، فرم «راه‌اندازی مالک» را نشان می‌دهد؛ کلید، نام‌کاربری و رمز قوی را وارد کنید.
+۴. اگر مالک از قبل وجود دارد، می‌توانید با `POST /api/setup/owner/upgrade` یک ادمین موجود را به مالک ارتقا دهید.
+
+رمز باید حداقل ۸ کاراکتر، شامل حرف بزرگ، حرف کوچک، رقم و کاراکتر ویژه باشد.
+
+## نقش‌ها و سطوح دسترسی
+
+پنل سه نقش پیش‌فرض دارد: `owner` (دسترسی کامل)، `administrator` (مدیریت کاربران، نودها، هاست‌ها و
+تنظیمات) و `operator` (فقط کاربران خودش). هر نقش یک نقشهٔ مجوز دارد که هر منبع (users، nodes،
+hosts، settings، hwids، agent، shop و …) و هر عمل (create، read، update، delete، …) را جدا تعیین می‌کند.
+دامنهٔ دسترسی هر عمل می‌تواند `own` (فقط رکوردهای خود ادمین) یا `all` باشد. مالک همیشه از همهٔ
+بررسی‌ها عبور می‌کند.
+
+برای ساخت نقش سفارشی: `POST /api/admin-role` با بدنهٔ `permissions`، `limits`، `features` و `access`.
+با `limits.max_users` سقف تعداد کاربران و با `access.allowed_group_ids` محدودهٔ گروه‌ها را ببندید.
+
+## هسته (Core) و کانفیگ Xray
+
+پنل بدون کانفیگ هسته کار نمی‌کند. یک هستهٔ Xray با JSON معتبر بسازید:
+
+- `POST /api/core` با فیلدهای `name`، `type` (xray یا wg)، `config` و در صورت نیاز
+  `exclude_inbound_tags` و `fallbacks_inbound_tags`.
+- کانفیگ باید حداقل یک inbound با پروتکل‌های پشتیبانی‌شده (vless، vmess، trojan، shadowsocks،
+  hysteria2، wireguard) داشته باشد.
+- پس از ذخیره، پنل هسته را روی نودها بالا می‌آورد و وضعیت آن در `GET /api/core` دیده می‌شود.
+
+نمونهٔ حداقلی inbound برای VLESS + REALITY:
+
+```json
+{
+  "inbounds": [
+    {
+      "tag": "vless-reality",
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {"clients": [], "decryption": "none"},
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "dest": "www.example.com:443",
+          "serverNames": ["www.example.com"],
+          "privateKey": "<private-key>",
+          "shortIds": [""]
+        }
+      }
+    }
+  ]
+}
+```
+
+## افزودن نود (Node)
+
+نود، سروری است که ترافیک کاربران را سرو می‌کند. `POST /api/node` با `name`، `address`، `port`،
+`api_port`، `usage_coefficient` و `xray_config`/`wg_config`. پس از افزودن، دکمهٔ «اتصال» در
+داشبورد نود را راه‌اندازی می‌کند و وضعیت `connected` یا `error` نمایش داده می‌شود.
+
+- `usage_coefficient` ضریب محاسبهٔ ترافیک است (مثلاً ۱.۵ برای نودی که ترافیک مصرفی را گران‌تر حساب می‌کند).
+- برای نودهای NAT یا تونل‌شده، آدرس را همان آدرس عمومی و پورت را پورت سرویس بدهید.
+- در چند نود، پنل کاربران را به‌صورت زنده سینک می‌کند؛ اگر ناتس (NATS) فعال باشد چند ورکر مجازند.
+
+## افزودن هاست (Host) و تنظیمات دور زدن فیلترینگ
+
+هاست لایهٔ نمایش کانفیگ به کاربر است و تعیین می‌کند لینک اشتراک چه شکل و چه ویژگی‌هایی داشته باشد.
+
+فیلدهای مهم: `remark`، `address`، `port`، `sni`، `host`، `path`، `security` (none/tls/reality)،
+`alpn` (h2، http/1.1، h3)، `fingerprint`، `allowinsecure`، `is_disabled`، `priority`.
+
+- `fragment` (شکستن TLS hello) برای عبور از DPI روی اپراتورهای سخت‌گیر: مقدار رایج
+  `packets: "tlshello"`, `length: "100-200"`, `interval: "10-20"`.
+- `noise` برای REALITY/WS: `type: rand`, `packet: "10-20"`, `delay: "10-16"`.
+- `mux` (smux/yamux/h2mux) برای کاهش تعداد اتصال‌ها و عبور بهتر از محدودیت هم‌زمانی.
+- اگر اپراتور UDP را می‌بندد، هاست‌های Hysteria2/QUIC را غیرفعال و TCP/REALITY را اولویت بدهید.
+- اگر SNI مسدود است، از REALITY با `serverNames` معتبر و `shortIds` متنوع استفاده کنید.
+- برای هر کاربر حداقل دو هاست متفاوت نگه دارید تا کانفیگ تکراری بین کاربران ایجاد نشود.
+
+## گروه‌ها و قالب‌های کاربر
+
+- `Group`: مجموعه‌ای از inboundها. کاربر فقط inboundهای گروه‌های فعال خودش را می‌بیند.
+- `UserTemplate` (قالب کاربر): data_limit، expire_duration، hwid_limit، group_ids و next_plan را
+  از پیش تعریف می‌کند و در ساخت کاربر استفاده می‌شود.
+- `ClientTemplate`: قالب کانفیگ کلاینت (xray/sing-box/clash) که پنل هنگام تولید اشتراک تزریق می‌کند.
+
+## ساخت کاربر و اشتراک
+
+`POST /api/user` با `username`، `data_limit` (بایت، ۰ یعنی نامحدود)، `expire` (ثانیه یا تاریخ ISO)،
+`status` (active/on_hold/disabled)، `group_ids`، `hwid_limit` و در صورت نیاز `next_plan`.
+
+لینک اشتراک: `https://YOUR_DOMAIN:8000/sub/<token>` و فرمت‌های اختصاصی:
+`/sub/<token>/clash-meta`، `/sub/<token>/sing-box`، `/sub/<token>/xray`، `/sub/<token>/outline`،
+`/sub/<token>/links` و `/sub/<token>/info` برای اطلاعات حساب.
+
+- `on_hold`: کاربر تا اولین اتصال، تاریخ انقضا مصرف نمی‌شود.
+- `next_plan`: پس از پایان حجم یا زمان، پلن بعدی خودکار فعال می‌شود.
+- `sub_revoked_at`: با `POST /api/user/{username}/revoke_sub` توکن اشتراک باطل و توکن تازه صادر می‌شود.
+- قوانین اشتراک (`subscription.rules`) بر اساس User-Agent مشخص می‌کنند کدام اپ چه فرمتی بگیرد.
+
+## محدودیت دستگاه (HWID)
+
+با `POST /api/user/{username}/hwid` می‌توان دستگاه ثبت کرد و با `hwid_limit` سقف دستگاه تعیین کرد.
+اگر `settings.hwid.forced=true` باشد، اشتراک بدون هدر HWID کار نمی‌کند. دستگاه‌ها را با
+`GET /api/user/{username}/hwids` ببینید و با `DELETE /api/user/{username}/hwids/{id}` آزاد کنید.
+
+## ربات تلگرام
+
+در تنظیمات، `telegram.enable=true` و توکن BotFather را بگذارید. دو روش اجرا:
+
+- `webhook`: نیازمند `webhook_url` عمومی و `webhook_secret`؛ سریع‌تر و مناسب چند ورکر.
+- `long-polling`: ساده‌تر، اما فقط با یک ورکر (بدون NATS) کار می‌کند.
+
+`telegram.for_admins_only=true` ربات را فقط برای ادمین‌ها فعال می‌کند. برای دستیار هوشمند،
+`agent.telegram_enable` را روشن نگه دارید؛ کاربران عادی با `agent.telegram_allow_clients=true`
+می‌توانند دربارهٔ اتصال و خرید سؤال بپرسند.
+
+## کلید API و اتوماسیون
+
+`POST /api/api-key` یک کلید `pg_key_...` می‌سازد. هدر `Authorization: Bearer pg_key_...` یا
+`X-Api-Key` پذیرفته می‌شود. `max_requests` سقف درخواست و `delete_on_limit` حذف خودکار کلید پس از
+رسیدن به سقف را کنترل می‌کند. کلیدها را هرگز در متن یا لاگ عمومی نگذارید.
+
+## پشتیبان‌گیری و بازیابی
+
+- SQLite: فایل `/var/lib/pasarguard/db.sqlite3` را با سرویس متوقف کپی کنید.
+- PostgreSQL/TimescaleDB: `pg_dump` بگیرید و در بازیابی، ابتدا اسکیمای خالی بسازید.
+- `.env` و کلیدهای TLS را جداگانه نگه دارید؛ در `.env` رمز دیتابیس و توکن ربات است.
+
+## عیب‌یابی سریع
+
+- **داشبورد بالا نمی‌آید**: `pasarguard logs`، پورت ۸۰۰۰، گواهی SSL و `UVICORN_HOST`.
+- **کاربر وصل نمی‌شود**: وضعیت گروه‌ها، فعال بودن inbound در کانفیگ هسته، و لاگ نود.
+- **کانفیگ‌ها یکی هستند**: در هاست‌ها تنوع `remark`/`port`/`sni`/`shortIds` بگذارید و از
+  «اتصال هوشمند» برای تولید ترکیب یکتا استفاده کنید.
+- **همه چیز کند است**: ضریب مصرف نود، پهنای باند سرور، و تعداد اتصال‌های mux را بررسی کنید.
+- **خطای ۴۰۳**: مجوز نقش را چک کنید؛ دامنهٔ `own` فقط رکوردهای خود ادمین را اجازه می‌دهد.

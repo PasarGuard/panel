@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex, nofollow" />
+        <title>{{ config.title }}{% if admin_profile.username %} — {{ admin_profile.username }}{% endif %}</title>
+        <style>
+            :root {
+                --brand: {{ config.theme_color }};
+                --bg: #0b1020;
+                --card: #141a2e;
+                --muted: #94a3b8;
+                --text: #e8eefc;
+                --ok: #22c55e;
+                --warn: #f59e0b;
+            }
+            * { box-sizing: border-box; }
+            body {
+                margin: 0;
+                font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+                background: radial-gradient(circle at 20% -10%, #1e293b 0%, var(--bg) 45%);
+                color: var(--text);
+                min-height: 100vh;
+            }
+            header {
+                padding: 32px 20px 24px;
+                text-align: center;
+                border-bottom: 1px solid #1f2937;
+            }
+            header h1 { margin: 0 0 8px; font-size: 1.6rem; }
+            header p { margin: 0; color: var(--muted); }
+            .wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
+            .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+            .card {
+                background: var(--card);
+                border: 1px solid #23304d;
+                border-radius: 16px;
+                padding: 18px;
+            }
+            .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+            .card p { color: var(--muted); margin: 0 0 10px; line-height: 1.7; }
+            .badge {
+                display: inline-block;
+                padding: 2px 10px;
+                border-radius: 999px;
+                font-size: 0.75rem;
+                background: rgba(255, 255, 255, 0.06);
+                color: var(--muted);
+            }
+            .plan { border-top: 1px dashed #24304a; padding-top: 10px; margin-top: 10px; }
+            .plan strong { display: block; margin-bottom: 4px; }
+            .price { color: var(--brand); font-weight: 700; }
+            button {
+                font: inherit;
+                border: 0;
+                border-radius: 10px;
+                padding: 10px 14px;
+                background: var(--brand);
+                color: #080b14;
+                font-weight: 700;
+                cursor: pointer;
+                width: 100%;
+            }
+            button[disabled] { opacity: 0.55; cursor: not-allowed; }
+            input, select {
+                font: inherit;
+                width: 100%;
+                padding: 10px 12px;
+                margin-bottom: 8px;
+                border-radius: 10px;
+                border: 1px solid #26314b;
+                background: #0f1526;
+                color: var(--text);
+            }
+            label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+            pre {
+                direction: ltr;
+                text-align: left;
+                background: #0f1526;
+                border-radius: 10px;
+                padding: 12px;
+                overflow-x: auto;
+                font-size: 0.8rem;
+                border: 1px solid #26314b;
+            }
+            .result { margin-top: 10px; font-size: 0.9rem; line-height: 1.8; }
+            .muted { color: var(--muted); font-size: 0.82rem; }
+            footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 24px 12px; }
+            a { color: var(--brand); }
+        </style>
+    </head>
+    <body>
+        <header>
+            <h1>{{ admin_profile.title }}</h1>
+            <p>{{ config.subtitle }}</p>
+            {% if admin_profile.username %}<span class="badge">{{ admin_profile.username }}</span>{% endif %}
+        </header>
+
+        <div class="wrap">
+            <div class="grid">
+                {% if subscription_url %}
+                <div class="card">
+                    <h2>اشتراک من</h2>
+                    <p>این لینک مخصوص شماست؛ آن را با کسی به اشتراک نگذارید.</p>
+                    <pre id="sub-url">{{ subscription_url }}</pre>
+                    <button type="button" id="copy-sub">کپی لینک اشتراک</button>
+                </div>
+                {% endif %}
+
+                {% if wallet %}
+                <div class="card">
+                    <h2>کیف پول</h2>
+                    <p>
+                        موجودی: <strong>{{ wallet.balance }}</strong> {{ wallet.currency }}<br />
+                        رزروشده: {{ wallet.held }} — قابل استفاده: {{ wallet.available }}
+                    </p>
+                    {% if shop.card_number %}
+                    <p class="muted">کارت: {{ shop.card_number }}{% if shop.card_holder %} — {{ shop.card_holder }}{% endif %}</p>
+                    {% endif %}
+                    <form id="topup-form">
+                        <label for="topup-amount">مبلغ شارژ ({{ shop.currency }})</label>
+                        <input id="topup-amount" type="number" min="{{ shop.min_topup }}" max="{{ shop.max_topup }}" required />
+                        <label for="topup-ref">شماره پیگیری / هش تراکنش</label>
+                        <input id="topup-ref" type="text" minlength="3" required />
+                        <button type="submit">ثبت رسید شارژ</button>
+                    </form>
+                    <div class="result" id="topup-result"></div>
+                </div>
+                {% endif %}
+
+                {% if config.show_smart_test and smart.enabled %}
+                <div class="card">
+                    <h2>اتصال هوشمند</h2>
+                    <p>تست کوتاه بگیرید تا بهترین ترکیب پروتکل، پورت و Fragment مخصوص شما انتخاب شود.</p>
+                    <form id="smart-form">
+                        <label for="net-operator">اپراتور / ISP</label>
+                        <input id="net-operator" type="text" placeholder="مثال: همراه اول" />
+                        <label for="net-conn">نوع اتصال</label>
+                        <select id="net-conn">
+                            <option value="mobile">همراه</option>
+                            <option value="wifi">Wi-Fi</option>
+                            <option value="fixed">اینترنت ثابت</option>
+                        </select>
+                        <label><input type="checkbox" id="r-udp" /> UDP بسته است</label>
+                        <label><input type="checkbox" id="r-sni" /> SNI مسدود است</label>
+                        <label><input type="checkbox" id="r-tls" /> TLS ناقص می‌ماند</label>
+                        <button type="submit">اجرای تست</button>
+                    </form>
+                    <div class="result" id="smart-result"></div>
+                </div>
+                {% endif %}
+
+                {% if plans %}
+                <div class="card">
+                    <h2>پلن‌ها</h2>
+                    {% for plan in plans %}
+                    <div class="plan">
+                        <strong>{{ plan.name }}</strong>
+                        <span class="price">{{ plan.price }} {{ plan.currency }}</span>
+                        <div class="muted">
+                            {{ plan.duration_days }} روز{% if plan.data_limit %} — {{ plan.data_limit }} بایت{% endif %}
+                        </div>
+                        {% if plan.description %}<p class="muted">{{ plan.description }}</p>{% endif %}
+                        <button type="button" class="buy-plan" data-plan-id="{{ plan.id }}">خرید با کیف پول</button>
+                    </div>
+                    {% endfor %}
+                    <div class="result" id="order-result"></div>
+                </div>
+                {% endif %}
+
+                {% if pool %}
+                <div class="card">
+                    <h2>منابع مشترک</h2>
+                    <p>
+                        {{ pool.healthy }} کانفیگ سالم از {{ pool.configs }} کانفیگ یکتای عمومی برای بهبود پیشنهادها
+                        استفاده می‌شود.
+                    </p>
+                    <p class="muted">
+                        {% for protocol, count in pool.by_protocol.items() %}{{ protocol }}: {{ count }} {% endfor %}
+                    </p>
+                </div>
+                {% endif %}
+
+                <div class="card">
+                    <h2>پشتیبانی</h2>
+                    <p>اگر اتصال برقرار نشد یا سؤالی داشتید، با پشتیبانی در تماس باشید.</p>
+                    {% if admin_profile.support_url %}
+                    <p><a href="{{ admin_profile.support_url }}" rel="noopener noreferrer" target="_blank">تماس با پشتیبانی</a></p>
+                    {% endif %}
+                    {% if shop.instructions %}<p class="muted">{{ shop.instructions }}</p>{% endif %}
+                </div>
+            </div>
+        </div>
+
+        <footer>Powered by PasarGuard — {{ now().strftime("%Y-%m-%d") }}</footer>
+
+        <script>
+            const token = {{ subscription_token | tojson }};
+            const headers = { "Content-Type": "application/json" };
+
+            function setResult(elementId, text) {
+                const element = document.getElementById(elementId);
+                if (element) element.textContent = text;
+            }
+
+            const copyButton = document.getElementById("copy-sub");
+            if (copyButton) {
+                copyButton.addEventListener("click", async () => {
+                    const value = document.getElementById("sub-url").textContent.trim();
+                    try {
+                        await navigator.clipboard.writeText(value);
+                        copyButton.textContent = "کپی شد";
+                    } catch (error) {
+                        copyButton.textContent = "کپی نشد؛ دستی انتخاب کنید";
+                    }
+                });
+            }
+
+            document.querySelectorAll(".buy-plan").forEach((button) => {
+                button.addEventListener("click", async () => {
+                    setResult("order-result", "در حال ثبت سفارش…");
+                    try {
+                        const response = await fetch("/api/shop/orders", {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({
+                                plan_id: Number(button.dataset.planId),
+                                landing_token: token || null,
+                            }),
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || "خطا در ثبت سفارش");
+                        setResult(
+                            "order-result",
+                            `سفارش ${data.order.order_no} ثبت شد — وضعیت: ${data.order.status}` +
+                                (data.subscription_url ? ` — لینک: ${data.subscription_url}` : ""),
+                        );
+                    } catch (error) {
+                        setResult("order-result", error.message);
+                    }
+                });
+            });
+
+            const topupForm = document.getElementById("topup-form");
+            if (topupForm) {
+                topupForm.addEventListener("submit", async (event) => {
+                    event.preventDefault();
+                    setResult("topup-result", "در حال ارسال…");
+                    try {
+                        const response = await fetch("/api/shop/wallet/topup", {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({
+                                amount: Number(document.getElementById("topup-amount").value),
+                                reference: document.getElementById("topup-ref").value,
+                                landing_token: token || null,
+                            }),
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || "خطا در ثبت رسید");
+                        setResult("topup-result", `رسید ثبت شد (شناسه ${data.id}) و در انتظار تأیید ادمین است.`);
+                    } catch (error) {
+                        setResult("topup-result", error.message);
+                    }
+                });
+            }
+
+            const smartForm = document.getElementById("smart-form");
+            if (smartForm) {
+                smartForm.addEventListener("submit", async (event) => {
+                    event.preventDefault();
+                    setResult("smart-result", "در حال تست…");
+                    const operator = document.getElementById("net-operator").value.trim();
+                    try {
+                        const response = await fetch({{ smart.endpoint | tojson }}, {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({
+                                token: token || null,
+                                network: {
+                                    operator: operator || null,
+                                    connection: document.getElementById("net-conn").value,
+                                },
+                                restrictions: {
+                                    udp_blocked: document.getElementById("r-udp").checked,
+                                    sni_blocked: document.getElementById("r-sni").checked,
+                                    tls_blocked: document.getElementById("r-tls").checked,
+                                },
+                                probes: [
+                                    { protocol: "vless", transport: "reality", ok: true },
+                                    {
+                                        protocol: "hysteria2",
+                                        transport: "udp",
+                                        ok: !document.getElementById("r-udp").checked,
+                                    },
+                                    {
+                                        protocol: "vless",
+                                        transport: "ws",
+                                        ok: !document.getElementById("r-tls").checked,
+                                    },
+                                ],
+                            }),
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || "تست انجام نشد");
+                        const recipe = data.recommended;
+                        setResult(
+                            "smart-result",
+                            `امتیاز ${data.score} (${data.grade}) — ${recipe.protocol}/${recipe.transport} ` +
+                                `روی پورت ${recipe.port}، ALPN ${recipe.alpn || "—"}`,
+                        );
+                    } catch (error) {
+                        setResult("smart-result", error.message);
+                    }
+                });
+            }
+        </script>
+    </body>
+</html>

@@ -1003,6 +1003,8 @@ class Settings(Base, IdMixin):
     hwid: Mapped[dict] = mapped_column(JSON())
     general: Mapped[dict] = mapped_column(JSON())
     cleanup: Mapped[dict] = mapped_column(JSON(), default_factory=dict)
+    agent: Mapped[dict] = mapped_column(JSON(), default_factory=dict)
+    shop: Mapped[dict] = mapped_column(JSON(), default_factory=dict)
 
 
 class AdminRole(Base, CreatedAtUTCMixin):
