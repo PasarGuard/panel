@@ -96,6 +96,25 @@ class HwidsPermissions(_ResourcePermissions):
     delete: RoleActionValue | None = None
 
 
+class AgentPermissions(_ResourcePermissions):
+    """Panel assistant. ``execute`` gates write tools, ``configure`` the knowledge/provider setup."""
+
+    read: RoleActionValue | None = None
+    chat: RoleActionValue | None = None
+    execute: RoleActionValue | None = None
+    configure: RoleActionValue | None = None
+
+
+class ShopPermissions(_ResourcePermissions):
+    read: RoleActionValue | None = None
+    create: RoleActionValue | None = None
+    update: RoleActionValue | None = None
+    delete: RoleActionValue | None = None
+    buy: RoleActionValue | None = None
+    approve: RoleActionValue | None = None
+    wallet: RoleActionValue | None = None
+
+
 class RoleLimits(BaseModel):
     max_users: int | None = None
     data_limit_min: int | None = None
@@ -144,6 +163,8 @@ class RolePermissions(BaseModel):
     hwids: HwidsPermissions | None = None
     admin_roles: CRUDPermissions | None = None
     api_keys: APIKeysPermissions | None = None
+    agent: AgentPermissions | None = None
+    shop: ShopPermissions | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

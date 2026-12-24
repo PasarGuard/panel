@@ -442,6 +442,154 @@ class CleanupSettings(BaseModel):
         return self
 
 
+class AgentProvider(StrEnum):
+    """LLM backend. ``offline`` uses the deterministic planner that ships with the panel."""
+
+    OFFLINE = "offline"
+    OPENAI = "openai"  # any OpenAI-compatible /chat/completions endpoint
+
+
+class AgentRemoteSource(BaseModel):
+    name: str = Field(max_length=128)
+    url: str = Field(max_length=1024)
+    language: str = Field(default="fa", max_length=8)
+    enabled: bool = Field(default=True)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        return URLValidator.validate_url(value)
+
+
+class AgentKnowledgeSettings(BaseModel):
+    include_curated: bool = Field(default=True)
+    include_builtin_docs: bool = Field(default=True)
+    include_openapi: bool = Field(default=True)
+    include_panel_snapshot: bool = Field(default=True)
+    # 0 disables automatic refresh; admins can always trigger a sync by hand
+    auto_sync_minutes: int = Field(default=360, ge=0, le=43_200)
+    remote_sources: list[AgentRemoteSource] = Field(default_factory=list)
+    max_documents: int = Field(default=4000, ge=50, le=50_000)
+    chunk_chars: int = Field(default=1200, ge=300, le=8000)
+    top_k: int = Field(default=6, ge=1, le=20)
+    max_source_bytes: int = Field(default=2_000_000, ge=10_000, le=20_000_000)
+
+
+class AgentLimitSettings(BaseModel):
+    max_message_chars: int = Field(default=2000, ge=100, le=8000)
+    max_tool_calls: int = Field(default=3, ge=0, le=10)
+    messages_per_hour: int = Field(default=60, ge=1, le=10_000)
+    conversations_per_day: int = Field(default=200, ge=1, le=100_000)
+
+
+class SmartConnectionSettings(BaseModel):
+    enabled: bool = Field(default=True)
+    require_token: bool = Field(default=True)
+    min_score: int = Field(default=0, ge=0, le=100)
+    # Empty keeps the per-install secret used for fingerprints
+    uniqueness_salt: str = Field(default="", max_length=128)
+    # How long one client tuning recipe stays valid before a new test is expected
+    recipe_ttl_hours: int = Field(default=168, ge=1, le=8760)
+    max_tests_per_day: int = Field(default=24, ge=1, le=10_000)
+    apply_to_subscription: bool = Field(default=False)
+
+
+class AgentLandingSettings(BaseModel):
+    enabled: bool = Field(default=True)
+    slug: str = Field(default="share", max_length=64)
+    title: str = Field(default="اشتراک اختصاصی", max_length=128)
+    subtitle: str = Field(default="پلن، کیف پول و اتصال هوشمند", max_length=256)
+    support_url: str = Field(default="", max_length=512)
+    theme_color: str = Field(default="#6366f1", max_length=16)
+    show_plans: bool = Field(default=True)
+    show_wallet: bool = Field(default=True)
+    show_shared_subs: bool = Field(default=True)
+    show_smart_test: bool = Field(default=True)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str) -> str:
+        value = value.strip().strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value or ""):
+            raise ValueError("slug may only contain letters, digits, dash and underscore")
+        return value
+
+
+class AgentSettings(BaseModel):
+    enable: bool = Field(default=True)
+    provider: AgentProvider = Field(default=AgentProvider.OFFLINE)
+    base_url: str = Field(default="https://api.openai.com/v1")
+    api_key: str | None = Field(default=None)
+    model: str = Field(default="gpt-4o-mini", max_length=128)
+    temperature: float = Field(default=0.2, ge=0, le=2)
+    max_tokens: int = Field(default=800, ge=64, le=8192)
+    timeout_seconds: int = Field(default=30, ge=3, le=180)
+    language: str = Field(default="fa", max_length=8)
+    telegram_enable: bool = Field(default=True)
+    telegram_allow_clients: bool = Field(default=True)
+    require_confirmation_for_writes: bool = Field(default=True)
+    allow_tools: list[str] = Field(default_factory=list)
+    system_prompt_extra: str = Field(default="", max_length=4000)
+    knowledge: AgentKnowledgeSettings = Field(default_factory=AgentKnowledgeSettings)
+    limits: AgentLimitSettings = Field(default_factory=AgentLimitSettings)
+    smart_connection: SmartConnectionSettings = Field(default_factory=SmartConnectionSettings)
+    landing: AgentLandingSettings = Field(default_factory=AgentLandingSettings)
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        return URLValidator.validate_url(value.strip().rstrip("/"))
+
+    @model_validator(mode="after")
+    def check_provider_credentials(self):
+        if self.enable and self.provider == AgentProvider.OPENAI and not self.api_key:
+            raise ValueError("Agent provider openai needs an api_key")
+        return self
+
+    def for_display(self) -> AgentSettings:
+        """Copy safe to return over the API: the provider key never leaves the panel."""
+        data = self.model_dump()
+        if data.get("api_key"):
+            data["api_key"] = "***"
+        return AgentSettings.model_validate(data)
+
+
+class ShopPaymentSettings(BaseModel):
+    card_number: str | None = Field(default=None, max_length=32)
+    card_holder: str | None = Field(default=None, max_length=128)
+    crypto_addresses: dict[str, str] = Field(default_factory=dict)
+    instructions: str = Field(default="", max_length=2000)
+
+
+class ShopFraudSettings(BaseModel):
+    enabled: bool = Field(default=True)
+    # Orders whose fraud score reaches this value wait for an admin decision
+    approval_threshold: int = Field(default=60, ge=1, le=100)
+    max_orders_per_hour: int = Field(default=5, ge=1, le=1000)
+    max_topups_per_day: int = Field(default=5, ge=1, le=1000)
+    block_duplicate_receipt: bool = Field(default=True)
+    block_wallet_on_high_risk: bool = Field(default=False)
+
+
+class ShopSettings(BaseModel):
+    enable: bool = Field(default=False)
+    currency: str = Field(default="IRT", max_length=16)
+    min_topup: int = Field(default=10_000, ge=0)
+    max_topup: int = Field(default=50_000_000, ge=1)
+    require_admin_approval: bool = Field(default=True)
+    auto_fulfill: bool = Field(default=True)
+    reseller_discount_percent: int = Field(default=0, ge=0, le=100)
+    support_url: str = Field(default="", max_length=512)
+    payment: ShopPaymentSettings = Field(default_factory=ShopPaymentSettings)
+    fraud: ShopFraudSettings = Field(default_factory=ShopFraudSettings)
+
+    @model_validator(mode="after")
+    def check_topup_range(self):
+        if self.max_topup < self.min_topup:
+            raise ValueError("max_topup must be greater than or equal to min_topup")
+        return self
+
+
 class SettingsSchema(BaseModel):
     telegram: Telegram | None = Field(default=None)
     webhook: Webhook | None = Field(default=None)
@@ -451,5 +599,7 @@ class SettingsSchema(BaseModel):
     hwid: HWIDSettings | None = Field(default=None)
     general: General | None = Field(default=None)
     cleanup: CleanupSettings | None = Field(default=None)
+    agent: AgentSettings | None = Field(default=None)
+    shop: ShopSettings | None = Field(default=None)
 
     model_config = ConfigDict(from_attributes=True)

@@ -70,6 +70,22 @@ async def general_settings() -> settings.General:
 
 
 @cached()
+async def agent_settings() -> settings.AgentSettings:
+    async with GetDB() as db:
+        db_settings = await get_settings(db)
+
+    return settings.AgentSettings.model_validate((db_settings.agent if db_settings else None) or {})
+
+
+@cached()
+async def shop_settings() -> settings.ShopSettings:
+    async with GetDB() as db:
+        db_settings = await get_settings(db)
+
+    return settings.ShopSettings.model_validate((db_settings.shop if db_settings else None) or {})
+
+
+@cached()
 async def cleanup_settings() -> settings.CleanupSettings:
     """Return the validated cleanup settings from persistent storage."""
     async with GetDB() as db:
@@ -88,6 +104,8 @@ async def refresh_caches() -> None:
     await hwid_settings.cache.clear()
     await general_settings.cache.clear()
     await cleanup_settings.cache.clear()
+    await agent_settings.cache.clear()
+    await shop_settings.cache.clear()
     clear_sub_config_cache()
 
 

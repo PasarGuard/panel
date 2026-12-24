@@ -4,8 +4,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud.settings import get_settings, modify_settings
-from app.db.models import Settings
-from app.models.settings import General, SettingsSchema, Subscription
+from app.models.settings import AgentSettings, General, SettingsSchema, Subscription
 from app.nats.message import MessageTopic
 from app.nats.router import router
 from app.notification.client import define_client
@@ -25,12 +24,21 @@ class SettingsOperation(BaseOperation):
         if old_settings.notification_settings.proxy_url != new_settings.notification_settings.proxy_url:
             await define_client()
 
-    async def get_settings(self, db: AsyncSession) -> Settings:
-        return await get_settings(db)
+    async def get_settings(self, db: AsyncSession) -> SettingsSchema:
+        db_settings = await get_settings(db)
+        result = SettingsSchema.model_validate(db_settings)
+        if result.agent is not None:
+            result.agent = result.agent.for_display()
+        return result
 
     async def modify_settings(self, db: AsyncSession, modify: SettingsSchema) -> SettingsSchema:
         db_settings = await get_settings(db)
         old_settings = SettingsSchema.model_validate(db_settings)
+
+        if modify.agent is not None and modify.agent.api_key == "***":
+            # The dashboard round-trips the masked key; the stored one stays in place
+            stored_agent = AgentSettings.model_validate(db_settings.agent or {})
+            modify.agent = modify.agent.model_copy(update={"api_key": stored_agent.api_key})
 
         if modify.general and modify.general.custom_variables is not None:
             subscription = modify.subscription or Subscription.model_validate(db_settings.subscription)
@@ -47,6 +55,8 @@ class SettingsOperation(BaseOperation):
         new_settings = SettingsSchema.model_validate(db_settings)
         if new_settings.general and new_settings.subscription:
             new_settings.general.custom_variables = new_settings.subscription.custom_variables
+        if new_settings.agent is not None:
+            new_settings.agent = new_settings.agent.for_display()
 
         await refresh_caches()
         # Publish settings update via NATS (all workers will refresh their caches)

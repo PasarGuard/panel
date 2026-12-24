@@ -1,8 +1,10 @@
+import re
 from html import escape
 from io import BytesIO
 from urllib.parse import urlparse
 
 from aiogram import F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.types import BufferedInputFile, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,9 +39,22 @@ def _subscription_token(text: str) -> str:
     return text.strip("/").split("/")[-1]
 
 
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{12,512}$")
+
+
+def _looks_like_token(text: str) -> bool:
+    """Only token-shaped messages are handled here; the rest belongs to the agent."""
+    candidate = _subscription_token(text)
+    if "://" in text:
+        return True
+    return bool(_TOKEN_RE.fullmatch(candidate or ""))
+
+
 @router.message(F.text)
 async def get_user(event: Message, db: AsyncSession):
     """get exact user, otherwise not found"""
+    if not _looks_like_token(event.text):
+        raise SkipHandler
     token = _subscription_token(event.text)
     try:
         db_user = await user_operations.get_validated_sub(db, token)
