@@ -741,7 +741,8 @@ const UsersTable = memo(() => {
       return hasChanged ? updated : prev
     })
 
-    if ('search' in newFilters) {
+    // Filters that are removed ask for the first page with offset 0
+    if ('search' in newFilters || newFilters.offset === 0) {
       setCurrentPage(0)
     }
   }, [])

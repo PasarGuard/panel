@@ -552,10 +552,12 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
                                 </div>
                                 <Accordion type="single" collapsible className="w-full">
                                   <AccordionItem value="admin-select" className="border-none [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
-                                    <AccordionTrigger className="rounded-md border px-3 py-3 text-sm hover:no-underline">{t('advanceSearch.selectAdmin')}</AccordionTrigger>
+                                    <AccordionTrigger disabled={noAdminOnly} className="rounded-md border px-3 py-3 text-sm hover:no-underline">
+                                      {t('advanceSearch.selectAdmin')}
+                                    </AccordionTrigger>
                                     <AccordionContent>
                                       <div className="mt-2">
-                                        <AdminsSelector control={form.control} name="admin" onAdminsChange={field.onChange} disabled={isApplying} />
+                                        <AdminsSelector control={form.control} name="admin" onAdminsChange={field.onChange} disabled={isApplying || noAdminOnly} />
                                       </div>
                                     </AccordionContent>
                                   </AccordionItem>

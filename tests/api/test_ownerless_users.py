@@ -1,11 +1,14 @@
 """Users without an admin: listing them and moving them to an admin."""
 
+import asyncio
+
 import pytest
 from fastapi import status
 
+from app.db.crud import user as user_crud
 from app.db.models import AdminStatus, UserStatus
 from app.operation import admin_sync
-from tests.api import client
+from tests.api import IS_SQLITE, client
 from tests.api.helpers import auth_headers, create_admin, create_user, strong_password
 from tests.api.test_admin_remove_users_action import (
     _admin_row,
@@ -148,3 +151,19 @@ def test_admin_limited_to_own_users_sees_none_of_them(access_token, ownerless):
 
     assert _listed(_login(admin, password)) == set()
     _delete(access_token, admin["id"])
+
+
+@pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")
+def test_cleanup_keeps_a_user_that_was_just_given_to_an_admin(access_token, ownerless, target, monkeypatch):
+    lock_all_subnets = user_crud.lock_all_subnets
+
+    async def assigned_then_locked(db):
+        await asyncio.to_thread(_assign_users, target["id"], ownerless[:1])
+        await lock_all_subnets(db)
+
+    monkeypatch.setattr(user_crud, "lock_all_subnets", assigned_then_locked)
+
+    response = client.delete("/api/users/expired", params={"target": "ownerless"}, headers=auth_headers(access_token))
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert _users(ownerless) == {ownerless[0]: (target["id"], UserStatus.active)}
