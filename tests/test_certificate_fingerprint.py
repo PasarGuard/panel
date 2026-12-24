@@ -123,7 +123,11 @@ async def test_rejects_invalid_pem_and_files(tmp_path):
     oversized = tmp_path / "oversized.pem"
     oversized.write_bytes(b"x" * (certificate_utils.MAX_CERTIFICATE_BYTES + 1))
     fifo = tmp_path / "fifo"
-    os.mkfifo(fifo)
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(fifo)
+    else:
+        # Windows has no POSIX FIFOs. Exercise the non-regular file check with NUL.
+        fifo = os.devnull
     for data in [
         {"pem": "not a certificate"},
         {"file_path": str(invalid)},

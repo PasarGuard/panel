@@ -208,8 +208,8 @@ class CoreOperation(BaseOperation):
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
-                modified_core.exclude_inbound_tags,
-                modified_core.fallbacks_inbound_tags,
+                modified_core.exclude_inbound_tags if modified_core.exclude_inbound_tags is not None else db_core.exclude_inbound_tags,
+                modified_core.fallbacks_inbound_tags if modified_core.fallbacks_inbound_tags is not None else db_core.fallbacks_inbound_tags,
                 modified_core.type,
             )
         except Exception as e:

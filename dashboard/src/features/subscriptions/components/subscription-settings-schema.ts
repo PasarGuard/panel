@@ -141,7 +141,6 @@ export type SubscriptionSettingsForm = UseFormReturn<SubscriptionFormInput, unkn
 export const withCustomVariableDefaults = (variables: SubscriptionFormInput['custom_variables']) => (variables ?? []).map(variable => ({ key: variable.key ?? '', value: variable.value ?? '' }))
 export type SubscriptionRuleFormData = SubscriptionFormData['rules'][number]
 export type SubscriptionPlatform = SubscriptionApplicationFormData['platform']
-export type SubscriptionLanguage = NonNullable<SubscriptionApplicationFormData['download_links']>[number]['language']
 
 export const defaultSubscriptionRules: SubscriptionRuleFormData[] = [
   {
