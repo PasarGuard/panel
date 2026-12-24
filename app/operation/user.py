@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.db import AsyncSession
-from app.db.crud.admin import get_admin
+from app.db.crud.admin import get_admin, lock_admins
 from app.db.crud.bulk import (
     BulkUserUpdateConflict,
     count_bulk_datalimit_targets,
@@ -45,6 +45,8 @@ from app.db.crud.user import (
     load_user_attrs,
     lock_admin_quota_row,
     modify_user as crud_modify_user,
+    move_users_to_admin,
+    ownerless_users,
     remove_expired_users,
     remove_user,
     remove_users,
@@ -77,6 +79,8 @@ from app.models.user import (
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     NextPlanModel,
     RemoveUsersResponse,
     UserCreate,
@@ -102,6 +106,7 @@ from app.models.user import (
 from app.node.sync import remove_user as sync_remove_user, remove_users as sync_remove_users, sync_user, sync_users
 from app.node.user import node_payload_signature
 from app.operation import BaseOperation, OperatorType
+from app.operation.admin_sync import admin_users_sync_blocked, sync_moved_users, sync_users_for_owner_change
 from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
@@ -1350,9 +1355,18 @@ class UserOperation(BaseOperation):
         db_user = await self.get_validated_user_by_id(db, user_id, admin, scope_action="activate_next_plan")
         return await self._active_next_plan(db, db_user, admin)
 
+    @staticmethod
+    async def _owner_blocks_sync(db_user: User) -> bool:
+        owner = await db_user.awaitable_attrs.admin
+        return bool(owner) and await admin_users_sync_blocked(owner)
+
     async def _set_owner(self, db: AsyncSession, db_user: User, new_admin, admin: AdminDetails) -> UserResponse:
+        was_blocked = await self._owner_blocks_sync(db_user)
         db_user = await set_owner(db, db_user, new_admin)
         user = await self.validate_user(db_user)
+        # The new owner's status and role policy may grant or deny node access differently. This runs after
+        # the response is built: the node-sync load replaces the user's loaded attributes in the session.
+        await sync_users_for_owner_change(db, [db_user.id], was_blocked, await admin_users_sync_blocked(new_admin))
         logger.info(
             f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
         )
@@ -1386,8 +1400,17 @@ class UserOperation(BaseOperation):
             db, bulk_users.ids, admin, load_usage_logs=False, scope_action="set_owner"
         )
 
+        user_ids_by_block_state: dict[bool, list[int]] = {True: [], False: []}
+        for db_user in db_users:
+            user_ids_by_block_state[await self._owner_blocks_sync(db_user)].append(db_user.id)
+
         db_users = await bulk_set_owner(db, db_users, new_admin)
         users = [await self.validate_user(db_user) for db_user in db_users]
+        # The new owner's status and role policy may grant or deny node access differently (after the
+        # responses are built, as in _set_owner).
+        is_blocked = await admin_users_sync_blocked(new_admin)
+        for was_blocked, user_ids in user_ids_by_block_state.items():
+            await sync_users_for_owner_change(db, user_ids, was_blocked, is_blocked)
         for user in users:
             logger.info(
                 f'User "{user.username}" owner successfully set to "{new_admin.username}" by admin "{admin.username}"'
@@ -1635,6 +1658,26 @@ class UserOperation(BaseOperation):
         for user in users:
             logger.info(f'User "{user}" deleted by admin "{by}"')
 
+    async def move_ownerless_users(
+        self, db: AsyncSession, admin: AdminDetails, body: MoveOwnerlessUsers
+    ) -> MovedUsersResponse:
+        """Give every user without an admin to an admin. Like set_owner, this does not add their earlier traffic."""
+        if body.disable_users and not is_scope_all(admin, "users", "update"):
+            await self.raise_error(message="Permission denied: users.update (scope: all)", code=403)
+        target = (await lock_admins(db, [body.admin_id])).get(body.admin_id)
+        if target is None:
+            await self.raise_error(message="Admin not found", code=404, db=db)
+        target_username = target.username
+        blocked_before = {target.id: await admin_users_sync_blocked(target)}
+        moved = await move_users_to_admin(db, ownerless_users(), target.id, disable=body.disable_users)
+        await db.commit()
+        await sync_moved_users(db, target, moved, blocked_before)
+        logger.info(
+            f'{moved.count} users without an admin were moved to admin "{target_username}"'
+            f'{" and disabled" if body.disable_users else ""} by admin "{admin.username}"'
+        )
+        return MovedUsersResponse(count=moved.count)
+
     async def get_expired_users(
         self,
         db: AsyncSession,
@@ -1643,11 +1686,12 @@ class UserOperation(BaseOperation):
         """
         Get users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - If both dates are omitted, returns all users matching target.
         """
 
@@ -1672,11 +1716,12 @@ class UserOperation(BaseOperation):
         """
         Delete users who match the cleanup target within the specified date range.
 
-        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+        - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
         - **expired_after** / **expired_before** UTC datetime (optional)
         - For `expired`: filters by expiration date.
         - For `limited` / `on_hold` / `disabled`: filters by last_status_change.
         - For `inactive`: filters by last activity (online_at, or created_at if never online).
+        - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
         - **dry_run**: if true, returns the list of users that would be deleted without deleting them.
         """
 

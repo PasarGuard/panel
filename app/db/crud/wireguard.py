@@ -655,12 +655,15 @@ async def release_users_allocations(db: AsyncSession, users: list[User]) -> None
     await _release_proxy_settings(db, [user.proxy_settings for user in users])
 
 
-async def release_allocations_by_user_ids(db: AsyncSession, user_ids: list[int]) -> None:
-    """Same as release_users_allocations for delete paths that only hold user ids."""
-    if not user_ids:
-        return
-    settings_list = (await db.execute(select(User.proxy_settings).where(User.id.in_(user_ids)))).scalars().all()
-    await _release_proxy_settings(db, settings_list)
+async def lock_all_subnets(db: AsyncSession) -> None:
+    """Lock every subnet row, for callers that find out which users they delete only by locking them. As with
+    ``lock_users_subnets``, take this before any user row."""
+    await db.execute(select(WireGuardSubnet.network).order_by(WireGuardSubnet.network).with_for_update())
+
+
+async def release_allocations(db: AsyncSession, settings_list: Iterable[dict | None]) -> None:
+    """Same as release_users_allocations for delete paths that only hold the users' proxy settings."""
+    await _release_proxy_settings(db, list(settings_list))
 
 
 # --- full rebuild (core lifecycle & repair) ---------------------------------

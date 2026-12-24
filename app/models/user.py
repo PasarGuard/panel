@@ -272,6 +272,7 @@ class UserListQuery(BaseModel):
     admin_ids: list[int] | None = Field(default=None, validation_alias=AliasChoices("admin_ids", "admin_id"))
     group_ids: list[int] | None = Field(default=None, alias="group")
     no_group: bool = Field(default=False)
+    no_admin: bool = Field(default=False)
     search: str | None = Field(default=None)
     status: UserStatus | list[UserStatus] | None = Field(default=None)
     sort: list[UserSortOption] = Field(default_factory=list)
@@ -330,9 +331,12 @@ class UsersUsageBreakdownQuery(UsersUsageQuery):
     group_by_admin: bool = Field(default=False)
 
 
+CleanupTarget = Literal["expired", "limited", "on_hold", "disabled", "inactive", "ownerless"]
+
+
 class ExpiredUsersQuery(BaseModel):
     admin_username: str | None = Field(default=None)
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = Field(default="expired")
+    target: CleanupTarget = Field(default="expired")
     expired_after: OptionalAwareDatetime = Field(default=None, examples=["2024-01-01T00:00:00+03:30"])
     expired_before: OptionalAwareDatetime = Field(default=None, examples=["2024-01-31T23:59:59+03:30"])
     dry_run: bool = Field(
@@ -345,6 +349,25 @@ class ExpiredUsersQuery(BaseModel):
         if self.target == "inactive" and self.expired_before is None:
             raise ValueError("expired_before is required when target is inactive")
         return self
+
+    @model_validator(mode="after")
+    def validate_ownerless_filters(self):
+        # Ownerless users have no admin to filter by, and nothing records when they lost their owner.
+        if self.target == "ownerless":
+            if self.admin_username:
+                raise ValueError("admin_username cannot be used when target is ownerless")
+            if self.expired_after is not None or self.expired_before is not None:
+                raise ValueError("expired_after and expired_before cannot be used when target is ownerless")
+        return self
+
+
+class MoveOwnerlessUsers(BaseModel):
+    admin_id: int = Field(description="The admin that receives the users.")
+    disable_users: bool = Field(default=False, description="Also disable the active and on_hold users.")
+
+
+class MovedUsersResponse(BaseModel):
+    count: int
 
 
 class UserSubscriptionUpdateSchema(BaseModel):

@@ -32,6 +32,8 @@ class NodeManager:
         self._user_sync_locks: dict[int, asyncio.Lock] = {}
         self._user_sync_tasks: dict[int, set[asyncio.Task]] = {}
         self._lock = RWLock(fast=True)
+        # Counts the user changes this process has sent to nodes, see SharedNodeUserReads.
+        self.user_changes = 0
         self.logger = get_logger("node-manager")
 
     @staticmethod
@@ -472,12 +474,14 @@ class NodeManager:
         Per-node failures are logged, never raised: a node that misses a batch gets a
         full snapshot when it reconnects.
         """
+        self.user_changes += 1
         if await_dispatch:
             await self._update_users(users)
         else:
             asyncio.create_task(self._update_users(users))
 
     async def update_user(self, user: ProtoUser) -> None:
+        self.user_changes += 1
         nodes = await self._snapshot_nodes()
         if not nodes:
             return
