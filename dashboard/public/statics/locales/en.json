@@ -211,10 +211,6 @@
       "saveSuccess": "General settings saved successfully",
       "saveFailed": "Failed to save general settings",
       "cancelSuccess": "Changes cancelled and original settings restored",
-      "defaultMethod": {
-        "title": "Default Shadowsocks Method",
-        "description": "Autofill the encryption method for new Shadowsocks users"
-      },
       "onHoldTimeoutAction": {
         "title": "On-Hold Timeout Action",
         "description": "Choose what happens to an on-hold user when their on-hold timeout expires",
@@ -703,6 +699,22 @@
         "save": "Save detail settings",
         "firstRun": "Turning this on for the first time: if the panel already has a lot of usage history, merging the older data can take from a few hours to several days. It works only a couple of minutes each hour, so the panel stays fast, and older charts keep their current detail until it reaches them."
       },
+      "ownerless": {
+        "title": "Users without an admin",
+        "description": "Users left behind by a deleted admin, or created by an old version of the panel. No admin's limits apply to them.",
+        "none": "Every user has an admin.",
+        "count": "Users without an admin: {{count}}",
+        "show": "Show them",
+        "moveDescription": "From now on they follow the rules of that admin. Traffic they have already used is not added to that admin's usage.",
+        "moveButton": "Move users",
+        "deleteButton": "Delete users",
+        "confirmMove": "All {{count}} users without an admin will belong to {{admin}}.",
+        "confirmMoveDisable": "All {{count}} users without an admin will belong to {{admin}} and will be disabled.",
+        "confirmDelete": "All {{count}} users without an admin will be deleted. This cannot be undone.",
+        "moveSuccess": "Users moved to {{admin}}: {{count}}",
+        "deleteSuccess": "Users deleted: {{count}}",
+        "failed": "The users could not be changed"
+      },
       "expiredUsers": {
         "title": "Delete Accounts by Status",
         "description": "Remove accounts matching a specific status, optionally filtered by date",
@@ -882,6 +894,17 @@
     "editAdmin": "Modify Admin",
     "profileSection": "Profile & contact",
     "deleteAdmin": "Remove Admin",
+    "deleteUsers": {
+      "question": "This admin owns {{count}} users. What should happen to them?",
+      "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
+      "move": "Move to an admin",
+      "moveDescription": "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
+      "selectTarget": "Select an admin",
+      "alsoDisable": "Also disable these users",
+      "delete": "Delete users",
+      "deleteDescription": "Users and their data are deleted permanently.",
+      "deleteConfirm": "I understand that {{count}} users will be deleted permanently."
+    },
     "username": "Username",
     "password": "Password",
     "dataLimit": "Admin data limit",
@@ -1291,7 +1314,6 @@
     "hwidLimitPlaceholder": "Empty = default, 0 = unlimited",
     "expire": "Expire duration",
     "onHoldTimeout": "OnHold Timeout",
-    "method": "Method",
     "flow": "Flow",
     "groups": "Groups",
     "userDataLimitStrategy": "Data Limit Reset Strategy",
@@ -1659,7 +1681,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "Duplicate Noise"
     },
-    "fragmentNoiseDeprecated": "`noise` and `fragment` are being removed in newer versions — use `finalMask` instead.",
     "finalmask": {
       "title": "FinalMask Settings",
       "enable": "Enable FinalMask",
@@ -1700,7 +1721,9 @@
       "serverDomainsPlaceholder": "e.g. t.example.com or t.example.com:txt",
       "clientResolvers": "Client Resolvers",
       "clientResolversPlaceholder": "e.g. t.example.com+udp://8.8.8.8:53",
-      "xdnsDomainsHint": "JSON objects, e.g. [{\"names\":[\"t.example.com\"]}]. Optional: lenLimit, labelLimit, types, edns0.",
+      "turnServers": "TURN servers",
+      "xmcPaddings": "XMC padding schedule",
+      "xdnsDomainsHint": "JSON objects, e.g. [{\"names\":[\"t.example.com\"]}]. Optional: lenLimit, labelLimit, types, edns0, alphabet.",
       "xdnsResolversHint": "JSON objects, e.g. [{\"addrs\":[\"https://dns.example/dns-query\"],\"tlsConfig\":{}}]. Optional: worker, quicConfig. Use tlsConfig.alpn=[\"h3\"] for HTTP/3.",
       "xdnsExtraPoll": "Extra Poll (0–3)",
       "xdnsInvalidArray": "Enter a JSON array of objects",
@@ -1802,6 +1825,10 @@
     "padding": "Enable Padding",
     "enabled": "Enabled",
     "concurrency": "Concurrency",
+    "maxInnerConns": "TCP connection limit",
+    "xudpMaxInnerConns": "XUDP connection limit",
+    "maxReuseTimes": "TCP reuse limit",
+    "xudpMaxReuseTimes": "XUDP reuse limit",
     "xudpConcurrency": "XUDP Concurrency",
     "xudpProxy443": "XUDP Proxy 443",
     "selectXudpProxy443": "Select XUDP Proxy 443",
@@ -2196,7 +2223,6 @@
     "proxySettings.shadowsocks": "Shadowsocks",
     "proxySettings.id": "ID",
     "proxySettings.password": "Password",
-    "proxySettings.method": "Method",
     "proxySettings.hysteria": "Hysteria",
     "proxySettings.hysteriaAuth": "Hysteria Auth",
     "proxySettings.masque": "MASQUE",
@@ -2210,6 +2236,14 @@
     "proxySettings.generateMtprotoSecret": "Generate MTProto secret",
     "proxySettings.mtprotoGenerated": "MTProto secret generated",
     "proxySettings.mtprotoSecretInvalid": "Must be 32 hex characters",
+    "proxySettings.mtprotoAdTag": "MTProto ad tag",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 hex characters, or empty for the core's ad tag",
+    "proxySettings.mtprotoAdTagInvalid": "Must be empty or 32 hex characters",
+    "proxySettings.mtprotoMaxTcpConns": "MTProto max connections",
+    "proxySettings.mtprotoMaxUniqueIps": "MTProto max IPs",
+    "proxySettings.mtprotoLimitPlaceholder": "Core's default",
+    "proxySettings.mtprotoLimitInvalid": "Must be a whole number from 0 to 4294967295",
+    "proxySettings.mtprotoLimitsHint": "Empty uses the MTProto core's settings. Limits apply on each node separately.",
     "proxySettings.desc": "Configure protocol-specific settings for this user.",
     "selectNode": "Select Node",
     "allNodes": "All Nodes",
@@ -2780,6 +2814,8 @@
       "portListPlaceholder": "e.g. 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "Burst Observatory",
+      "log": "Log",
       "label": "Section",
       "api": "API",
       "geodata": "Geodata",
@@ -2793,7 +2829,25 @@
       "interface": "Interface",
       "mtproto": "MTProto proxy"
     },
+    "burstObservatory": {
+      "enable": "Enable Burst Observatory",
+      "destinationHint": "Probe URL that returns HTTP 204.",
+      "connectivityHint": "Optional local connectivity check. Used when the destination probe fails."
+    },
+    "log": {
+      "configure": "Configure logging",
+      "access": "Access log path",
+      "error": "Error log path",
+      "pathHint": "Enter a path or use “none” to disable that log. Leave blank for stdout.",
+      "level": "Log level",
+      "defaultLevel": "Default (warning)",
+      "maskAddress": "IP address mask",
+      "maskAddressHint": "Use quarter, half, full, or a custom mask such as /16+/32. Leave blank to keep addresses visible.",
+      "dnsLog": "Log DNS queries"
+    },
     "sectionDesc": {
+      "burstObservatory": "Configure health probes for outbound proxies",
+      "log": "Configure Xray access, error, and DNS logs",
       "wgInterface": "WireGuard interface and keys",
       "api": "Xray gRPC API services",
       "geodata": "Schedule geodata downloads and reloads in Xray",
@@ -2824,6 +2878,8 @@
       "webHint": "WEB carries MTProto over HTTPS. It needs an HTTPS front (Caddy or nginx) on the server that holds the certificate and forwards to the WEB listener.",
       "webOneServer": "WEB settings are for one server; with several MTProto nodes, use one core per node.",
       "webGuide": "How to set up WEB",
+      "webSetupWarning": "WEB mode requires a public domain and an HTTPS reverse proxy.",
+      "webDomainExample": "Example: point proxy.example.com to your server, then configure its TLS certificate and forward HTTPS traffic to the WEB listener. Replace the example with your own domain.",
       "webListenerPort": "WEB listener port",
       "webListenerPortHint": "The local port the front forwards to. It must differ from the MTProto port.",
       "webVhosts": "Domains",
@@ -2837,6 +2893,21 @@
       "webSecretMode": "Secret mode",
       "webSecretModeDd": "dd (recommended)",
       "webSecretModePlain": "Plain",
+      "adTagTemplateHint": "Use a 32-character tag or a custom variable such as {AD_TAG}. Each admin’s value must resolve to a 32-character hexadecimal tag. A user’s tag takes priority.",
+      "adTagTemplateInvalid": "Enter 32 hexadecimal characters or an uppercase custom variable such as {AD_TAG}.",
+      "settingsGroups": { "connection": "Connection", "traffic": "Traffic and identity", "limits": "User limits" },
+      "advancedHint": "JSON changes update the form when the configuration is valid.",
+      "diffInvalid": "Fix the JSON to compare configurations.",
+      "diffNew": "Compare with starting configuration",
+      "diffHint": "Green and red lines show additions and removals.",
+      "switchKindTitle": "Change core type?",
+      "switchKindDescription": "Your MTProto configuration changes will be discarded. The core name will be kept.",
+      "switchKindConfirm": "Discard and change type",
+      "disableWebTitle": "Turn off WEB mode?",
+      "disableWebDescription": "This removes the WEB configuration and listeners from this draft. Turning WEB back on will use new defaults.",
+      "disableWebConfirm": "Remove WEB settings",
+      "invalidJsonReadOnly": "The JSON is invalid. Fix it in Advanced to edit the form.",
+      "sniActions": { "drop": "Drop", "mask": "Mask", "accept": "Accept", "reject_handshake": "Reject handshake" },
       "config": "Config (JSON)",
       "invalidJson": "The config is not valid JSON.",
       "issue": {
@@ -2849,6 +2920,81 @@
         "webListener": "WEB needs web.enabled and one listener with transport \"web\" on a loopback or private IP, with its own port that differs from the server port.",
         "webBasePath": "Each domain path must be empty or up to 128 characters of Latin letters, digits, \"-\" and \"_\" in parts separated by \"/\", each part starting with a letter or digit, with no \"/\" at the start or end (for example tg or my-app/web).",
         "webVhost": "WEB needs at least one domain, each with a domain name and a decoy URL on a loopback or private IP."
+      },
+      "otherIssues": "Fix these in the JSON before saving:",
+      "tabHasIssues": "Has problems",
+      "fixSettings": "Fix the highlighted settings before saving.",
+      "addEntry": "Add",
+      "listeners": "Listen addresses",
+      "listenersEmpty": "Remove empty addresses or fill them in.",
+      "tab": {
+        "proxy": "Proxy",
+        "settings": "Settings",
+        "upstreams": "Upstreams"
+      },
+      "sectionDesc": {
+        "settings": "telemt settings for every user of this core. The rest are in the JSON.",
+        "upstreams": "How the node reaches Telegram"
+      },
+      "settingIssue": {
+        "type": "This value has the wrong type. Fix it in the JSON.",
+        "range": "Must be a whole number from {{min}} to {{max}}.",
+        "option": "Not one of the allowed values. Pick one from the list.",
+        "pattern": "Must be 32 hex characters."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "Use middle proxy",
+          "ad_tag": "Ad tag"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "Mask non-proxy traffic",
+          "unknown_sni_action": "Unknown SNI action"
+        },
+        "server": {
+          "proxy_protocol": "Accept PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "Max connections per user",
+          "user_max_unique_ips_global_each": "Max IPs per user"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "32 hex characters from @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "No limit",
+          "user_max_unique_ips_global_each": "No limit"
+        }
+      },
+      "upstreams": {
+        "empty": "No upstreams: the node connects to Telegram directly.",
+        "type": "Type",
+        "types": {
+          "direct": "Direct",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "Enabled",
+        "address": "Address (host:port)",
+        "userId": "User ID (optional)",
+        "username": "Username (optional)",
+        "password": "Password (optional)",
+        "url": "Shadowsocks URL",
+        "weight": "Weight",
+        "add": "Add upstream",
+        "issue": {
+          "list": "upstreams must be a list of objects. Fix it in the JSON.",
+          "type": "Pick a type: direct, socks4, socks5 or shadowsocks.",
+          "address": "SOCKS needs an address as host:port.",
+          "url": "Shadowsocks needs a URL starting with ss://.",
+          "weight": "The weight must be a whole number from 0 to 65535."
+        }
       }
     },
     "geodata": {
@@ -2920,6 +3066,7 @@
       "flow": "Flow",
       "sendThrough": "Send through",
       "sendThroughLabel": "Send Through (local IP)",
+      "sendThroughHint": "IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).",
       "serverAddress": "Address",
       "uuid": "UUID",
       "encryption": "Encryption",
@@ -3403,6 +3550,8 @@
         "h2ParamsInvalid": "HTTP/2 parameters must be a valid JSON object."
       },
       "sniffing": {
+        "domainsExcluded": "Excluded domains",
+        "ipsExcluded": "Excluded IPs",
         "section": "Sniffing",
         "enabled": "Enabled",
         "destOverride": "Dest override",
@@ -3433,6 +3582,8 @@
       "finishCurrentDescription": "Add it to the list, or close the dialog and discard the draft, before starting another inbound."
     },
     "outbound": {
+      "reverseSection": "Reverse proxy",
+      "reverseTag": "Reverse inbound tag",
       "keepAtLeastOne": "At least one outbound is required.",
       "add": "Add outbound",
       "addToList": "Add to list",
@@ -3502,7 +3653,8 @@
         "addNoise": "Add noise",
         "removeNoise": "Remove noise",
         "fragmentNoiseDeprecated": "`noise` and `fragment` are being removed in newer versions — use `finalMask` instead.",
-        "finalRulesTitle": "Final rules",
+        "finalRulesTitle": "Firewall",
+        "reply": "Reply",
         "finalRulesHint": "Applied at Freedom’s final outbound stage. IP: one CIDR or geoip tag per line.",
         "addRule": "Add rule",
         "removeRule": "Remove rule"
@@ -3608,6 +3760,7 @@
         "transportLayerHint": "Also proxy the transport layer stream"
       },
       "validation": {
+        "reverseTagRequired": "Enter an inbound tag for the reverse proxy.",
         "tagRequired": "Enter a tag for this outbound.",
         "addressRequired": "Server address is required.",
         "portInvalid": "Enter a valid port (1–65535).",
@@ -4020,6 +4173,11 @@
     "endDate": "End date"
   },
   "usersTable": {
+    "ownerless": {
+      "message": "Users without an admin: {{count}}. No admin's limits apply to them, so it is best to move them to an admin.",
+      "show": "Show them",
+      "manage": "Move or delete them"
+    },
     "usageChart": "Usage Chart",
     "noUsageData": "No usage data available for this period.",
     "tryDifferentRange": "Try a different time range.",
@@ -4072,7 +4230,6 @@
     "createUsers": "Create Users",
     "createUsersDesc": "Create multiple users at once from a template",
     "groups": "Groups",
-    "proxySettings": "Proxy Settings",
     "preview": "Preview",
     "previewing": "Previewing…",
     "previewTitle": "Preview",
@@ -4080,9 +4237,6 @@
     "previewToastWithInbounds": "{{count}} would be affected · {{inbounds}} inbounds (dry run)",
     "previewNoCount": "Dry run completed.",
     "applySuccessWithInbounds": "{{count}} updated · {{inbounds}} inbounds",
-    "proxySettingsDesc": "Configure the proxy settings to apply",
-    "applyToProxyDesc": "Select the groups, users, or admins you want to apply proxy settings to",
-    "flowMethod": "Flow: {{flow}} | Method: {{method}}",
     "expireDate": "Expire date",
     "expiredFilterAfter": "Expire on or after",
     "expiredFilterAfterPlaceholder": "Pick a date",
@@ -4116,14 +4270,7 @@
     "confirmApplyDataLimitDescription": "Are you sure you want to apply data limit of {{dataLimit}} GB to {{totalTargets}} target(s)? This action will update the data limit for all selected groups, users, and admins.",
     "insertDataLimitPlaceholder": "Insert data limit",
     "flowLabel": "Flow",
-    "methodLabel": "Method",
     "selectFlowPlaceholder": "Select flow",
-    "selectMethodPlaceholder": "Select method",
-    "proxySettingsRequired": "Please select at least one proxy setting (Flow or Method).",
-    "applyProxySettings": "Apply Proxy Settings",
-    "applyProxyDescription": "Apply the selected proxy settings to the selected groups, users, and admins.",
-    "confirmApplyProxyTitle": "Confirm Apply Proxy Settings",
-    "confirmApplyProxyDescription": "Are you sure you want to apply proxy settings to {{totalTargets}} target(s)? This action will update the proxy settings for all selected groups, users, and admins.",
     "noTargetsSelected": "Please select at least one target.",
     "selectedCount": "{{count}} selected",
     "groupsDescShort": "Select the groups you want to apply",
@@ -4270,6 +4417,8 @@
     "onlineDescription": "Shows users active in the current online window.",
     "noExpire": "Only users with no expire date",
     "noExpireDescription": "Shows users whose account has no expire date.",
+    "noAdmin": "Only users with no admin",
+    "noAdminDescription": "Shows users that belong to no admin.",
     "noGroup": "Only users with no group",
     "noGroupDescription": "Shows users that are not assigned to any group.",
     "byAdmin": "Admin",

@@ -2,7 +2,10 @@ from app.models.core import CoreResponse
 from app.models.host import BaseHost
 from app.models.user import UserNotificationResponse
 from app.models.user_template import UserTemplateResponse
+from app.notification.client import send_telegram_message
+from app.notification.helpers import get_telegram_channel
 from app.notification.user_details import MODIFY_CURRENT, MODIFY_DIFF, change_rows, user_rows
+from app.settings import notification_settings
 from app.utils.helpers import escape_tg_html
 
 
@@ -50,3 +53,10 @@ def user_changes_html(user: UserNotificationResponse, previous: UserNotification
         for label, old, new in (escape_tg_html(change[1:]) for change in changes)
     )
     return lines + user_details_html(user, tuple(name for name in MODIFY_CURRENT if name not in changed))
+
+
+async def send_notification(entity: str, data: str) -> None:
+    settings = await notification_settings()
+    if settings.notify_telegram:
+        chat_id, topic_id = get_telegram_channel(settings, entity)
+        await send_telegram_message(data, chat_id, topic_id)

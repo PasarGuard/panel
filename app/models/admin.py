@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Literal
 
 import bcrypt
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 from app.db.models import AdminStatus
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleHWIDSettings, RoleLimits, RolePermissions
@@ -214,16 +214,6 @@ class AdminCreate(AdminModify):
     role_id: int
 
 
-class AdminInDB(AdminDetails):
-    hashed_password: str
-
-    def verify_password(self, plain_password):
-        return _verify_password_sync(plain_password, self.hashed_password)
-
-    async def verify_password_async(self, plain_password):
-        return await verify_password(plain_password, self.hashed_password)
-
-
 class AdminValidationResult(BaseModel):
     id: int | None = None
     username: str
@@ -352,11 +342,46 @@ class BulkAdminSelection(BaseModel):
         return ListValidator.not_null_list(list(v), "admin")
 
 
+class AdminUsersAction(str, Enum):
+    """What happens to the users of an admin that is being deleted."""
+
+    keep = "keep"  # users stay as they are, without an owner (the behavior before this option existed)
+    transfer = "transfer"  # users move to another admin, with their traffic
+    delete = "delete"  # users are deleted
+
+
+class AdminRemovalOptions(BaseModel):
+    """How to handle the users of the admins being deleted."""
+
+    users_action: AdminUsersAction = Field(default=AdminUsersAction.keep)
+    transfer_to: int | None = Field(
+        default=None, description="ID of the admin that receives the users; required when users_action is transfer."
+    )
+    disable_users: bool = Field(
+        default=False, description="Also disable the active and on_hold users that move; only with transfer."
+    )
+
+    @model_validator(mode="after")
+    def validate_transfer_options(self):
+        if self.users_action == AdminUsersAction.transfer:
+            if self.transfer_to is None:
+                raise ValueError("transfer_to is required when users_action is transfer")
+        elif self.transfer_to is not None or self.disable_users:
+            raise ValueError("transfer_to and disable_users are only allowed when users_action is transfer")
+        return self
+
+
+class BulkAdminRemove(BulkAdminSelection, AdminRemovalOptions):
+    """Model for bulk admin deletion, with what to do with their users."""
+
+
 class RemoveAdminsResponse(BaseModel):
     """Response model for bulk admin deletion"""
 
     admins: list[str]
     count: int
+    users_action: AdminUsersAction = AdminUsersAction.keep
+    users_count: int = Field(default=0, description="Number of users the users_action was applied to.")
 
 
 class BulkAdminsActionResponse(BaseModel):

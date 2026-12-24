@@ -1,6 +1,7 @@
 import PageHeader from '@/components/layout/page-header'
 import { Separator } from '@/components/ui/separator'
 import { type UseEditFormValues, type UseFormValues, getDefaultUserForm } from '@/features/users/forms/user-form'
+import { OwnerlessUsersAlert } from '@/features/users/components/ownerless-users-alert'
 import UsersTable from '@/features/users/components/users-table'
 import UsersStatistics from '@/features/users/components/users-statistics'
 import { Plus } from 'lucide-react'
@@ -42,6 +43,7 @@ const Users = () => {
 
       <div className="w-full px-4 pt-2">
         <UsersStatistics />
+        <OwnerlessUsersAlert />
         <UsersTable />
       </div>
 

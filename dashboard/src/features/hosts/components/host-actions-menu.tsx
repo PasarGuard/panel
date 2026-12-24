@@ -61,6 +61,10 @@ export default function HostActionsMenu({ host, onEdit, onDuplicate, onDataChang
           ...hostData.mux_settings,
           xray: {
             enabled: hostData.mux_settings.xray.enabled,
+            maxInnerConns: hostData.mux_settings.xray.maxInnerConns,
+            xudpMaxInnerConns: hostData.mux_settings.xray.xudpMaxInnerConns,
+            maxReuseTimes: hostData.mux_settings.xray.maxReuseTimes,
+            xudpMaxReuseTimes: hostData.mux_settings.xray.xudpMaxReuseTimes,
             concurrency: hostData.mux_settings.xray.concurrency,
             xudp_concurrency: hostData.mux_settings.xray.xudpConcurrency ?? undefined,
             xudp_proxy_udp_443: hostData.mux_settings.xray.xudpProxyUDP443 ?? undefined,
