@@ -1,4 +1,4 @@
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import begin_immediate_if_sqlite
@@ -10,6 +10,8 @@ from app.models.core import (
     CoreSimpleSortField,
     CoreSimpleSortOption,
 )
+
+from .general import fetch_simple_list, reorder_rows
 
 
 def _build_core_simple_sort_clause(sort_option: CoreSimpleSortOption):
@@ -158,57 +160,18 @@ async def get_cores_simple(
     else:
         stmt = stmt.order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def reorder_core_configs(db: AsyncSession, ordered_ids: list[int]) -> bool:
     """Reorder the requested cores while preserving non-requested positions."""
-    await begin_immediate_if_sqlite(db)
-    locked_ids = list(
-        (
-            await db.execute(
-                select(CoreConfig.id)
-                .where(CoreConfig.id.in_(ordered_ids))
-                .order_by(CoreConfig.id.asc())
-                .with_for_update()
-            )
-        ).scalars()
-    )
-    if len(locked_ids) != len(ordered_ids):
-        return False
-
-    current_sort_orders = list(
-        (
-            await db.execute(
-                select(CoreConfig.id, CoreConfig.sort_order)
-                .where(CoreConfig.id.in_(ordered_ids))
-                .order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
-            )
-        ).all()
-    )
-    ordering = dict(zip(ordered_ids, (sort_order for _, sort_order in current_sort_orders), strict=True))
-    await db.execute(
-        update(CoreConfig).where(CoreConfig.id.in_(ordered_ids)).values(sort_order=case(ordering, value=CoreConfig.id))
-    )
-    await db.commit()
-    return True
+    return await reorder_rows(db, CoreConfig, ordered_ids)
 
 
 async def remove_cores(db: AsyncSession, core_ids: list[int]) -> None:
