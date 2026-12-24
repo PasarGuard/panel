@@ -3239,7 +3239,7 @@ def test_bulk_create_wireguard_users_checks_keys_and_access_once_per_batch(acces
 
         peer_ips, public_keys = [], []
         for username in usernames:
-            wireguard = client.get(f"/api/user/{username}", headers=auth_headers(access_token)).json()[
+            wireguard = client.get(f"/api/user/by-username/{username}", headers=auth_headers(access_token)).json()[
                 "proxy_settings"
             ]["wireguard"]
             assert wireguard["public_key"] == get_wireguard_public_key(wireguard["private_key"])
@@ -3261,7 +3261,7 @@ def test_batch_wireguard_key_check_rejects_only_keys_already_stored(access_token
     core, group = _create_wireguard_core_and_group(access_token, "10.188.0.1/24")
     user = create_user(access_token, payload={"username": unique_name("wg_key_owner"), "group_ids": [group["id"]]})
     try:
-        stored_key = client.get(f"/api/user/{user['username']}", headers=auth_headers(access_token)).json()[
+        stored_key = client.get(f"/api/user/by-username/{user['username']}", headers=auth_headers(access_token)).json()[
             "proxy_settings"
         ]["wireguard"]["public_key"]
         assert stored_key
