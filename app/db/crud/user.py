@@ -1853,7 +1853,8 @@ async def autodelete_expired_users(
             .options(
                 joinedload(User.admin),
                 selectinload(User.next_plan),
-                selectinload(User.usage_logs),
+                # only the total is read, so the reset history itself is not loaded
+                with_expression(User._reseted_usage_query, _user_reset_traffic_subquery()),
                 selectinload(User.groups),
             )
             .order_by(User.id)
