@@ -1061,8 +1061,6 @@ class NodeOperation(BaseOperation):
             return
 
         core_ids = {node.core_config_id or 1 for node in nodes}
-        # The two node groups below write their statuses on the same session.
-        db_lock = asyncio.Lock()
         cores_by_id, users_by_core = await self._get_core_users_map(core_ids)
         sem = asyncio.Semaphore(CONNECT_CONCURRENCY)
 
@@ -1123,9 +1121,10 @@ class NodeOperation(BaseOperation):
                     }
                 )
 
-            # Bulk update the group's statuses in ONE query
-            async with db_lock:
-                await bulk_update_node_status(db, valid_results)
+            # Bulk update the group's statuses in ONE query, on its own session: a retry after a deadlock rolls back,
+            # which would expire the nodes that the other group still reads.
+            async with GetDB() as status_db:
+                await bulk_update_node_status(status_db, valid_results)
 
             # Send notifications using pre-built objects
             for notif in notifications_to_send:

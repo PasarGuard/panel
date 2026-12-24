@@ -1,7 +1,9 @@
+import asyncio
 from datetime import UTC, datetime
+from operator import itemgetter
 
 from sqlalchemy import and_, bindparam, case, delete, func, literal_column, or_, select, update
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, with_expression
 from sqlalchemy.sql.functions import coalesce
@@ -18,6 +20,7 @@ from app.db.models import (
     NodeUsageResetLogs,
     NodeUserUsage,
 )
+from app.db.retry import DEADLOCK_MAX_RETRIES, is_retriable_db_error
 from app.models.node import (
     NodeCreate,
     NodeListQuery,
@@ -643,15 +646,23 @@ async def bulk_update_node_status(
         )
     )
 
-    # Add timestamp to each update
+    # Workers updating the same nodes must lock the rows in the same order, or the database ends one of them
+    # as a deadlock.
     now = datetime.now(UTC)
-    for upd in updates:
-        upd["now"] = now
+    updates = sorted(({**upd, "now": now} for upd in updates), key=itemgetter("node_id"))
 
-    # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
-    conn = await db.connection()
-    await conn.execute(stmt, updates)
-    await db.commit()
+    for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
+        try:
+            # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
+            conn = await db.connection()
+            await conn.execute(stmt, updates)
+            await db.commit()
+            return
+        except DBAPIError as err:
+            await db.rollback()
+            if attempt == DEADLOCK_MAX_RETRIES or not is_retriable_db_error(err):
+                raise
+            await asyncio.sleep(0.1 * attempt)
 
 
 async def clear_usage_data(

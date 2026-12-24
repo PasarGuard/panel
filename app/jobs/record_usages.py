@@ -20,6 +20,7 @@ from app import on_shutdown, scheduler
 from app.db import GetDB
 from app.db.base import engine
 from app.db.models import Admin, Node, NodeOutboundUsage, NodeUsage, NodeUserUsage, System, User
+from app.db.retry import DEADLOCK_MAX_RETRIES, is_retriable_db_error, mysql_errno
 from app.node import node_manager
 from app.operation.admin_sync import enforce_admin_limits_now
 from app.settings import general_settings
@@ -53,7 +54,6 @@ USER_USAGE_HISTORY_MAX_PENDING_BUCKETS = 6
 # Dialects whose node user history is coalesced in memory; SQLite still writes every cycle
 BUFFERED_USER_USAGE_HISTORY_DIALECTS = ("postgresql", "mysql")
 ONLINE_AT_WRITE_INTERVAL = td(minutes=1)
-DEADLOCK_MAX_RETRIES = 5
 
 # Prevent overlapping usage jobs from stacking writes (and deadlocks) when
 # node stats calls take longer than the scheduler interval.
@@ -513,26 +513,6 @@ def build_node_usage_upsert(dialect: str, upsert_param: dict):
         return [(insert_stmt, [upsert_param]), (update_stmt, [update_param])]
 
 
-def _mysql_errno(err) -> int | None:
-    orig = getattr(err, "orig", err)
-    args = getattr(orig, "args", None)
-    if args and isinstance(args[0], int):
-        return args[0]
-    return None
-
-
-def _is_retriable_db_error(err) -> bool:
-    errno = _mysql_errno(err)
-    if errno in (1213, 1205):
-        return True
-    orig = getattr(err, "orig", err)
-    # The asyncpg and psycopg adapters expose the SQLSTATE as `sqlstate`, psycopg2 as `pgcode`
-    if "40P01" in (getattr(orig, "sqlstate", None), getattr(orig, "pgcode", None)):
-        return True
-    message = str(err).lower()
-    return "deadlock" in message or "lock wait timeout" in message or "database is locked" in message
-
-
 async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES, *, report_rollback: bool = False):
     """
     Safely execute database operations with deadlock and connection handling.
@@ -588,28 +568,28 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
                 # that already took effect, so never replay it.
                 raise
 
-            mysql_errno = _mysql_errno(err)
+            errno = mysql_errno(err)
             is_sqlite_locked = "database is locked" in str(err).lower()
 
-            if attempt < max_retries - 1 and _is_retriable_db_error(err):
+            if attempt < max_retries - 1 and is_retriable_db_error(err):
                 if is_sqlite_locked and attempt > 0:
                     # When SQLite is overloaded, extra retries become a self-DDOS
                     logger.warning("SQLite lock persisted after retry; dropping operation to prevent retry storm")
                     raise
 
                 # Exponential backoff with jitter. Lock-wait timeouts get a longer base delay.
-                base_delay = 0.2 * (2**attempt) if mysql_errno == 1205 else 0.1 * (2**attempt)
+                base_delay = 0.2 * (2**attempt) if errno == 1205 else 0.1 * (2**attempt)
                 jitter = random.uniform(0, base_delay * 0.5)
                 logger.warning(
                     "Retrying usage write after %s (attempt %s/%s)",
-                    f"MySQL {mysql_errno}" if mysql_errno else err.__class__.__name__,
+                    f"MySQL {errno}" if errno else err.__class__.__name__,
                     attempt + 1,
                     max_retries,
                 )
                 await asyncio.sleep(base_delay + jitter)
                 continue
 
-            if attempt >= max_retries - 1 and _is_retriable_db_error(err):
+            if attempt >= max_retries - 1 and is_retriable_db_error(err):
                 logger.error("Usage write failed after %s attempts: %s", max_retries, err)
             if report_rollback:
                 raise _UsageWriteRolledBack from err
