@@ -29,6 +29,7 @@ from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.compiles_types import DateDiff, ElapsedSeconds
 from app.db.models import (
     Admin,
@@ -87,8 +88,9 @@ from .general import (
 from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
+    lock_all_subnets,
     lock_users_subnets,
-    release_allocations_by_user_ids,
+    release_allocations,
     release_users_allocations,
     sync_user_allocations,
     sync_users_allocations,
@@ -851,17 +853,32 @@ def _cleanup_target_user_conditions(
 NODE_SERVED_STATUSES = (UserStatus.active, UserStatus.on_hold)
 
 
-def _id_chunks(ids: Sequence[int], size: int = 1000) -> Iterator[Sequence[int]]:
-    for start in range(0, len(ids), size):
-        yield ids[start : start + size]
+def _chunks[T](items: Sequence[T], size: int = 1000) -> Iterator[Sequence[T]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
 
 
-async def delete_users_by_ids(db: AsyncSession, user_ids: Sequence[int]) -> None:
-    """Delete users with their dependent rows and WireGuard allocations, in chunks. Does not commit."""
-    for chunk in _id_chunks(user_ids):
-        await release_allocations_by_user_ids(db, chunk)
-        await _delete_user_dependencies(db, chunk)
-        await db.execute(delete(User).where(User.id.in_(chunk)))
+async def delete_matching_users(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[Row]:
+    """Delete the matching users with their dependent rows and WireGuard allocations. Does not commit.
+
+    Everything is based on the locked rows: a user that stops matching in the meantime is kept, and on MySQL a plain
+    read could miss a user created since the transaction began. Returns `id`/`username`/`status`/`proxy_settings`.
+    """
+    await lock_all_subnets(db)
+    rows = (
+        await db.execute(
+            select(User.id, User.username, User.status, User.proxy_settings)
+            .where(*conditions)
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    for chunk in _chunks(rows):
+        user_ids = [row.id for row in chunk]
+        await release_allocations(db, [row.proxy_settings for row in chunk])
+        await _delete_user_dependencies(db, user_ids)
+        await db.execute(delete(User).where(User.id.in_(user_ids)))
+    return list(rows)
 
 
 @dataclass
@@ -888,25 +905,22 @@ async def move_users_to_admin(
     start of the transaction and could miss a user that was created since.
     """
     moved = MovedUsers()
-    rows = (
-        await db.execute(
-            select(User.id, User.admin_id, User.status, User.used_traffic)
-            .where(condition)
-            .order_by(User.id)
-            .with_for_update()
-        )
-    ).all()
+    columns = [User.id, User.admin_id, User.status, User.used_traffic]
+    if disable:
+        columns.append(User.proxy_settings)
+    rows = (await db.execute(select(*columns).where(condition).order_by(User.id).with_for_update())).all()
     for row in rows:
         moved.ids_by_owner.setdefault(row.admin_id, []).append(row.id)
         moved.used_traffic += row.used_traffic or 0
-    served_ids = [row.id for row in rows if row.status in NODE_SERVED_STATUSES] if disable else []
-    for chunk in _id_chunks(served_ids):
-        served = User.id.in_(chunk)
-        moved.disabled += (await db.execute(select(User.id, User.proxy_settings).where(served))).all()
+    if disable:
+        moved.disabled = [row for row in rows if row.status in NODE_SERVED_STATUSES]
+    for chunk in _chunks([row.id for row in moved.disabled]):
         await db.execute(
-            update(User).where(served).values(status=UserStatus.disabled, last_status_change=datetime.now(UTC))
+            update(User)
+            .where(User.id.in_(chunk))
+            .values(status=UserStatus.disabled, last_status_change=datetime.now(UTC))
         )
-    for chunk in _id_chunks([row.id for row in rows]):
+    for chunk in _chunks([row.id for row in rows]):
         await db.execute(update(User).where(User.id.in_(chunk)).values(admin_id=admin_id))
     return moved
 
@@ -927,19 +941,13 @@ async def remove_expired_users(
     """
     conditions = _cleanup_target_user_conditions(expired_after, expired_before, admin_id, target)
 
-    rows = (await db.execute(select(User.id, User.username, User.status, User.proxy_settings).where(*conditions))).all()
-    if not rows:
-        return [], []
-
-    usernames = [row.username for row in rows]
-
     if dry_run:
-        return usernames, []
+        return list(await db.scalars(select(User.username).where(*conditions))), []
 
-    await delete_users_by_ids(db, [row.id for row in rows])
+    await begin_immediate_if_sqlite(db)
+    rows = await delete_matching_users(db, *conditions)
     await db.commit()
-
-    return usernames, [row for row in rows if row.status in NODE_SERVED_STATUSES]
+    return [row.username for row in rows], [row for row in rows if row.status in NODE_SERVED_STATUSES]
 
 
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:

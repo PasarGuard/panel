@@ -6,12 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import DetachedInstanceError
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.general import (
     fetch_simple_list,
     get_scoped_user_usage,
 )
 from app.db.crud.locking import locked_in_id_order
-from app.db.crud.user import NODE_SERVED_STATUSES, MovedUsers, delete_users_by_ids, move_users_to_admin
+from app.db.crud.user import NODE_SERVED_STATUSES, MovedUsers, delete_matching_users, move_users_to_admin
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -755,9 +756,10 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
 async def lock_admins(db: AsyncSession, admin_ids: list[int]) -> dict[int, Admin]:
     """Lock admins until the commit and return their current state, by ID; missing admins are left out.
 
-    A user created for one of them meanwhile waits on its foreign key, so it is not overlooked. SQLite has no row
-    locks and ignores this.
+    A user created for one of them meanwhile waits on its foreign key, so it is not overlooked. On SQLite this takes
+    the writer lock, which ends the current transaction and expires what it loaded.
     """
+    await begin_immediate_if_sqlite(db)
     admins = await db.scalars(
         select(Admin)
         .options(selectinload(Admin.role))
@@ -794,15 +796,7 @@ async def remove_admins_and_users(db: AsyncSession, admin_ids: list[int]) -> tup
     Lock the admins first with ``lock_admins``. Returns the number of deleted users, and the `id`/`proxy_settings`
     rows of those that nodes may still serve.
     """
-    rows = (
-        await db.execute(
-            select(User.id, User.status, User.proxy_settings)
-            .where(User.admin_id.in_(admin_ids))
-            .order_by(User.id)
-            .with_for_update()
-        )
-    ).all()
-    await delete_users_by_ids(db, [row.id for row in rows])
+    rows = await delete_matching_users(db, User.admin_id.in_(admin_ids))
     await _delete_admin_rows(db, admin_ids)
     await db.commit()
     return len(rows), [row for row in rows if row.status in NODE_SERVED_STATUSES]
