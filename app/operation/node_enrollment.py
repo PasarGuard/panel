@@ -27,8 +27,8 @@ from app.utils.crypto import hash_api_key, verify_api_key
 from config import auth_settings, runtime_settings
 
 # Content-addressed pg-node.sh from PasarGuard/scripts. Release scripts before panel.
-INSTALLER_BLOB = "2c4c93a4b15c1a69a7c7a9702ab83cceea512217"
-INSTALLER_SHA256 = "cea3bd83e74185021e11f0419fb21b1e6ef6ea5a7eff6716dd32c83081eb8922"
+INSTALLER_BLOB = "b67769da7afdb3fcffb9097eb808ba2ac8a5f48d"
+INSTALLER_SHA256 = "52382f2f7fa9aa58c20dc3df554a652bad79b16dd4c416b15364f08ce6f9b33e"
 
 
 def install_command(settings: Invitation, invitation_id: str, secret: str, progress: str) -> str:
@@ -78,12 +78,6 @@ class EnrollmentOperation(NodeOperation):
         )
         settings = request.model_dump(mode="json", exclude={"panel_url"})
         reservation = reservation_for(request.address, request.port)
-        if await db.scalar(
-            select(Node.id).where(
-                (Node.name == request.name) | ((Node.address == request.address) & (Node.port == request.port))
-            )
-        ):
-            await self.raise_error("Node name or endpoint already in use", 409, db)
         # The command is shown only once. An admin who lost it, e.g. by closing the dialog, gets a new one, which
         # replaces the unfinished installation; another admin's stays.
         await db.execute(
@@ -94,6 +88,13 @@ class EnrollmentOperation(NodeOperation):
                 NodeEnrollment.username == admin.username,
             )
         )
+        # After the delete, which waits for a registration that is just finishing.
+        if await db.scalar(
+            select(Node.id).where(
+                (Node.name == request.name) | ((Node.address == request.address) & (Node.port == request.port))
+            )
+        ):
+            await self.raise_error("Node name or endpoint already in use", 409, db)
         secret = "pg_join_" + secrets.token_urlsafe(32)
         progress = "pg_status_" + secrets.token_urlsafe(32)
         row = NodeEnrollment(

@@ -87,7 +87,12 @@ export function NodeInstallation({ cores, manual, done }: Props) {
     else if (result.node_id) done()
   }
   const reset = async () => {
-    if (issued) await cancelNodeInstallation(issued.id)
+    if (issued) {
+      await cancelNodeInstallation(issued.id).catch(e => {
+        // Already replaced by a newer command, e.g. from another tab.
+        if ((e as { status?: number }).status !== 404) throw e
+      })
+    }
     setIssued(undefined)
     setConnection('')
   }
@@ -128,7 +133,7 @@ export function NodeInstallation({ cores, manual, done }: Props) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="grid gap-1">
                 {t('nodeModal.name')}
-                <Input required maxLength={256} value={name} onChange={event => setName(event.target.value)} placeholder="Germany-01" />
+                <Input required disabled={busy} maxLength={256} value={name} onChange={event => setName(event.target.value)} placeholder="Germany-01" />
               </label>
               <label className="grid gap-1">
                 {t('nodeModal.coreConfig')}
@@ -145,7 +150,7 @@ export function NodeInstallation({ cores, manual, done }: Props) {
               <>
                 <label className="grid gap-1">
                   {t('nodeModal.address')}
-                  <Input dir="ltr" required value={address} onChange={e => setAddress(e.target.value)} placeholder="203.0.113.10" />
+                  <Input dir="ltr" required disabled={busy} value={address} onChange={e => setAddress(e.target.value)} placeholder="203.0.113.10" />
                 </label>
                 <details>
                   <summary className="cursor-pointer font-medium">{t('enrollment.advanced')}</summary>
