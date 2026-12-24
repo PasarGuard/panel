@@ -4229,12 +4229,18 @@
     "tabs": {
       "settings": "Settings",
       "principles": "Operating principles",
-      "tools": "Tools"
+      "tools": "Tools",
+      "knowledge": "Knowledge",
+      "chat": "Chat"
     },
     "toast": {
       "settingsSaved": "Agent settings saved",
       "instructionsSaved": "Operating principles saved",
-      "instructionsReset": "Operating principles restored to the bundled default"
+      "instructionsReset": "Operating principles restored to the bundled default",
+      "sourceCreated": "Knowledge source added",
+      "sourceUpdated": "Knowledge source updated",
+      "sourceDeleted": "Knowledge source deleted",
+      "synced": "Sync finished: {{documents}} documents from {{sources}} sources"
     },
     "status": {
       "agent": "Agent",
@@ -4353,6 +4359,59 @@
       "description": "Actions the agent can run for the signed-in admin, limited by role and tier.",
       "empty": "No tools are available.",
       "write": "writes"
+    },
+    "knowledge": {
+      "sourcesTitle": "Knowledge sources",
+      "sourcesDescription": "Where the assistant reads from. Built-in sources can be disabled but not deleted.",
+      "sync": "Sync now",
+      "add": "Add source",
+      "noSources": "No sources configured yet.",
+      "failed": "sync failed",
+      "sourceMeta": "{{documents}} documents · priority {{priority}}",
+      "lastSync": "last sync {{at}}",
+      "deleteTitle": "Delete this source?",
+      "deleteDescription": "All documents of “{{name}}” are removed from the knowledge base.",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "addTitle": "Add a knowledge source",
+      "addDescription": "A remote Markdown or text file the agent may quote from.",
+      "name": "Name",
+      "namePlaceholder": "Internal VPN guide",
+      "url": "URL",
+      "urlHint": "Must be a direct http(s) link to a Markdown or text document.",
+      "language": "Language",
+      "priority": "Priority",
+      "priorityHint": "Lower numbers are synced first.",
+      "enabled": "Enabled",
+      "searchTitle": "Search the knowledge base",
+      "searchDescription": "Exactly what the agent retrieves before answering.",
+      "searchPlaceholder": "e.g. how to create an owner",
+      "searchMeta": "{{hits}} hits in {{ms}} ms",
+      "noHits": "Nothing matched this query.",
+      "searchFailed": "Search failed. Try a longer query.",
+      "documentsTitle": "Indexed documents",
+      "documentsDescription": "The most recent documents in the knowledge base.",
+      "noDocuments": "No documents indexed yet. Run a sync.",
+      "moreDocuments": "+{{n}} more documents"
+    },
+    "chat": {
+      "title": "Agent chat",
+      "description": "Talk to the assistant exactly like a client or admin would.",
+      "newChat": "New chat",
+      "empty": "Ask the assistant anything about this panel.",
+      "placeholder": "Write a message... (Enter sends, Shift+Enter adds a line)",
+      "hint": "Write actions are proposed first and only run after confirmation.",
+      "send": "Send",
+      "thinking": "Thinking...",
+      "failed": "The agent could not answer.",
+      "citations": "Sources used",
+      "pendingTitle": "Waiting for your confirmation",
+      "confirm": "Confirm and run",
+      "reject": "Reject",
+      "confirmText": "confirm",
+      "rejectText": "cancel this action",
+      "noPermission": "Your role cannot chat with the agent.",
+      "confirmSent": "Confirming action #{{id}}"
     }
   }
 }
