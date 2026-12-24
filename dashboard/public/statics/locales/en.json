@@ -881,8 +881,8 @@
     "deleteUsers": {
       "question": "This admin owns {{count}} users. What should happen to them?",
       "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
-      "transfer": "Move to another admin",
-      "transferDescription": "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
+      "move": "Move to an admin",
+      "moveDescription": "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
       "selectTarget": "Select an admin",
       "alsoDisable": "Also disable these users",
       "delete": "Delete users",
