@@ -1,9 +1,20 @@
 import random
+from unittest.mock import AsyncMock
 
+import pytest
 from fastapi import status
 
 from tests.api import client
-from tests.api.helpers import create_core, create_group, delete_core, delete_group, get_inbounds, unique_name
+from tests.api.helpers import (
+    create_core,
+    create_group,
+    create_user,
+    delete_core,
+    delete_group,
+    delete_user,
+    get_inbounds,
+    unique_name,
+)
 
 
 def test_group_create(access_token):
@@ -42,6 +53,39 @@ def test_group_update(access_token):
     assert response.json()["is_disabled"] is True
     delete_group(access_token, group["id"])
     delete_core(access_token, core["id"])
+
+
+@pytest.mark.parametrize(
+    ("change", "syncs"),
+    [({}, False), ({"is_disabled": True}, True), ({"inbound_tags": "fewer"}, True), ({"inbound_tags": None}, False)],
+    ids=["name", "disabled", "inbounds", "name-without-inbounds"],
+)
+def test_group_edit_syncs_members_only_when_their_access_changes(access_token, monkeypatch, change, syncs):
+    """A rename must not reload every member and send them to the nodes again."""
+    core = create_core(access_token)
+    tags = get_inbounds(access_token)[:2]
+    group = create_group(access_token, inbound_tags=tags)
+    user = create_user(access_token, group_ids=[group["id"]], payload={"username": unique_name("group_member")})
+    sync_users = AsyncMock()
+    monkeypatch.setattr("app.operation.group.sync_users", sync_users)
+    if change.get("inbound_tags") == "fewer":
+        change = {"inbound_tags": tags[:1]}
+    name = unique_name("renamed")
+    try:
+        response = client.put(
+            f"/api/group/{group['id']}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"name": name, "inbound_tags": tags, "is_disabled": False, **change},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert response.json()["name"] == name
+        assert response.json()["total_users"] == 1
+        synced = [member.id for call in sync_users.await_args_list for member in call.args[0]]
+        assert synced == ([user["id"]] if syncs else [])
+    finally:
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        delete_core(access_token, core["id"])
 
 
 def test_group_delete(access_token):
