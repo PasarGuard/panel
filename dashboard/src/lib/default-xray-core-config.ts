@@ -7,7 +7,7 @@ export const DEFAULT_XRAY_CORE_CONFIG: Record<string, unknown> = {
     },
   },
   log: {
-    loglevel: 'info',
+    logLevel: 'info',
   },
   inbounds: [
     {
@@ -27,7 +27,8 @@ export const DEFAULT_XRAY_CORE_CONFIG: Record<string, unknown> = {
       tag: 'DIRECT',
     },
     {
-      protocol: 'blackhole',
+      protocol: 'freedom',
+      settings: { firewall: [{ action: 'block', delay: 0, logLevel: 'none' }] },
       tag: 'BLOCK',
     },
   ],

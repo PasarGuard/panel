@@ -622,12 +622,14 @@
                     {% endif %}
                 </div>
                 {% endfor %}
+                {% if links %}
                 <button
                     class="copy-all-button"
                     onclick="copyAllLinks(this)"
                 >
                     Copy All Links
                 </button>
+                {% endif %}
             </div>
             {% endif %}
 

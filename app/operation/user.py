@@ -17,12 +17,10 @@ from app.db.crud.bulk import (
     BulkUserUpdateConflict,
     count_bulk_datalimit_targets,
     count_bulk_expire_targets,
-    count_bulk_proxy_targets,
     get_bulk_user_limit_targets,
     reset_all_users_data_usage,
     update_users_datalimit,
     update_users_expire,
-    update_users_proxy_settings,
 )
 from app.db.crud.hwid import get_user_hwid_count
 from app.db.crud.user import (
@@ -74,7 +72,6 @@ from app.models.user import (
     BulkUsersApplyTemplate,
     BulkUsersCreateResponse,
     BulkUsersFromTemplate,
-    BulkUsersProxy,
     BulkUsersSelection,
     BulkUsersSetOwner,
     CreateUserFromTemplate,
@@ -122,7 +119,11 @@ from app.utils.logger import get_logger
 from app.utils.mtproto import prepare_mtproto_secret
 from app.utils.performance import phase
 from app.utils.system import readable_duration, readable_size
-from app.utils.wireguard import ensure_unique_wireguard_public_key, prepare_wireguard_keys
+from app.utils.wireguard import (
+    ensure_unique_wireguard_public_keys,
+    prepare_wireguard_keys,
+    user_has_wireguard_access,
+)
 from config import subscription_env_settings
 
 
@@ -355,6 +356,8 @@ class UserOperation(BaseOperation):
                     next_plan=user_to_create.next_plan,
                 )
 
+        # every user here gets the same groups, so WireGuard access is the same for all of them
+        wireguard_access = await user_has_wireguard_access(db, groups)
         for user_to_create in users_to_create:
             # peer IPs are never taken from input; the subnet pool assigns them at creation
             user_to_create.proxy_settings.wireguard.peer_ips = []
@@ -362,6 +365,7 @@ class UserOperation(BaseOperation):
                 db,
                 groups,
                 user_to_create.proxy_settings,
+                wireguard_access=wireguard_access,
             )
 
         duplicate_key = _duplicate_wireguard_public_key_usernames(users_to_create)
@@ -374,11 +378,10 @@ class UserOperation(BaseOperation):
                 code=400,
                 db=db,
             )
-        for user_to_create in users_to_create:
-            try:
-                await ensure_unique_wireguard_public_key(db, user_to_create.proxy_settings)
-            except ValueError as exc:
-                await self.raise_error(message=str(exc), code=400, db=db)
+        try:
+            await ensure_unique_wireguard_public_keys(db, [user.proxy_settings for user in users_to_create])
+        except ValueError as exc:
+            await self.raise_error(message=str(exc), code=400, db=db)
 
         try:
             db_users = await create_users_bulk(db, users_to_create, groups, db_admin, commit=commit)
@@ -465,6 +468,7 @@ class UserOperation(BaseOperation):
         *,
         exclude_user_id: int | None = None,
         current_mtproto_secret: str | None = None,
+        wireguard_access: bool | None = None,
     ) -> ProxyTable:
         try:
             proxy_settings = await prepare_wireguard_keys(
@@ -472,6 +476,7 @@ class UserOperation(BaseOperation):
                 proxy_settings,
                 groups,
                 exclude_user_id=exclude_user_id,
+                wireguard_access=wireguard_access,
             )
             return await prepare_mtproto_secret(
                 db,
@@ -1742,16 +1747,6 @@ class UserOperation(BaseOperation):
         return user_args
 
     @staticmethod
-    def apply_settings(user_args: UserCreate | UserModify, template: UserTemplate) -> UserCreate | UserModify:
-        if template.extra_settings:
-            method = template.extra_settings.get("method", None)
-
-            if method is not None:
-                user_args.proxy_settings.shadowsocks.method = method
-
-        return user_args
-
-    @staticmethod
     def _apply_template_username_affixes(username: str, user_template: UserTemplate) -> str:
         return (
             f"{user_template.username_prefix if user_template.username_prefix else ''}"
@@ -1775,8 +1770,6 @@ class UserOperation(BaseOperation):
             new_user = UserCreate(**new_user_args, note=payload.note)
         except ValidationError as e:
             raise HTTPException(status_code=400, detail=self._format_validation_errors(e))
-
-        new_user = self.apply_settings(new_user, user_template)
 
         return new_user
 
@@ -1821,7 +1814,6 @@ class UserOperation(BaseOperation):
             error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
             await self.raise_error(message=error_messages, code=400)
 
-        modify_user = self.apply_settings(modify_user, user_template)
         await self._enforce_template_hwid_limit(db, admin, user_template)
         validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
 
@@ -1958,7 +1950,6 @@ class UserOperation(BaseOperation):
                 error_messages = "; ".join([f"{err['loc'][0]}: {err['msg']}" for err in e.errors()])
                 await self.raise_error(message=error_messages, code=400)
 
-            modify_user = self.apply_settings(modify_user, user_template)
             validated_groups = await self._prepare_modified_user(db, db_user, modify_user, admin, skip_role_limits=True)
             prepared_updates.append((db_user, modify_user, validated_groups, original_status))
 
@@ -2086,19 +2077,6 @@ class UserOperation(BaseOperation):
             users, users_count = await update_users_datalimit(db, bulk_model, **constraints)
         except BulkUserUpdateConflict as exc:
             await self.raise_error(message=str(exc), code=409, db=db)
-        await sync_users(users)
-
-        if self.operator_type in (OperatorType.API, OperatorType.WEB):
-            return {"detail": f"operation has been successfuly done on {users_count} users"}
-        return users_count
-
-    async def bulk_modify_proxy_settings(self, db: AsyncSession, bulk_model: BulkUsersProxy):
-        if bulk_model.method is None:
-            await self.raise_error(message="No supported proxy settings were provided", code=400, db=db)
-        if bulk_model.dry_run:
-            n = await count_bulk_proxy_targets(db, bulk_model)
-            return BulkOperationDryRunResponse(affected_users=n)
-        users, users_count = await update_users_proxy_settings(db, bulk_model)
         await sync_users(users)
 
         if self.operator_type in (OperatorType.API, OperatorType.WEB):

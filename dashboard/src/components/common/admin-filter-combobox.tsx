@@ -82,16 +82,23 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchedAdminsResponse, offset])
 
-  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+  const loadMore = useCallback(() => {
     if (isLoadingMore || isFetching || !hasMore) return
-    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-    if (scrollHeight - scrollTop - clientHeight < 90) {
-      const nextOffset = requestedOffsetRef.current + PAGE_SIZE
-      requestedOffsetRef.current = nextOffset
-      setIsLoadingMore(true)
-      setOffset(nextOffset)
-    }
+    const nextOffset = requestedOffsetRef.current + PAGE_SIZE
+    requestedOffsetRef.current = nextOffset
+    setIsLoadingMore(true)
+    setOffset(nextOffset)
   }, [hasMore, isFetching, isLoadingMore])
+
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+    if (scrollHeight - scrollTop - clientHeight < 90) loadMore()
+  }
+
+  // An empty list cannot be scrolled: when every admin so far is excluded, go on to the next page.
+  useEffect(() => {
+    if (open && fetchedAdminsResponse && admins.length === 0) loadMore()
+  }, [open, fetchedAdminsResponse, admins.length, loadMore])
 
   const selectedAdmin = useMemo(() => admins.find(admin => admin.username === value), [admins, value])
   const triggerLabel = value === 'all' ? t('statistics.adminFilterAll') : selectedAdmin?.username || value || placeholder || ''

@@ -16,9 +16,10 @@ import { useTranslation } from 'react-i18next'
 export interface AdminRemovalChoice {
   users_action: AdminUsersAction
   transfer_to?: number
+  disable_users?: boolean
 }
 
-type UsersChoice = typeof AdminUsersAction.transfer | typeof AdminUsersAction.disable | typeof AdminUsersAction.delete
+type UsersChoice = typeof AdminUsersAction.transfer | typeof AdminUsersAction.delete
 
 interface DeleteAdminsDialogProps {
   /** The admins to delete: one for a single deletion, several for a bulk deletion. */
@@ -31,7 +32,7 @@ interface DeleteAdminsDialogProps {
 
 /**
  * Confirms deleting admins and, when they own users, asks what happens to those users:
- * transfer them to another admin, disable them, or delete them.
+ * move them to another admin (and optionally disable them), or delete them.
  */
 export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPending = false }: DeleteAdminsDialogProps) {
   const { t } = useTranslation()
@@ -45,50 +46,47 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
   // The server enforces the same rules; options the current admin cannot use are not offered.
   const availableChoices = useMemo(() => {
     const choices: UsersChoice[] = []
-    if (hasScopeAll(currentAdmin, 'users', 'set_owner')) choices.push(AdminUsersAction.transfer)
-    if (hasPermission(currentAdmin, 'admins', 'update')) choices.push(AdminUsersAction.disable)
+    // The picker lists the admins, which needs its own permission.
+    if (hasScopeAll(currentAdmin, 'users', 'set_owner') && hasPermission(currentAdmin, 'admins', 'read_simple')) choices.push(AdminUsersAction.transfer)
     choices.push(AdminUsersAction.delete)
     return choices
   }, [currentAdmin])
+  const canDisable = hasScopeAll(currentAdmin, 'users', 'update')
 
   const [choice, setChoice] = useState<UsersChoice>(availableChoices[0])
   const [target, setTarget] = useState<AdminSimple | null>(null)
+  const [disableUsers, setDisableUsers] = useState(false)
   const [deleteConfirmed, setDeleteConfirmed] = useState(false)
 
   useEffect(() => {
     if (open) {
       setChoice(availableChoices[0])
       setTarget(null)
+      setDisableUsers(false)
       setDeleteConfirmed(false)
     }
   }, [open, availableChoices])
 
   const hasUsers = usersCount > 0
-  const canConfirm = !isPending && (!hasUsers || (choice === AdminUsersAction.transfer ? target !== null : choice === AdminUsersAction.delete ? deleteConfirmed : true))
+  const canConfirm = !isPending && (!hasUsers || (choice === AdminUsersAction.transfer ? target !== null : deleteConfirmed))
   const isDestructive = !hasUsers || choice === AdminUsersAction.delete
 
   const handleConfirm = () => {
     if (!canConfirm) return
     if (!hasUsers) {
       void onConfirm({ users_action: AdminUsersAction.keep })
-    } else if (choice === AdminUsersAction.transfer && target) {
-      void onConfirm({ users_action: AdminUsersAction.transfer, transfer_to: target.id })
-    } else {
-      void onConfirm({ users_action: choice })
+    } else if (choice === AdminUsersAction.delete) {
+      void onConfirm({ users_action: AdminUsersAction.delete })
+    } else if (target) {
+      void onConfirm({ users_action: AdminUsersAction.transfer, transfer_to: target.id, disable_users: disableUsers })
     }
   }
 
   const choiceLabels: Record<UsersChoice, { title: string; description: string }> = {
     transfer: {
-      title: t('admins.deleteUsers.transfer', { defaultValue: 'Transfer to another admin' }),
+      title: t('admins.deleteUsers.transfer', { defaultValue: 'Move to another admin' }),
       description: t('admins.deleteUsers.transferDescription', {
-        defaultValue: "Users keep working under the selected admin, and their used traffic is added to that admin's usage.",
-      }),
-    },
-    disable: {
-      title: t('admins.deleteUsers.disable', { defaultValue: 'Disable users' }),
-      description: t('admins.deleteUsers.disableDescription', {
-        defaultValue: 'Active and on-hold users are disabled and kept without an owner. You can remove them later from Settings → Cleanup.',
+        defaultValue: "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
       }),
     },
     delete: {
@@ -151,7 +149,7 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
                     </span>
                   </Label>
                   {option === AdminUsersAction.transfer && choice === AdminUsersAction.transfer && (
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-3">
                       <AdminFilterCombobox
                         value={target?.username ?? ''}
                         onValueChange={() => undefined}
@@ -160,6 +158,12 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
                         excludeIds={deletedIds}
                         placeholder={t('admins.deleteUsers.selectTarget', { defaultValue: 'Select an admin' })}
                       />
+                      {canDisable && (
+                        <Label htmlFor="delete-admin-users-disable" className="flex cursor-pointer items-center gap-2 text-xs font-normal">
+                          <Checkbox id="delete-admin-users-disable" checked={disableUsers} onCheckedChange={checked => setDisableUsers(checked === true)} />
+                          {t('admins.deleteUsers.alsoDisable', { defaultValue: 'Also disable these users' })}
+                        </Label>
+                      )}
                     </div>
                   )}
                   {option === AdminUsersAction.delete && choice === AdminUsersAction.delete && (

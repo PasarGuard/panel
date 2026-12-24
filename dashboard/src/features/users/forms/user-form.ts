@@ -1,10 +1,8 @@
-import { DEFAULT_SHADOWSOCKS_METHOD } from '@/constants/Proxies'
 import { z } from 'zod'
 
 const MAX_ON_HOLD_EXPIRE_DURATION_SECONDS = 2_147_483_647
 
 export const userDataLimitResetStrategyEnum = z.enum(['no_reset', 'day', 'week', 'month', 'year'])
-export const shadowsocksMethodsEnum = z.enum(['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-poly1305'])
 
 export const vMessSettingsSchema = z.object({
   id: z.string().uuid().optional(),
@@ -17,7 +15,6 @@ export const trojanSettingsSchema = z.object({
 })
 export const shadowsocksSettingsSchema = z.object({
   password: z.string().min(2).max(32).optional(),
-  method: shadowsocksMethodsEnum.optional(),
 })
 export const hysteriaSettingsSchema = z.object({
   auth: z.string().min(1).optional(),
@@ -143,7 +140,6 @@ export const getDefaultUserForm = async () => {
       },
       shadowsocks: {
         password: undefined,
-        method: DEFAULT_SHADOWSOCKS_METHOD,
       },
       wireguard: {
         private_key: undefined,

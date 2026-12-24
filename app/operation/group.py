@@ -103,18 +103,25 @@ class GroupOperation(BaseOperation):
         db_group = await self._get_group_with_access(db, group_id, admin)
         if modified_group.inbound_tags is not None:
             await self.check_inbound_tags(modified_group.inbound_tags)
+        name_before, access_before = db_group.name, (set(db_group.inbound_tags), db_group.is_disabled)
         db_group = await modify_group(db, db_group, modified_group)
 
-        users = await get_users(
-            db,
-            query=UserListQuery(group_ids=[db_group.id]),
-            load_admin_role=True,
-            load_usage_logs=False,
-            load_group_inbounds=True,
-        )
-        await self._sync_users_allocations(db, users)
+        # Only the inbounds and the disabled flag reach users and nodes, so a rename has nothing to sync.
+        # Saving without any change still sends the members again, for when an earlier update did not arrive.
+        access_changed = (set(db_group.inbound_tags), db_group.is_disabled) != access_before
+        users = []
+        if access_changed or db_group.name == name_before:
+            users = await get_users(
+                db,
+                query=UserListQuery(group_ids=[db_group.id]),
+                load_admin_role=True,
+                load_usage_logs=False,
+                load_group_inbounds=True,
+            )
+            await self._sync_users_allocations(db, users)
         await db.commit()
-        await sync_users(users)
+        if users:
+            await sync_users(users)
 
         group = GroupResponse.model_validate(db_group)
 

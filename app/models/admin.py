@@ -347,7 +347,6 @@ class AdminUsersAction(str, Enum):
 
     keep = "keep"  # users stay as they are, without an owner (the behavior before this option existed)
     transfer = "transfer"  # users move to another admin, with their traffic
-    disable = "disable"  # active and on_hold users are disabled, then kept without an owner
     delete = "delete"  # users are deleted
 
 
@@ -358,14 +357,17 @@ class AdminRemovalOptions(BaseModel):
     transfer_to: int | None = Field(
         default=None, description="ID of the admin that receives the users; required when users_action is transfer."
     )
+    disable_users: bool = Field(
+        default=False, description="Also disable the active and on_hold users that move; only with transfer."
+    )
 
     @model_validator(mode="after")
-    def validate_transfer_target(self):
+    def validate_transfer_options(self):
         if self.users_action == AdminUsersAction.transfer:
             if self.transfer_to is None:
                 raise ValueError("transfer_to is required when users_action is transfer")
-        elif self.transfer_to is not None:
-            raise ValueError("transfer_to is only allowed when users_action is transfer")
+        elif self.transfer_to is not None or self.disable_users:
+            raise ValueError("transfer_to and disable_users are only allowed when users_action is transfer")
         return self
 
 

@@ -1,13 +1,14 @@
-"""Deleting admins with a users_action: keep, transfer, disable or delete their users."""
+"""Deleting admins with a users_action: keep, move (and disable) or delete their users."""
 
 import asyncio
 
+import pytest
 from fastapi import status
 from sqlalchemy import select, update
 
 from app.db.models import Admin, AdminRole, AdminStatus, User, UserStatus
 from app.operation import admin as admin_operation, admin_sync
-from tests.api import TestSession, client
+from tests.api import IS_SQLITE, TestSession, client
 from tests.api.helpers import auth_headers, create_admin, create_user, strong_password, unique_name
 
 
@@ -180,22 +181,25 @@ def test_transfer_to_blocked_admin_removes_users_from_nodes(access_token, monkey
     _delete(access_token, target["id"])
 
 
-def test_delete_admin_disables_served_users(access_token, monkeypatch):
+def test_transfer_can_disable_the_users_too(access_token, monkeypatch):
     dispatched = _record_node_dispatch(monkeypatch)
-    admin, user_ids = _admin_with_users(access_token, count=3)
+    admin, user_ids = _admin_with_users(access_token, count=3, used_traffic=100)
     limited_user_id = user_ids[2]
     _set_user(limited_user_id, status=UserStatus.limited)
+    target = create_admin(access_token)
 
-    response = _delete(access_token, admin["id"], users_action="disable")
+    response = _delete(access_token, admin["id"], users_action="transfer", transfer_to=target["id"], disable_users=True)
 
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
     assert _users(user_ids) == {
-        user_ids[0]: (None, UserStatus.disabled),
-        user_ids[1]: (None, UserStatus.disabled),
-        limited_user_id: (None, UserStatus.limited),
+        user_ids[0]: (target["id"], UserStatus.disabled),
+        user_ids[1]: (target["id"], UserStatus.disabled),
+        limited_user_id: (target["id"], UserStatus.limited),
     }
+    assert _admin_row(target["id"]) == (300, AdminStatus.active)
     assert sorted(dispatched["remove"]) == sorted(user_ids[:2])
     _cleanup_users(access_token, user_ids)
+    _delete(access_token, target["id"])
 
 
 def test_delete_admin_deletes_users(access_token, monkeypatch):
@@ -256,6 +260,8 @@ def test_invalid_transfer_options_change_nothing(access_token):
     cases = [
         ({"users_action": "transfer"}, status.HTTP_400_BAD_REQUEST),
         ({"users_action": "delete", "transfer_to": 1}, status.HTTP_400_BAD_REQUEST),
+        ({"users_action": "delete", "disable_users": True}, status.HTTP_400_BAD_REQUEST),
+        ({"disable_users": True}, status.HTTP_400_BAD_REQUEST),
         ({"users_action": "transfer", "transfer_to": admin["id"]}, status.HTTP_400_BAD_REQUEST),
         ({"users_action": "transfer", "transfer_to": 987654321}, status.HTTP_404_NOT_FOUND),
     ]
@@ -268,8 +274,14 @@ def test_invalid_transfer_options_change_nothing(access_token):
     _delete(access_token, admin["id"], users_action="delete")
 
 
-def test_transfer_requires_set_owner_on_all_users(access_token):
-    role_id = _create_blocking_role(access_token, permissions={"admins": {"read": True, "delete": True}})
+@pytest.mark.parametrize(
+    ("users_permissions", "options"),
+    [({}, {}), ({"set_owner": {"scope": 2}}, {"disable_users": True})],
+    ids=["move", "move-and-disable"],
+)
+def test_transfer_requires_permissions_on_all_users(access_token, users_permissions, options):
+    permissions = {"admins": {"read": True, "delete": True}, "users": users_permissions}
+    role_id = _create_blocking_role(access_token, permissions=permissions)
     password = strong_password("RemoverAdmin")
     remover = create_admin(access_token, password=password, role_id=role_id)
     login = client.post(
@@ -279,13 +291,15 @@ def test_transfer_requires_set_owner_on_all_users(access_token):
     assert login.status_code == status.HTTP_200_OK
     remover_token = login.json()["access_token"]
     admin, user_ids = _admin_with_users(access_token, count=1)
+    # An admin may only delete admins that hold no more privileges than itself
+    _set_admin(admin["id"], role_id=role_id)
     target = create_admin(access_token)
 
-    transfer = _delete(remover_token, admin["id"], users_action="transfer", transfer_to=target["id"])
-    disable = _delete(remover_token, admin["id"], users_action="disable")
+    transfer = _delete(remover_token, admin["id"], users_action="transfer", transfer_to=target["id"], **options)
 
-    assert transfer.status_code == status.HTTP_403_FORBIDDEN
-    assert disable.status_code == status.HTTP_403_FORBIDDEN
+    assert transfer.status_code == status.HTTP_403_FORBIDDEN, transfer.text
+    denied = "users.update" if options else "users.set_owner"
+    assert transfer.json()["detail"] == f"Permission denied: {denied} (scope: all)"
     assert _users(user_ids) == {user_ids[0]: (admin["id"], UserStatus.active)}
 
     # Deleting the users only needs admins.delete, like DELETE /api/admin/by-id/{id}/users.
@@ -329,3 +343,52 @@ def test_set_owner_restores_users_of_blocked_admin_on_nodes(access_token, monkey
     _cleanup_users(access_token, user_ids)
     _delete(access_token, new_owner["id"])
     _delete(access_token, old_owner["id"])
+
+
+def _after_validation(monkeypatch, change) -> None:
+    """Run ``change`` in another session after the admins were validated and before they are locked."""
+    lock_admins = admin_operation.lock_admins
+
+    async def changed_then_locked(db, admin_ids):
+        await asyncio.to_thread(change)
+        return await lock_admins(db, admin_ids)
+
+    monkeypatch.setattr(admin_operation, "lock_admins", changed_then_locked)
+
+
+@pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")
+@pytest.mark.parametrize("users_action", ["transfer", "delete"])
+def test_user_that_arrives_after_validation_is_included(access_token, monkeypatch, users_action):
+    _record_node_dispatch(monkeypatch)
+    admin, user_ids = _admin_with_users(access_token, count=1)
+    target = create_admin(access_token)
+    late_user_id = create_user(access_token)["id"]
+    _after_validation(monkeypatch, lambda: _assign_users(admin["id"], [late_user_id]))
+
+    params = {"transfer_to": target["id"]} if users_action == "transfer" else {}
+    response = _delete(access_token, admin["id"], users_action=users_action, **params)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+    all_ids = [*user_ids, late_user_id]
+    owner = {user_id: (target["id"], UserStatus.active) for user_id in all_ids}
+    assert _users(all_ids) == (owner if users_action == "transfer" else {})
+    _cleanup_users(access_token, all_ids)
+    _delete(access_token, target["id"])
+
+
+@pytest.mark.skipif(IS_SQLITE, reason="SQLite allows one writer at a time")
+def test_transfer_sees_an_admin_disabled_after_validation(access_token, monkeypatch):
+    """The admin's users were just taken off the nodes, so they must come back under the new admin."""
+    dispatched = _record_node_dispatch(monkeypatch)
+    role_id = _create_blocking_role(access_token)
+    admin, user_ids = _admin_with_users(access_token, count=2)
+    _set_admin(admin["id"], role_id=role_id)
+    target = create_admin(access_token)
+    _after_validation(monkeypatch, lambda: _set_admin(admin["id"], status=AdminStatus.disabled))
+
+    response = _delete(access_token, admin["id"], users_action="transfer", transfer_to=target["id"])
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+    assert sorted(dispatched["sync"]) == sorted(user_ids)
+    _cleanup_users(access_token, user_ids)
+    _delete(access_token, target["id"])

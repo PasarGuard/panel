@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -848,14 +848,67 @@ def _cleanup_target_user_conditions(
     return conditions
 
 
-async def delete_users_by_ids(db: AsyncSession, user_ids: Sequence[int], chunk_size: int = 1000) -> None:
+NODE_SERVED_STATUSES = (UserStatus.active, UserStatus.on_hold)
+
+
+def _id_chunks(ids: Sequence[int], size: int = 1000) -> Iterator[Sequence[int]]:
+    for start in range(0, len(ids), size):
+        yield ids[start : start + size]
+
+
+async def delete_users_by_ids(db: AsyncSession, user_ids: Sequence[int]) -> None:
     """Delete users with their dependent rows and WireGuard allocations, in chunks. Does not commit."""
-    user_ids = list(user_ids)
-    for start in range(0, len(user_ids), chunk_size):
-        chunk = user_ids[start : start + chunk_size]
+    for chunk in _id_chunks(user_ids):
         await release_allocations_by_user_ids(db, chunk)
         await _delete_user_dependencies(db, chunk)
         await db.execute(delete(User).where(User.id.in_(chunk)))
+
+
+@dataclass
+class MovedUsers:
+    """Users that got a new owner, for the node dispatch that follows the commit."""
+
+    # By the admin that owned them before
+    ids_by_owner: dict[int | None, list[int]] = field(default_factory=dict)
+    # `id`/`proxy_settings` rows of the users that were disabled and that nodes may still serve
+    disabled: list[Row] = field(default_factory=list)
+    used_traffic: int = 0
+
+    @property
+    def count(self) -> int:
+        return sum(len(user_ids) for user_ids in self.ids_by_owner.values())
+
+
+async def move_users_to_admin(
+    db: AsyncSession, condition: ColumnElement[bool], admin_id: int, *, disable: bool = False
+) -> MovedUsers:
+    """Make an admin the owner of the matching users. Does not commit, and does not touch any admin's usage.
+
+    Lock the admin row first. The users are read with locks too: on MySQL a plain read shows the state from the
+    start of the transaction and could miss a user that was created since.
+    """
+    moved = MovedUsers()
+    rows = (
+        await db.execute(
+            select(User.id, User.admin_id, User.status, User.used_traffic)
+            .where(condition)
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    for row in rows:
+        moved.ids_by_owner.setdefault(row.admin_id, []).append(row.id)
+        moved.used_traffic += row.used_traffic or 0
+    served_ids = [row.id for row in rows if row.status in NODE_SERVED_STATUSES] if disable else []
+    for chunk in _id_chunks(served_ids):
+        served = User.id.in_(chunk)
+        moved.disabled += (await db.execute(select(User.id, User.proxy_settings).where(served))).all()
+        await db.execute(
+            update(User).where(served).values(status=UserStatus.disabled, last_status_change=datetime.now(UTC))
+        )
+    for chunk in _id_chunks([row.id for row in rows]):
+        await db.execute(update(User).where(User.id.in_(chunk)).values(admin_id=admin_id))
+    return moved
 
 
 async def remove_expired_users(
@@ -886,7 +939,7 @@ async def remove_expired_users(
     await delete_users_by_ids(db, [row.id for row in rows])
     await db.commit()
 
-    return usernames, [row for row in rows if row.status in (UserStatus.active, UserStatus.on_hold)]
+    return usernames, [row for row in rows if row.status in NODE_SERVED_STATUSES]
 
 
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:
@@ -1536,9 +1589,6 @@ async def bulk_reset_user_data_usage(
 
 def build_revoked_proxy_settings(db_user: User) -> dict:
     proxy_settings = ProxyTable()
-    proxy_settings.shadowsocks.method = db_user.proxy_settings.get("shadowsocks", {}).get(
-        "method", "chacha20-ietf-poly1305"
-    )
     proxy_settings.wireguard.peer_ips = db_user.proxy_settings.get("wireguard", {}).get("peer_ips", []) or []
     # Revoke rotates only the MTProto secret (left None here, assigned on the write path); keep the policy fields.
     mtproto = db_user.proxy_settings.get("mtproto")
@@ -1597,14 +1647,6 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
                 else None
             )
 
-        if db_user.next_plan.user_template.extra_settings:
-            proxy_settings = deepcopy(db_user.proxy_settings)
-            proxy_settings["shadowsocks"]["method"] = (
-                db_user.next_plan.user_template.extra_settings["method"]
-                if db_user.next_plan.user_template.extra_settings["method"]
-                else "chacha20-ietf-poly1305"
-            )
-            db_user.proxy_settings = proxy_settings
         db_user.data_limit_reset_strategy = db_user.next_plan.user_template.data_limit_reset_strategy
 
     await _reset_users_traffic_and_log(db, [db_user.id], clean_chart_data=clean_chart_data)
@@ -1654,9 +1696,16 @@ async def bulk_revoke_user_sub(
         )
 
     await db.commit()
-    for user in users:
-        await refresh_and_load_user(db, user, load_admin_role=True)
-    return users
+    # One reload for all users (with the node-sync relations), without materializing their reset history
+    return await get_users_by_ids(
+        db,
+        [user.id for user in users],
+        load_admin_role=True,
+        load_group_inbounds=True,
+        load_usage_logs=False,
+        load_lifetime_used_traffic=True,
+        populate_existing=True,
+    )
 
 
 @asynccontextmanager
@@ -1869,7 +1918,15 @@ async def autodelete_expired_users(
         locked_query = (
             select(User)
             .where(User.id.in_(candidate_ids), *eligibility_conditions)
-            .options(joinedload(User.admin))
+            # Load what the notifications read in a few batched statements, not per user. Separate statements keep
+            # the locking read at one row per user (no collection joins)
+            .options(
+                joinedload(User.admin),
+                selectinload(User.next_plan),
+                # only the total is read, so the reset history itself is not loaded
+                with_expression(User._reseted_usage_query, _user_reset_traffic_subquery()),
+                selectinload(User.groups),
+            )
             .order_by(User.id)
             .with_for_update(of=User, skip_locked=True)
         )
@@ -1885,7 +1942,6 @@ async def autodelete_expired_users(
             continue
 
         for user in expired_users:
-            await load_user_attrs(user)
             result.append(UserNotificationResponse.model_validate(user))
 
         await remove_users(db, expired_users)

@@ -30,10 +30,7 @@ class User:
 
         def model_dump_json(self):
             shadowsocks = getattr(self, "shadowsocks", None)
-            return (
-                f"{self.wireguard.model_dump_json()}:{getattr(shadowsocks, 'method', '')}:"
-                f"{getattr(shadowsocks, 'password', '')}"
-            )
+            return f"{self.wireguard.model_dump_json()}:{getattr(shadowsocks, 'password', '')}"
 
     proxy_settings = Proxy()
 
@@ -57,7 +54,6 @@ def test_links_cache_key_changes_when_shadowsocks_settings_change():
     user = User()
 
     class Shadowsocks:
-        method = "chacha20-ietf-poly1305"
         password = "password-a"
 
     user.proxy_settings.shadowsocks = Shadowsocks()
@@ -94,7 +90,7 @@ def test_cache_generation_invalidation_changes_keys():
     assert first != second
 
 
-async def test_last_waiter_disconnect_cleans_completed_render():
+async def test_last_waiter_disconnect_keeps_the_completed_render():
     from app.subscription.config_cache import _inflight
 
     started = asyncio.Event()
@@ -115,7 +111,7 @@ async def test_last_waiter_disconnect_cleans_completed_render():
     release.set()
     await render_task
     assert key not in _inflight
-    assert get_sub_config(key) is None
+    assert get_sub_config(key) == b"config"
 
 
 async def test_invalidation_during_render_does_not_restore_stale_result():

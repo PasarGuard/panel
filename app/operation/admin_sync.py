@@ -5,6 +5,7 @@ from app.db import AsyncSession, GetDB
 from app.db.crud.admin import get_active_to_limited_admins, update_admin_status
 from app.db.crud.admin_role import get_role
 from app.db.crud.user import (
+    MovedUsers,
     get_admin_users_for_node_sync,
     get_role_users_for_node_sync,
     get_users_for_node_sync_by_ids,
@@ -91,35 +92,26 @@ async def limit_admin_if_exceeded(db: AsyncSession, admin: Admin) -> bool:
     return True
 
 
-async def sync_transferred_users(
-    db: AsyncSession,
-    target: Admin,
-    target_was_blocked: bool,
-    sources_blocked: dict[int, bool],
-    transferred_user_ids: dict[int, list[int]],
-) -> int:
-    """Bring nodes in line after users moved to `target`, whose usage now includes their traffic.
+async def sync_moved_users(
+    db: AsyncSession, target: Admin, moved: MovedUsers, blocked_before: dict[int | None, bool]
+) -> None:
+    """Bring nodes in line after users moved to ``target``. Call it once the move is committed.
 
-    Call after the transfer is committed, with the block states the admins had before it.
+    ``blocked_before`` says for each admin whether its status and role policy kept its users off the nodes; users
+    without an admin were served.
     """
+    await sync_remove_users(moved.disabled)
     await db.refresh(target)
     await limit_admin_if_exceeded(db, target)
-    target_is_blocked = await admin_users_sync_blocked(target)
+    is_blocked = await admin_users_sync_blocked(target)
 
-    if target_is_blocked != target_was_blocked:
+    was_blocked = blocked_before.get(target.id, False)
+    if is_blocked != was_blocked:
         # The target crossed its limit: its policy now applies to all of its users, the moved ones included.
-        return await sync_admin_users_for_block_transition(db, target, target_was_blocked)
-
-    synced_count = 0
-    for was_blocked in (True, False):
-        user_ids = [
-            user_id
-            for source_id, ids in transferred_user_ids.items()
-            if sources_blocked.get(source_id, False) == was_blocked
-            for user_id in ids
-        ]
-        synced_count += await sync_users_for_owner_change(db, user_ids, was_blocked, target_is_blocked)
-    return synced_count
+        await sync_admin_users_for_block_transition(db, target, was_blocked)
+        return
+    for owner_id, user_ids in moved.ids_by_owner.items():
+        await sync_users_for_owner_change(db, user_ids, blocked_before.get(owner_id, False), is_blocked)
 
 
 async def sync_role_users_for_block_transition(
