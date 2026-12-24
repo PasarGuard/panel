@@ -77,8 +77,8 @@ def test_notification_dedup_is_closed_on_shutdown_for_every_role(monkeypatch, ro
     monkeypatch.setattr(app_factory, "_register_nats_handlers", lambda *_, **__: None)
     monkeypatch.setattr(app_factory, "_register_scheduler_hooks", lambda: None)
     monkeypatch.setattr(app_factory, "_register_jobs", lambda: None)
-    monkeypatch.setattr(app_factory, "on_startup", lambda func: func)
-    monkeypatch.setattr(app_factory, "on_shutdown", shutdown.append)
+    monkeypatch.setattr(app_factory, "on_startup", lambda func, **_: func)
+    monkeypatch.setattr(app_factory, "on_shutdown", lambda func, **_: shutdown.append(func))
     monkeypatch.setattr(dashboard, "setup_dashboard", lambda *_: None)
 
     with warnings.catch_warnings():
