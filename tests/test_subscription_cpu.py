@@ -174,6 +174,8 @@ async def test_render_started_before_a_settings_change_is_not_cached(monkeypatch
     )
     monkeypatch.setattr("app.subscription.share.process_inbounds_and_tags", AsyncMock(return_value="old config"))
 
+    # WireGuard keys change with every clear, so check the key of the started request too
+    old_key = config_cache.make_sub_config_key(user, config_format, False, False)
     request = asyncio.create_task(generate_subscription(user, config_format, False))
     await rendering.wait()
     config_cache.clear_sub_config_cache()
@@ -182,6 +184,7 @@ async def test_render_started_before_a_settings_change_is_not_cached(monkeypatch
     assert await request == "old config"
     key = config_cache.make_sub_config_key(user, config_format, False, False)
     assert config_cache.get_sub_config(key) is None
+    assert config_cache.get_sub_config(old_key) is None
 
 
 @pytest.mark.asyncio
