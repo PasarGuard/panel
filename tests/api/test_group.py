@@ -57,11 +57,17 @@ def test_group_update(access_token):
 
 @pytest.mark.parametrize(
     ("change", "syncs"),
-    [({}, False), ({"is_disabled": True}, True), ({"inbound_tags": "fewer"}, True), ({"inbound_tags": None}, False)],
-    ids=["name", "disabled", "inbounds", "name-without-inbounds"],
+    [
+        ({}, False),
+        ({"inbound_tags": None}, False),
+        ({"is_disabled": True}, True),
+        ({"inbound_tags": "fewer"}, True),
+        ({"name": "unchanged"}, True),
+    ],
+    ids=["name", "name-without-inbounds", "disabled", "inbounds", "nothing"],
 )
-def test_group_edit_syncs_members_only_when_their_access_changes(access_token, monkeypatch, change, syncs):
-    """A rename must not reload every member and send them to the nodes again."""
+def test_group_rename_does_not_sync_the_members(access_token, monkeypatch, change, syncs):
+    """Every other edit, also saving without a change, still sends the members to the nodes."""
     core = create_core(access_token)
     tags = get_inbounds(access_token)[:2]
     group = create_group(access_token, inbound_tags=tags)
@@ -71,6 +77,9 @@ def test_group_edit_syncs_members_only_when_their_access_changes(access_token, m
     if change.get("inbound_tags") == "fewer":
         change = {"inbound_tags": tags[:1]}
     name = unique_name("renamed")
+    if "name" in change:
+        name = group["name"]
+        change = {}
     try:
         response = client.put(
             f"/api/group/{group['id']}",
