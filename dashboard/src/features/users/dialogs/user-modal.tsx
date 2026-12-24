@@ -44,6 +44,7 @@ import { parseDateInput } from '@/utils/dateTimeParsing'
 import { bytesToFormGigabytes, formatBytes, formGigabytesToBytes, gbToBytes } from '@/utils/formatByte'
 import { invalidateUserMetricsQueries, upsertUserInUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
+import { resetStrategyForSubmit } from '@/utils/resetStrategy'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
 import { useQueryClient } from '@tanstack/react-query'
@@ -1071,7 +1072,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
           ...preparedValues,
           data_limit: formGigabytesToBytes(normalizedDataLimitGb, editingUser ? editingUserData?.data_limit : undefined),
           hwid_limit: preparedValues.hwid_limit == null ? null : Number.isFinite(Number(preparedValues.hwid_limit)) ? Math.round(Number(preparedValues.hwid_limit)) : null,
-          data_limit_reset_strategy: canUseResetStrategy && hasDataLimit ? preparedValues.data_limit_reset_strategy : 'no_reset',
+          data_limit_reset_strategy: resetStrategyForSubmit(preparedValues.data_limit_reset_strategy, { allowed: canUseResetStrategy, editing: editingUser, hasDataLimit }),
           expire: preparedValues.expire,
           ...(hasProxySettings ? { proxy_settings: cleanedProxySettings } : {}),
         }
