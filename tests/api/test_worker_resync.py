@@ -20,6 +20,10 @@ from tests.api.helpers import auth_headers, create_core, delete_core, get_inboun
 from tests.api.sample_data import XRAY_CONFIG
 
 
+def _host(manager, host_id):
+    return asyncio.run(manager._snapshot_state()).get(host_id)
+
+
 @pytest.fixture
 def fast_router(monkeypatch: pytest.MonkeyPatch):
     # Only what a test registers takes part in the resync
@@ -81,13 +85,13 @@ def test_reconnect_serves_hosts_changed_and_deleted_during_the_outage(access_tok
 
         new_remark = unique_name("changed")
         asyncio.run(_change_behind_the_managers_back(kept_id, new_remark, dropped_id))
-        assert asyncio.run(host_manager.get_host(kept_id))["remark"] != new_remark
-        assert asyncio.run(host_manager.get_host(dropped_id)) is not None
+        assert _host(host_manager, kept_id).remark != new_remark
+        assert _host(host_manager, dropped_id) is not None
 
         asyncio.run(_reconnect())
 
-        assert asyncio.run(host_manager.get_host(kept_id))["remark"] == new_remark
-        assert asyncio.run(host_manager.get_host(dropped_id)) is None
+        assert _host(host_manager, kept_id).remark == new_remark
+        assert _host(host_manager, dropped_id) is None
         assert dropped_id not in asyncio.run(host_manager.get_hosts())
     finally:
         for host_id in host_ids:
@@ -159,7 +163,7 @@ def test_reconnect_does_not_overwrite_a_newer_kv_snapshot(access_token, fast_rou
 
         # The newer snapshot is not replaced by the stale read; the database is read again instead
         assert worker._kv.remark(host_id) == "renamed elsewhere"
-        assert asyncio.run(worker.get_host(host_id))["remark"] == "renamed elsewhere"
+        assert _host(worker, host_id).remark == "renamed elsewhere"
         assert len(reads) == 2
     finally:
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
@@ -175,7 +179,7 @@ def test_reconnect_writes_the_kv_snapshot_when_nothing_changed_meanwhile(access_
     try:
         asyncio.run(_reconnect())
 
-        assert worker._kv.remark(host_id) == asyncio.run(worker.get_host(host_id))["remark"]
+        assert worker._kv.remark(host_id) == _host(worker, host_id).remark
     finally:
         client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
         delete_core(access_token, core["id"])
