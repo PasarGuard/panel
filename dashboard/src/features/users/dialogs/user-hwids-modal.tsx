@@ -2,12 +2,12 @@ import { CopyButton } from '@/components/common/copy-button'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import useDirDetection from '@/hooks/use-dir-detection'
-import { getGetUserHwidsQueryKey, useDeleteUserHwid, useGetUserHwids, useResetUserHwids, type UserHWIDResponse } from '@/service/api'
+import { getGetUserHwidsQueryKey, getGetUsersQueryKey, useDeleteUserHwid, useGetUserHwids, useResetUserHwids, type UserHWIDResponse } from '@/service/api'
 import { dateUtils } from '@/utils/dateFormatter'
 import { useQueryClient } from '@tanstack/react-query'
 import { Fingerprint, Laptop, RefreshCw, Smartphone, Trash2 } from 'lucide-react'
@@ -49,7 +49,7 @@ export function UserHwidsModal({ isOpen, onOpenChange, userId, username }: UserH
     },
   })
 
-  const invalidateHwids = () => queryClient.invalidateQueries({ queryKey })
+  const invalidateHwids = () => Promise.all([queryClient.invalidateQueries({ queryKey }), queryClient.invalidateQueries({ queryKey: getGetUsersQueryKey() })])
 
   const deleteMutation = useDeleteUserHwid({
     mutation: {
@@ -190,11 +190,11 @@ export function UserHwidsModal({ isOpen, onOpenChange, userId, username }: UserH
           </ScrollArea>
         </div>
 
-        <div className="flex justify-end border-t pt-3">
+        <DialogFooter className="lg:border-t lg:pt-3">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t('close', { defaultValue: 'Close' })}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
 
       <AlertDialog open={!!hwidToDelete} onOpenChange={open => !open && setHwidToDelete(null)}>

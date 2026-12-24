@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Iterable
 from typing import Any
@@ -7,8 +8,10 @@ from uuid import uuid4
 
 from fastapi import status
 
+from app.db.crud.hwid import register_user_hwid, reset_user_hwids
+from app.db.models import User
 from config import nats_settings, runtime_settings
-from tests.api import client
+from tests.api import TestSession, client
 from tests.api.sample_data import XRAY_CONFIG
 
 _WAIT_FOR_INBOUNDS = runtime_settings.role.requires_nats and nats_settings.enabled
@@ -52,7 +55,17 @@ def create_admin(
 
 
 def delete_admin(access_token: str, username: str) -> None:
-    response = client.delete(f"/api/admin/{username}", headers=auth_headers(access_token))
+    admin_lookup = client.get(
+        "/api/admins",
+        headers=auth_headers(access_token),
+        params={"username": username},
+    )
+    assert admin_lookup.status_code == status.HTTP_200_OK
+    admins = admin_lookup.json()["admins"]
+    admin = next((item for item in admins if item["username"] == username), None)
+    assert admin is not None
+
+    response = client.delete(f"/api/admin/{admin['id']}", headers=auth_headers(access_token))
     assert response.status_code == status.HTTP_204_NO_CONTENT
 
 
@@ -70,11 +83,25 @@ def create_core(
         "name": name or unique_name("core"),
         "type": type,
         "exclude_inbound_tags": list(exclude or []),
-        "fallbacks_inbound_tags": list(fallbacks or ([] if type == "wg" else ["fallback-A", "fallback-B"])),
+        "fallbacks_inbound_tags": list(
+            fallbacks or ([] if type in {"wg", "mtproto"} else ["fallback-A", "fallback-B"])
+        ),
     }
     response = client.post("/api/core", headers=auth_headers(access_token), json=payload)
     assert response.status_code == status.HTTP_201_CREATED
     return response.json()
+
+
+def create_mtproto_core(
+    access_token: str, *, tag: str | None = None, config: dict | None = None, name: str | None = None
+) -> dict:
+    config = config or {
+        "inbound_tag": tag or unique_name("mtp"),
+        "general": {"modes": {"classic": False, "secure": False, "tls": True}},
+        "server": {"port": 443},
+        "censorship": {"tls_domain": "www.example.org"},
+    }
+    return create_core(access_token, name=name, config=config, type="mtproto", fallbacks=[])
 
 
 def delete_core(access_token: str, core_id: int) -> None:
@@ -163,7 +190,7 @@ def create_hosts_for_inbounds(access_token: str, *, address: list[str] | None = 
             "inbound_tag": inbound["tag"],
             "priority": idx + 1,
         }
-        if inbound["protocol"] != "wireguard":
+        if inbound["protocol"] not in {"wireguard", "mtproto"}:
             payload["sni"] = [f"test_host_{idx}.example.com"]
         response = client.post("/api/host", headers=auth_headers(access_token), json=payload)
         assert response.status_code == status.HTTP_201_CREATED
@@ -213,7 +240,17 @@ def create_user(
 
 
 def delete_user(access_token: str, username: str) -> None:
-    response = client.delete(f"/api/user/{username}", headers=auth_headers(access_token))
+    user_lookup = client.get(
+        "/api/users",
+        headers=auth_headers(access_token),
+        params={"username": username},
+    )
+    assert user_lookup.status_code == status.HTTP_200_OK
+    users = user_lookup.json()["users"]
+    user = next((item for item in users if item["username"] == username), None)
+    assert user is not None
+
+    response = client.delete(f"/api/user/{user['id']}", headers=auth_headers(access_token))
     assert response.status_code == status.HTTP_204_NO_CONTENT
 
 
@@ -230,6 +267,7 @@ def create_user_template(
     username_prefix: str | None = None,
     username_suffix: str | None = None,
     hwid_limit: int | None = None,
+    on_hold_timeout: int | None = None,
 ) -> dict:
     payload = {
         "name": name or unique_name("user_template"),
@@ -247,9 +285,52 @@ def create_user_template(
         payload["username_suffix"] = username_suffix
     if hwid_limit is not None:
         payload["hwid_limit"] = hwid_limit
+    if on_hold_timeout is not None:
+        payload["on_hold_timeout"] = on_hold_timeout
     response = client.post("/api/user_template", headers=auth_headers(access_token), json=payload)
     assert response.status_code == status.HTTP_201_CREATED
     return response.json()
+
+
+def set_user_hwids(user_id: int, count: int) -> None:
+    """Give the user exactly `count` registered devices, written directly to the database."""
+
+    async def _register() -> None:
+        async with TestSession() as session:
+            # SQLite keeps a deleted user's devices and can reuse its id, so start from none
+            await reset_user_hwids(session, user_id)
+            for index in range(count):
+                await register_user_hwid(session, user_id, f"device-{index}")
+            await session.commit()
+
+    asyncio.run(_register())
+
+
+def strip_mtproto_settings(user_id: int) -> None:
+    """Remove the stored `mtproto` settings of a user, written directly to the database."""
+
+    async def _strip() -> None:
+        async with TestSession() as session:
+            db_user = await session.get(User, user_id)
+            assert db_user is not None
+            db_user.proxy_settings = {key: value for key, value in db_user.proxy_settings.items() if key != "mtproto"}
+            await session.commit()
+
+    asyncio.run(_strip())
+
+
+def store_mtproto_secret(user_id: int, secret: str) -> None:
+    """Store a raw `mtproto.secret` for a user directly in the database, bypassing the write paths."""
+
+    async def _store() -> None:
+        async with TestSession() as session:
+            db_user = await session.get(User, user_id)
+            assert db_user is not None
+            mtproto = dict(db_user.proxy_settings.get("mtproto") or {})
+            db_user.proxy_settings = {**db_user.proxy_settings, "mtproto": {**mtproto, "secret": secret}}
+            await session.commit()
+
+    asyncio.run(_store())
 
 
 def delete_user_template(access_token: str, template_id: int) -> None:

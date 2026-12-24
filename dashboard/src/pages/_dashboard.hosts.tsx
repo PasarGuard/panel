@@ -1,8 +1,8 @@
 import MainSection from '@/features/hosts/components/hosts-list'
-import { type HostFormValues } from '@/features/hosts/forms/host-form'
+import { mapHostTransportSettingsForApi, type HostFormValues } from '@/features/hosts/forms/host-form'
 import PageHeader from '@/components/layout/page-header'
 import { Separator } from '@/components/ui/separator'
-import { BaseHost, createHost, CreateHost, getHosts, modifyHost, MultiplexProtocol, ProxyHostALPN, ProxyHostFingerprint, Xudp } from '@/service/api'
+import { BaseHost, createHost, CreateHost, getGetHostsQueryKey, getHosts, modifyHost, MultiplexProtocol, ProxyHostALPN, ProxyHostFingerprint, Xudp } from '@/service/api'
 import { useAdmin } from '@/hooks/use-admin'
 import { hasPermission } from '@/utils/rbac'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -19,7 +19,7 @@ export default function HostsPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [editingHost, setEditingHost] = useState<BaseHost | null>(null)
   const { data, refetch, isFetching } = useQuery({
-    queryKey: ['getGetHostsQueryKey'],
+    queryKey: getGetHostsQueryKey(),
     queryFn: () => getHosts(),
   })
   const { t } = useTranslation()
@@ -60,7 +60,7 @@ export default function HostsPage() {
         formData.mux_settings &&
         (!formData.mux_settings.sing_box?.protocol || formData.mux_settings.sing_box.protocol === 'none') &&
         (!formData.mux_settings.clash?.protocol || formData.mux_settings.clash.protocol === 'none') &&
-        !formData.mux_settings.xray?.concurrency
+        !formData.mux_settings.xray?.enabled
 
       // If creating a new host, set priority to max+1 (or 0 if no hosts exist yet)
       let priority = formData.priority
@@ -107,22 +107,7 @@ export default function HostsPage() {
         pinned_peer_cert_sha256: formData.pinned_peer_cert_sha256 || undefined,
         verify_peer_cert_by_name: formData.verify_peer_cert_by_name && formData.verify_peer_cert_by_name.length > 0 ? formData.verify_peer_cert_by_name : undefined,
         vless_route: formData.vless_route || undefined,
-        transport_settings: formData.transport_settings
-          ? {
-              ...formData.transport_settings,
-              xhttp_settings: formData.transport_settings.xhttp_settings
-                ? {
-                    ...formData.transport_settings.xhttp_settings,
-                    xmux: formData.transport_settings.xhttp_settings.xmux
-                      ? {
-                          ...formData.transport_settings.xhttp_settings.xmux,
-                          h_keep_alive_period: formData.transport_settings.xhttp_settings.xmux.h_keep_alive_period || undefined,
-                        }
-                      : undefined,
-                  }
-                : undefined,
-            }
-          : undefined,
+        transport_settings: mapHostTransportSettingsForApi(formData.transport_settings),
         mux_settings: allProtocolsNone
           ? undefined
           : formData.mux_settings
@@ -155,22 +140,16 @@ export default function HostsPage() {
                 xray: formData.mux_settings.xray
                   ? {
                       enabled: formData.mux_settings.xray.enabled || false,
-                      concurrency: formData.mux_settings.xray.concurrency || undefined,
-                      xudp_concurrency: formData.mux_settings.xray.xudp_concurrency || undefined,
+                      maxInnerConns: formData.mux_settings.xray.maxInnerConns ?? undefined,
+                      xudpMaxInnerConns: formData.mux_settings.xray.xudpMaxInnerConns ?? undefined,
+                      maxReuseTimes: formData.mux_settings.xray.maxReuseTimes ?? undefined,
+                      xudpMaxReuseTimes: formData.mux_settings.xray.xudpMaxReuseTimes ?? undefined,
                       xudp_proxy_udp_443: formData.mux_settings.xray.xudp_proxy_443 === 'none' ? undefined : (formData.mux_settings.xray.xudp_proxy_443 as Xudp),
                     }
                   : undefined,
               }
             : undefined,
         fragment_settings: (() => {
-          const xraySettings = formData.fragment_settings?.xray
-            ? {
-                packets: formData.fragment_settings.xray.packets || '',
-                length: formData.fragment_settings.xray.length || '',
-                interval: formData.fragment_settings.xray.interval || '',
-              }
-            : undefined
-
           const singboxSettings = formData.fragment_settings?.sing_box?.fragment
             ? {
                 fragment: formData.fragment_settings.sing_box.fragment,
@@ -179,35 +158,22 @@ export default function HostsPage() {
               }
             : undefined
 
-          if (xraySettings || singboxSettings) {
+          if (singboxSettings) {
             return {
-              xray: xraySettings,
               sing_box: singboxSettings,
             }
           }
           return undefined
         })(),
-        noise_settings: formData.noise_settings?.xray
-          ? {
-              xray: formData.noise_settings.xray.map(noise => ({
-                type: noise.type,
-                packet: noise.packet,
-                delay: noise.delay,
-                apply_to: noise.apply_to,
-              })),
-            }
-          : undefined,
       }
 
       if (editingHost?.id) {
-        // This is an edit operation
         await modifyHost(editingHost.id, hostData)
-        return { status: 200 }
       } else {
-        // This is a new host
         await createHost(hostData)
-        return { status: 200 }
       }
+      await queryClient.invalidateQueries({ queryKey: getGetHostsQueryKey() })
+      return { status: 200 }
     } catch (error: any) {
       console.error('Error submitting host:', error)
       console.error('Error response:', error?.response)
@@ -252,11 +218,6 @@ export default function HostsPage() {
       const toastMessage = errorField ? `${errorField}: ${errorMessage}` : errorMessage
       toast.error(toastMessage)
       return { status: 500 }
-    } finally {
-      // Refresh the hosts data
-      queryClient.invalidateQueries({
-        queryKey: ['/api/hosts'],
-      })
     }
   }
 

@@ -1,4 +1,4 @@
-import { UserResponse, UserStatus } from '@/service/api'
+import { UserListItem, UserStatus } from '@/service/api'
 import type { ColumnDef, Row, Table } from '@tanstack/react-table'
 import { ChevronDown } from 'lucide-react'
 import ActionButtons from './action-buttons'
@@ -11,6 +11,8 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import { dateUtils } from '@/utils/dateFormatter'
 import dayjs from '@/lib/dayjs'
 import { Checkbox } from '@/components/ui/checkbox'
+import { UserFieldValue } from './user-field-value'
+import { USER_FIELDS, type UserFieldId } from './user-view-preferences'
 
 export const setupColumns = ({
   t,
@@ -20,6 +22,8 @@ export const setupColumns = ({
   dir,
   showCreatedBy,
   showSelectionCheckbox,
+  allowedFields,
+  groupNames,
 }: {
   t: (key: string) => string
   handleSort: (column: string, fromDropdown?: boolean) => void
@@ -28,7 +32,9 @@ export const setupColumns = ({
   dir: string
   showCreatedBy: boolean
   showSelectionCheckbox: boolean
-}): ColumnDef<UserResponse>[] => [
+  allowedFields: UserFieldId[]
+  groupNames: ReadonlyMap<number, string>
+}): ColumnDef<UserListItem>[] => [
   ...(showSelectionCheckbox
     ? (() => {
         const selectionCheckboxClassName =
@@ -40,7 +46,7 @@ export const setupColumns = ({
         return [
           {
             id: 'select',
-            header: ({ table }: { table: Table<UserResponse> }) => (
+            header: ({ table }: { table: Table<UserListItem> }) => (
               <div className="flex h-5 items-center justify-center">
                 <Checkbox
                   aria-label={t('selectAll')}
@@ -53,7 +59,7 @@ export const setupColumns = ({
                 />
               </div>
             ),
-            cell: ({ row }: { row: Row<UserResponse> }) => (
+            cell: ({ row }: { row: Row<UserListItem> }) => (
               <div className="flex h-5 items-center justify-center">
                 <Checkbox
                   aria-label={t('select')}
@@ -85,7 +91,7 @@ export const setupColumns = ({
         )}
       </button>
     ),
-    cell: ({ row }: { row: Row<UserResponse> }) => {
+    cell: ({ row }: { row: Row<UserListItem> }) => {
       const onlineAt = row.original.online_at
 
       const getOnlineTimeText = () => {
@@ -187,8 +193,8 @@ export const setupColumns = ({
         </div>
       </div>
     ),
-    cell: ({ row }: { row: Row<UserResponse> }) => {
-      const status: UserResponse['status'] = row.getValue('status')
+    cell: ({ row }: { row: Row<UserListItem> }) => {
+      const status: UserListItem['status'] = row.getValue('status')
       const expire = row.original.expire
       return (
         <div className="flex flex-col gap-y-2 py-1">
@@ -210,6 +216,18 @@ export const setupColumns = ({
       return rowA.original.used_traffic - rowB.original.used_traffic
     },
   },
+  ...USER_FIELDS.filter(field => allowedFields.includes(field.id)).map((field): ColumnDef<UserListItem> => ({
+    id: field.id,
+    header: () => field.sort ? <button className="flex items-center gap-1 py-3 normal-case" onClick={() => handleSort(field.sort)}>
+      {t(`usersView.fields.${field.id}`)}
+      {filters.sort.replace(/^-/, '') === field.sort && <ChevronDown className={`h-3.5 w-3.5 ${filters.sort === field.sort ? 'rotate-180' : ''}`} />}
+    </button> : <span className="normal-case">{t(`usersView.fields.${field.id}`)}</span>,
+    cell: ({ row }) => (
+      <div className="max-w-64 truncate">
+        <UserFieldValue user={row.original} field={field.id} groupNames={groupNames} />
+      </div>
+    ),
+  })),
   {
     id: 'details',
     header: () => {
@@ -226,7 +244,7 @@ export const setupColumns = ({
         </button>
       )
     },
-    cell: ({ row }: { row: Row<UserResponse> }) => (
+    cell: ({ row }: { row: Row<UserListItem> }) => (
       <div className="flex items-center justify-between gap-1 py-1">
         <UsageSliderCompact total={row.original.data_limit} used={row.original.used_traffic} totalUsedTraffic={row.original.lifetime_used_traffic} status={row.original.status} />
         <div className="hidden w-[215px] px-2 py-1 md:block">

@@ -4,7 +4,7 @@ from datetime import UTC, datetime as dt, timedelta as td
 from fastapi import status
 from sqlalchemy import select
 
-from app.db.models import User
+from app.db.models import Admin, User
 from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 from tests.api import TestSession, client
 from tests.api.helpers import (
@@ -43,6 +43,24 @@ def set_user_used_traffic(username: str, used_traffic: int) -> None:
             await session.commit()
 
     asyncio.run(_set_usage())
+
+
+def set_admin_used_traffic(username: str, used_traffic: int) -> None:
+    async def _set_usage():
+        async with TestSession() as session:
+            db_admin = (await session.execute(select(Admin).where(Admin.username == username))).scalar_one()
+            db_admin.used_traffic = used_traffic
+            await session.commit()
+
+    asyncio.run(_set_usage())
+
+
+def get_admin_used_traffic(username: str) -> int:
+    async def _get_usage():
+        async with TestSession() as session:
+            return (await session.execute(select(Admin.used_traffic).where(Admin.username == username))).scalar_one()
+
+    return asyncio.run(_get_usage())
 
 
 def set_user_wireguard_keys(username: str, private_key: str, public_key: str) -> None:
@@ -86,7 +104,7 @@ def test_add_groups_to_users(access_token):
 
         assert response.status_code == status.HTTP_200_OK
         for user in users:
-            response = client.get(f"/api/user/{user['username']}", headers={"Authorization": f"Bearer {access_token}"})
+            response = client.get(f"/api/user/{user['id']}", headers={"Authorization": f"Bearer {access_token}"})
             assert set(response.json()["group_ids"]) == set(group_ids)
     finally:
         cleanup(access_token, core, groups, users)
@@ -140,7 +158,7 @@ def test_bulk_add_wireguard_group_allocates_existing_user_peer_ips(access_token)
         allocated_peer_ips = []
         for user in users:
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
@@ -180,7 +198,7 @@ def test_remove_groups_from_users(access_token):
 
         assert response.status_code == status.HTTP_200_OK
         for user in users:
-            response = client.get(f"/api/user/{user['username']}", headers={"Authorization": f"Bearer {access_token}"})
+            response = client.get(f"/api/user/{user['id']}", headers={"Authorization": f"Bearer {access_token}"})
             assert set(response.json()["group_ids"]) == {group_ids[1]}
     finally:
         cleanup(access_token, core, groups, users)
@@ -225,12 +243,12 @@ def test_update_users_expire(access_token):
         create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("user_expire2")}),
     ]
     client.put(
-        f"/api/user/{users[0]['username']}",
+        f"/api/user/{users[0]['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": "2025-01-01T00:00:00+00:00"},
     )
     client.put(
-        f"/api/user/{users[1]['username']}",
+        f"/api/user/{users[1]['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": "2026-01-01T00:00:00+00:00"},
     )
@@ -261,33 +279,6 @@ def test_update_users_expire(access_token):
         cleanup(access_token, core, groups, users)
 
 
-def test_update_users_proxy_settings(access_token):
-    """Test bulk updating user proxy settings."""
-    core, groups = setup_groups(access_token, 1)
-    users = [
-        create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("user_proxy1")}),
-        create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("user_proxy2")}),
-    ]
-    try:
-        response = client.post(
-            "/api/users/bulk/proxy_settings",
-            headers={"Authorization": f"Bearer {access_token}"},
-            json={"method": "xchacha20-poly1305"},
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        response = client.get("/api/users", headers={"Authorization": f"Bearer {access_token}"})
-        listed = {
-            u["username"]: u
-            for u in response.json()["users"]
-            if u["username"] in {users[0]["username"], users[1]["username"]}
-        }
-        assert listed[users[0]["username"]]["proxy_settings"]["shadowsocks"]["method"] == "xchacha20-poly1305"
-        assert listed[users[1]["username"]]["proxy_settings"]["shadowsocks"]["method"] == "xchacha20-poly1305"
-    finally:
-        cleanup(access_token, core, groups, users)
-
-
 def test_bulk_expire_with_range(access_token):
     # Setup
     core = create_core(access_token)
@@ -307,12 +298,12 @@ def test_bulk_expire_with_range(access_token):
     # Manually set them to expired status by setting expire date in the past
     # Note: the API might return slightly different formatted strings, so we use isoformat
     client.put(
-        f"/api/user/{user1['username']}",
+        f"/api/user/{user1['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": expire1.isoformat()},
     )
     client.put(
-        f"/api/user/{user2['username']}",
+        f"/api/user/{user2['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": expire2.isoformat()},
     )
@@ -334,13 +325,13 @@ def test_bulk_expire_with_range(access_token):
         assert response.status_code == status.HTTP_200_OK
 
         # Verify user1 was updated
-        resp1 = client.get(f"/api/user/{user1['username']}", headers={"Authorization": f"Bearer {access_token}"})
+        resp1 = client.get(f"/api/user/{user1['id']}", headers={"Authorization": f"Bearer {access_token}"})
         new_expire1 = dt.fromisoformat(resp1.json()["expire"])
         # Should be approximately expire1 + 1 hour
         assert (new_expire1 - expire1).total_seconds() == 3600
 
         # Verify user2 was NOT updated
-        resp2 = client.get(f"/api/user/{user2['username']}", headers={"Authorization": f"Bearer {access_token}"})
+        resp2 = client.get(f"/api/user/{user2['id']}", headers={"Authorization": f"Bearer {access_token}"})
         new_expire2 = dt.fromisoformat(resp2.json()["expire"])
         # Should be exactly expire2 (or very close)
         assert abs((new_expire2 - expire2).total_seconds()) < 1
@@ -372,12 +363,12 @@ def test_bulk_data_limit_with_expire_range_without_expired_status(access_token):
     )
 
     client.put(
-        f"/api/user/{user1['username']}",
+        f"/api/user/{user1['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": expire1.isoformat()},
     )
     client.put(
-        f"/api/user/{user2['username']}",
+        f"/api/user/{user2['id']}",
         headers={"Authorization": f"Bearer {access_token}"},
         json={"expire": expire2.isoformat()},
     )
@@ -397,8 +388,8 @@ def test_bulk_data_limit_with_expire_range_without_expired_status(access_token):
         )
         assert response.status_code == status.HTTP_200_OK
 
-        resp1 = client.get(f"/api/user/{user1['username']}", headers={"Authorization": f"Bearer {access_token}"})
-        resp2 = client.get(f"/api/user/{user2['username']}", headers={"Authorization": f"Bearer {access_token}"})
+        resp1 = client.get(f"/api/user/{user1['id']}", headers={"Authorization": f"Bearer {access_token}"})
+        resp2 = client.get(f"/api/user/{user2['id']}", headers={"Authorization": f"Bearer {access_token}"})
         assert resp1.json()["data_limit"] == 150
         assert resp2.json()["data_limit"] == 200
 
@@ -472,7 +463,7 @@ def test_bulk_reset_users_usage_by_ids(access_token):
 
         for user in users:
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
@@ -543,7 +534,7 @@ def test_bulk_revoke_users_subscription_regenerates_wireguard_keys(access_token)
         for user in users:
             assert get_user_sub_revoked_at(user["username"]) is not None
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
@@ -578,7 +569,7 @@ def test_bulk_disable_users_by_ids(access_token):
 
         for user in users:
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
@@ -613,7 +604,7 @@ def test_bulk_enable_users_by_ids(access_token):
 
         for user in users:
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
@@ -632,7 +623,7 @@ def test_bulk_disable_enable_users_ignore_noops(access_token):
         first_user = users[0]
         second_user = users[1]
         disable_single_response = client.put(
-            f"/api/user/{first_user['username']}",
+            f"/api/user/{first_user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
             json={"status": "disabled"},
         )
@@ -685,11 +676,53 @@ def test_bulk_set_owner_by_ids(access_token):
 
         for user in users:
             user_response = client.get(
-                f"/api/user/{user['username']}",
+                f"/api/user/{user['id']}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert user_response.status_code == status.HTTP_200_OK
             assert user_response.json()["admin"]["username"] == new_owner["username"]
     finally:
         cleanup(access_token, core, groups, users)
+        delete_admin(access_token, new_owner["username"])
+
+
+def test_bulk_set_owner_moves_admin_traffic_only_for_changed_owners(access_token):
+    gb = 1024**3
+    core, groups = setup_groups(access_token, 1)
+    users = [
+        create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("bulk_owner_usage")})
+        for _ in range(2)
+    ]
+    old_owner = create_admin(access_token)
+    new_owner = create_admin(access_token)
+
+    def bulk_set_owner(user_ids: list[int], admin_username: str) -> None:
+        response = client.put(
+            "/api/users/bulk/set_owner",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"ids": user_ids, "admin_username": admin_username},
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+    try:
+        bulk_set_owner([user["id"] for user in users], old_owner["username"])
+        for user in users:
+            set_user_used_traffic(user["username"], 5 * gb)
+        set_admin_used_traffic(old_owner["username"], 10 * gb)
+        set_admin_used_traffic(new_owner["username"], 1 * gb)
+
+        bulk_set_owner([users[0]["id"]], new_owner["username"])
+        assert get_admin_used_traffic(old_owner["username"]) == 5 * gb
+        assert get_admin_used_traffic(new_owner["username"]) == 6 * gb
+
+        # users[0] already belongs to new_owner: only users[1] moves, so only its traffic is added.
+        bulk_set_owner([user["id"] for user in users], new_owner["username"])
+        assert get_admin_used_traffic(old_owner["username"]) == 0
+        assert get_admin_used_traffic(new_owner["username"]) == 11 * gb
+
+        bulk_set_owner([user["id"] for user in users], new_owner["username"])
+        assert get_admin_used_traffic(new_owner["username"]) == 11 * gb
+    finally:
+        cleanup(access_token, core, groups, users)
+        delete_admin(access_token, old_owner["username"])
         delete_admin(access_token, new_owner["username"])

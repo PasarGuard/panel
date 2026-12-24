@@ -7,7 +7,19 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
-import { normalizeSettingsFromEditor } from '@/features/core-editor/kit/outbound-editor-json'
+import { MasqueSettingsFields } from '@/features/core-editor/components/xray/masque-settings-fields'
+import { normalizeSettingsFromEditor, stripEmptyStreamSettingsFromRecord } from '@/features/core-editor/kit/outbound-editor-json'
+import { isPlainObject, type StreamFieldIssue } from '@/features/core-editor/kit/stream-form-fields'
+import {
+  applyWireguardKernelTunChoice,
+  applyWireguardOutboundReservedInput,
+  WIREGUARD_OUTBOUND_LEGACY_FIELDS,
+  wireguardKernelTunChoice,
+  type WireguardKernelTunChoice,
+  wireguardOutboundIssueMessage,
+  wireguardOutboundSettingsIssues,
+} from '@/features/core-editor/kit/wireguard-outbound-settings'
+import { formatWireguardReserved, parseWireguardReservedInput, wireguardReservedBytes, wireguardReservedInputMatches } from '@/features/core-editor/kit/wireguard-xray-fields'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import type { Outbound } from '@pasarguard/xray-config-kit'
 import type { TFunction } from 'i18next'
@@ -15,6 +27,9 @@ import { AlertTriangle, Globe2, ListOrdered, Plus, Radio, Scissors, Trash2 } fro
 import { useEffect, useMemo, useState } from 'react'
 
 type PatchOutbound = (next: Outbound) => void
+type ReportInvalidInputs = (fields: readonly string[]) => void
+
+const noop = () => {}
 
 /** Same item chrome as `OutboundStreamSettingsAccordion` / mux in `xray-outbounds-section`. */
 const OUTBOUND_SUBACCORDION_ITEM_CLASS = 'rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline'
@@ -31,7 +46,17 @@ function commitSettings(ob: Outbound, nextSettings: Record<string, unknown>, pat
 const FREEDOM_DOMAIN_STRATEGIES = ['AsIs', 'UseIP', 'UseIPv6v4', 'UseIPv6', 'UseIPv4v6', 'UseIPv4', 'ForceIP', 'ForceIPv6v4', 'ForceIPv6', 'ForceIPv4v6', 'ForceIPv4'] as const
 
 type NoiseRow = { type: string; packet: string; delay: string }
-type FinalRuleRow = { action: 'allow' | 'block'; network: string; port: string; ipText: string; blockDelay: string }
+type FinalRuleRow = {
+  action: 'allow' | 'block'
+  network: string
+  port: string
+  ipText: string
+  blockDelay: string
+  logLevel?: string
+  reply?: string
+  customResponseData?: string
+  extra?: Record<string, unknown>
+}
 
 function parseNoiseRows(settings: Record<string, unknown>): NoiseRow[] {
   const raw = settings.noises
@@ -48,22 +73,30 @@ function parseNoiseRows(settings: Record<string, unknown>): NoiseRow[] {
 }
 
 function parseFinalRuleRows(settings: Record<string, unknown>): FinalRuleRow[] {
-  const raw = settings.finalRules
+  const raw = settings.firewall ?? settings.finalRules
   if (!Array.isArray(raw) || raw.length === 0) return []
   return raw.map((item): FinalRuleRow => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return { action: 'block', network: '', port: '', ipText: '', blockDelay: '' }
     }
     const o = item as Record<string, unknown>
+    const reply = (o.reply ?? {}) as Record<string, unknown>
+    const extra = { ...o }
+    for (const key of ['action', 'network', 'port', 'ip', 'delay', 'blockDelay', 'logLevel', 'reply']) delete extra[key]
     const ip = o.ip
     let ipText = ''
+    if (typeof ip === 'string') ipText = ip
     if (Array.isArray(ip)) ipText = ip.map(x => String(x)).join('\n')
     return {
       action: o.action === 'allow' ? 'allow' : 'block',
       network: typeof o.network === 'string' ? o.network : Array.isArray(o.network) ? o.network.join(',') : '',
       port: o.port != null ? String(o.port) : '',
       ipText,
-      blockDelay: o.blockDelay != null ? String(o.blockDelay) : '',
+      blockDelay: String(o.delay ?? o.blockDelay ?? ''),
+      extra,
+      logLevel: String(o.logLevel ?? ''),
+      reply: String(reply.type ?? ''),
+      customResponseData: String(reply.customResponseData ?? ''),
     }
   })
 }
@@ -97,10 +130,10 @@ function pruneFreedomSettings(s: Record<string, unknown>): Record<string, unknow
 
   if (Array.isArray(out.noises) && out.noises.length === 0) delete out.noises
 
-  if (Array.isArray(out.finalRules)) {
-    const cleaned = (out.finalRules as unknown[]).filter(r => r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).length > 0)
-    if (cleaned.length === 0) delete out.finalRules
-    else out.finalRules = cleaned
+  if (Array.isArray(out.firewall)) {
+    const cleaned = (out.firewall as unknown[]).filter(r => r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).length > 0)
+    if (cleaned.length === 0) delete out.firewall
+    else out.firewall = cleaned
   }
 
   if (out.redirect !== undefined && String(out.redirect).trim() === '') delete out.redirect
@@ -123,7 +156,6 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
   const domainStrategy = (typeof s.domainStrategy === 'string' && s.domainStrategy ? s.domainStrategy : 'AsIs') as (typeof FREEDOM_DOMAIN_STRATEGIES)[number]
   const redirect = typeof s.redirect === 'string' ? s.redirect : ''
   const userLevel = s.userLevel !== undefined && s.userLevel !== null ? String(s.userLevel) : ''
-  const proxyProtocol = s.proxyProtocol === 1 || s.proxyProtocol === 2 ? String(s.proxyProtocol) : '0'
 
   const frag = (s.fragment && typeof s.fragment === 'object' && !Array.isArray(s.fragment) ? s.fragment : {}) as Record<string, unknown>
   const fragPackets = String(frag.packets ?? '')
@@ -157,33 +189,33 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
       })
       .filter(Boolean) as Record<string, unknown>[]
 
-    const finalRules = rr
-      .map(row => {
-        const o: Record<string, unknown> = { action: row.action }
-        const net = row.network.trim()
-        if (net)
-          o.network = net.includes(',')
-            ? net
-                .split(',')
-                .map(x => x.trim())
-                .filter(Boolean)
-            : net
-        if (row.port.trim()) o.port = row.port.trim()
-        const ips = buildIpArray(row.ipText)
-        if (ips) o.ip = ips
-        if (row.blockDelay.trim()) o.blockDelay = row.blockDelay.trim()
-        return o
-      })
-      .filter(o => {
-        if (o.action === 'allow') return true
-        return !!(o.network || o.port || (Array.isArray(o.ip) && o.ip.length > 0) || o.blockDelay)
-      })
+    const firewall = rr.map(row => {
+      const o: Record<string, unknown> = { ...row.extra, action: row.action }
+      const net = row.network.trim()
+      if (net)
+        o.network = net.includes(',')
+          ? net
+              .split(',')
+              .map(x => x.trim())
+              .filter(Boolean)
+          : net
+      if (row.port.trim()) o.port = row.port.trim()
+      const ips = buildIpArray(row.ipText)
+      if (ips) o.ip = ips
+      if (row.action === 'block') {
+        if (row.blockDelay.trim()) o.delay = row.blockDelay.trim()
+        if (row.logLevel) o.logLevel = row.logLevel
+        if (row.reply) o.reply = { type: row.reply, ...(row.reply === 'custom' ? { customResponseData: row.customResponseData ?? '' } : {}) }
+      }
+      return o
+    })
 
     const next = { ...base }
     if (noises.length > 0) next.noises = noises
     else delete next.noises
-    if (finalRules.length > 0) next.finalRules = finalRules
-    else delete next.finalRules
+    delete next.finalRules
+    if (firewall.length > 0) next.firewall = firewall
+    else delete next.firewall
     commitFreedom(next)
   }
 
@@ -232,30 +264,6 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                   {ds}
                 </SelectItem>
               ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex w-full min-w-0 flex-col gap-2">
-          <Label className="text-xs font-medium">{t('coreEditor.outbound.freedom.proxyProtocol', { defaultValue: 'PROXY protocol' })}</Label>
-          <Select
-            dir="ltr"
-            value={proxyProtocol}
-            onValueChange={v => {
-              const cur = readSettings(ob)
-              const next = { ...cur }
-              if (v === '0') delete next.proxyProtocol
-              else next.proxyProtocol = Number(v)
-              commitFreedom(next)
-            }}
-          >
-            <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent dir="ltr">
-              <SelectItem value="0">{t('coreEditor.outbound.freedom.proxyProtocolOff', { defaultValue: 'Off (0)' })}</SelectItem>
-              <SelectItem value="1">v1</SelectItem>
-              <SelectItem value="2">v2</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -481,7 +489,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
           <AccordionTrigger>
             <div className="flex flex-wrap items-center gap-2">
               <ListOrdered className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
-              <span>{t('coreEditor.outbound.freedom.finalRulesTitle', { defaultValue: 'Final rules' })}</span>
+              <span>{t('coreEditor.outbound.freedom.finalRulesTitle', { defaultValue: 'Firewall' })}</span>
             </div>
           </AccordionTrigger>
           <AccordionContent className="space-y-4 px-2 pb-4">
@@ -567,6 +575,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                       dir="ltr"
                       className="h-10 w-full min-w-0 text-xs"
                       placeholder="30 or 30-90"
+                      disabled={row.action !== 'block'}
                       value={row.blockDelay}
                       onChange={e => {
                         const v = e.target.value
@@ -578,6 +587,47 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                   </div>
                 </div>
 
+                {row.action === 'block' && (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {(['logLevel', 'reply'] as const).map(key => (
+                      <label key={key} className="grid gap-1 text-xs">
+                        {key === 'reply' ? t('coreEditor.outbound.freedom.reply') : 'logLevel'}
+                        <Select
+                          value={row[key] || '__default'}
+                          onValueChange={value => {
+                            const rr = ruleRows.map((item, j) => (i === j ? { ...item, [key]: value === '__default' ? '' : value } : item))
+                            setRuleRows(rr)
+                            syncNoisesAndRules(noiseRows, rr)
+                          }}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__default">{t('default', { defaultValue: 'Default' })}</SelectItem>
+                            {(key === 'reply' ? ['none', 'http', 'custom'] : ['none', 'debug', 'info', 'warning', 'error']).map(v => (
+                              <SelectItem key={v} value={v}>
+                                {v}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </label>
+                    ))}
+                    {row.reply === 'custom' && (
+                      <Input
+                        dir="ltr"
+                        placeholder="customResponseData (Base64)"
+                        value={row.customResponseData ?? ''}
+                        onChange={e => {
+                          const rr = ruleRows.map((item, j) => (i === j ? { ...item, customResponseData: e.target.value } : item))
+                          setRuleRows(rr)
+                          syncNoisesAndRules(noiseRows, rr)
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
                 <div className="mt-3 flex flex-col gap-1.5">
                   <Label className="text-muted-foreground text-xs font-medium">{t('coreEditor.outbound.freedom.ruleIpList', { defaultValue: 'IP / CIDR / geoip' })}</Label>
                   <Textarea
@@ -603,6 +653,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
               onClick={() => {
                 const rr = [...ruleRows, { action: 'block' as const, network: '', port: '', ipText: '', blockDelay: '' }]
                 setRuleRows(rr)
+                syncNoisesAndRules(noiseRows, rr)
               }}
             >
               <Plus className="h-4 w-4" />
@@ -917,7 +968,6 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
   const addresses = Array.isArray(s.address) ? s.address.map(v => String(v).trim()).filter(Boolean) : []
   const mtu = s.mtu !== undefined && s.mtu !== null ? String(s.mtu) : ''
   const workers = s.workers !== undefined && s.workers !== null ? String(s.workers) : ''
-  const reserved = Array.isArray(s.reserved) ? JSON.stringify(s.reserved) : typeof s.reserved === 'string' ? s.reserved : ''
   const domainStrategy = typeof s.domainStrategy === 'string' && s.domainStrategy.trim() ? s.domainStrategy : '__default__'
   const dnsServers: string[] = Array.isArray(s.remoteDNS)
     ? s.remoteDNS.map(v => String(v).trim()).filter(Boolean)
@@ -926,7 +976,17 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
       : typeof s.DNS === 'string' && s.DNS.trim()
         ? [s.DNS.trim()]
         : []
-  const kernelModeValue = typeof s.kernelMode === 'boolean' ? String(s.kernelMode) : '__default__'
+  const dnsIssue = wireguardOutboundSettingsIssues(s).find(issue => issue.field === 'remoteDNS')
+  const kernelTunChoice = wireguardKernelTunChoice(s)
+  const [reservedText, setReservedText] = useState(() => formatWireguardReserved(s.reserved))
+
+  useEffect(() => {
+    const current = readSettings(ob).reserved
+    setReservedText(prev => (wireguardReservedInputMatches(prev, current) ? prev : formatWireguardReserved(current)))
+  }, [ob])
+
+  // A stored value Xray cannot read (for example the string "1,2,3") blocks Modify even when its text parses.
+  const reservedInvalid = !parseWireguardReservedInput(reservedText).ok || wireguardReservedBytes(s.reserved) === null
 
   const commitWireGuard = (next: Record<string, unknown>) => {
     commitSettings(ob, next, patchOutbound)
@@ -937,20 +997,6 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
     if (trimmed === '') return undefined
     const n = Number(trimmed)
     return Number.isFinite(n) ? Math.trunc(n) : undefined
-  }
-
-  const parseReserved = (value: string): string | number[] | undefined => {
-    const trimmed = value.trim()
-    if (trimmed === '') return undefined
-    if (trimmed.startsWith('[')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed)
-        if (Array.isArray(parsed) && parsed.every(item => Number.isInteger(item))) return parsed as number[]
-      } catch {
-        /* keep raw string below */
-      }
-    }
-    return value
   }
 
   const peers: WireGuardPeerRow[] = Array.isArray(s.peers)
@@ -998,9 +1044,9 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
             className="h-10 w-full min-w-0 text-xs"
             value={secretKey}
             onChange={e => {
-              const v = e.target.value
+              const v = e.target.value.trim()
               const next = { ...readSettings(ob) }
-              if (!v.trim()) delete next.secretKey
+              if (!v) delete next.secretKey
               else next.secretKey = v
               commitWireGuard(next)
             }}
@@ -1060,6 +1106,12 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
               commitWireGuard(next)
             }}
           />
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t('coreEditor.outbound.wireguard.legacyFieldHint', {
+              ...WIREGUARD_OUTBOUND_LEGACY_FIELDS.workers,
+              defaultValue: 'Only Xray {{lastRelease}} and older read this; {{removedIn}} removed it.',
+            })}
+          </p>
         </div>
 
         <div className="flex w-full min-w-0 flex-col gap-2">
@@ -1067,16 +1119,23 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
           <Input
             dir="ltr"
             className="h-10 w-full min-w-0 text-xs"
-            placeholder="[0,0,0]"
-            value={reserved}
+            placeholder="0, 0, 0"
+            value={reservedText}
             onChange={e => {
-              const next = { ...readSettings(ob) }
-              const parsed = parseReserved(e.target.value)
-              if (parsed === undefined) delete next.reserved
-              else next.reserved = parsed
-              commitWireGuard(next)
+              const text = e.target.value
+              setReservedText(text)
+              commitWireGuard(applyWireguardOutboundReservedInput(readSettings(ob), text))
             }}
           />
+          {reservedInvalid ? (
+            <p className="text-destructive text-xs">{wireguardOutboundIssueMessage(t, { field: 'reserved' })}</p>
+          ) : (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {t('coreEditor.outbound.wireguard.reservedHint', {
+                defaultValue: 'Three bytes from 0 to 255, for example 1, 2, 3 or [1,2,3].',
+              })}
+            </p>
+          )}
         </div>
 
         <div className="flex w-full min-w-0 flex-col gap-2">
@@ -1101,6 +1160,12 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
               <SelectItem value="ForceIPv6">ForceIPv6</SelectItem>
             </SelectContent>
           </Select>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t('coreEditor.outbound.wireguard.legacyFieldHint', {
+              ...WIREGUARD_OUTBOUND_LEGACY_FIELDS.domainStrategy,
+              defaultValue: 'Only Xray {{lastRelease}} and older read this; {{removedIn}} removed it.',
+            })}
+          </p>
         </div>
 
         <div className="flex w-full min-w-0 flex-col gap-2">
@@ -1121,29 +1186,27 @@ function OutboundWireGuardSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
             emptyMessage={t('coreEditor.outbound.wireguard.noDns', { defaultValue: 'No DNS server added.' })}
             className="h-10 w-full max-w-none min-w-0"
           />
+          <p className="text-muted-foreground text-xs leading-relaxed">{t('coreEditor.outbound.wireguard.dnsHint', { defaultValue: 'IP addresses only. Read by Xray v26.9.8 and newer.' })}</p>
+          {dnsIssue && <p className="text-destructive text-xs">{wireguardOutboundIssueMessage(t, dnsIssue)}</p>}
         </div>
 
         <div className="flex w-full min-w-0 flex-col gap-2">
           <Label className="text-xs font-medium">{t('coreEditor.outbound.wireguard.kernelMode', { defaultValue: 'Kernel mode' })}</Label>
-          <Select
-            dir="ltr"
-            value={kernelModeValue}
-            onValueChange={v => {
-              const next = { ...readSettings(ob) }
-              if (v === '__default__') delete next.kernelMode
-              else next.kernelMode = v === 'true'
-              commitWireGuard(next)
-            }}
-          >
+          <Select dir="ltr" value={kernelTunChoice} onValueChange={v => commitWireGuard(applyWireguardKernelTunChoice(readSettings(ob), v as WireguardKernelTunChoice))}>
             <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
               <SelectValue />
             </SelectTrigger>
             <SelectContent dir="ltr">
               <SelectItem value="__default__">{t('coreEditor.outbound.wireguard.kernelModeDefault', { defaultValue: 'Default' })}</SelectItem>
-              <SelectItem value="true">{t('enabled', { defaultValue: 'Enabled' })}</SelectItem>
-              <SelectItem value="false">{t('disabled', { defaultValue: 'Disabled' })}</SelectItem>
+              <SelectItem value="kernel">{t('coreEditor.outbound.wireguard.kernelModeKernel', { defaultValue: 'Kernel TUN' })}</SelectItem>
+              <SelectItem value="userspace">{t('coreEditor.outbound.wireguard.kernelModeUserspace', { defaultValue: 'Userspace (gVisor)' })}</SelectItem>
             </SelectContent>
           </Select>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t('coreEditor.outbound.wireguard.kernelModeHint', {
+              defaultValue: 'Saved as noKernelTun. Kernel TUN needs Linux and CAP_NET_ADMIN; otherwise Xray uses userspace. Default behaves like Kernel TUN: Xray uses kernel TUN when supported, otherwise userspace.',
+            })}
+          </p>
         </div>
       </div>
 
@@ -1375,7 +1438,62 @@ function OutboundBlackholeSettings({ ob, patchOutbound, t }: { ob: Outbound; pat
   )
 }
 
-export function OutboundSpecialProtocolSettings({ ob, patchOutbound, t }: { ob: Outbound; patchOutbound: PatchOutbound; t: TFunction }) {
+/**
+ * MASQUE client settings: the server (`settings`), the masque transport (`streamSettings.masqueSettings`) and the HTTP
+ * version (`streamSettings.tlsSettings.alpn`). The stream accordion keeps the network, security and other TLS fields.
+ * `issues` are the dialog's `streamFieldIssuesForOutbound(ob)`, so the kit check runs once per draft.
+ */
+function OutboundMasqueSettings({
+  ob,
+  patchOutbound,
+  t,
+  issues,
+  onInvalidInputsChange,
+}: {
+  ob: Outbound
+  patchOutbound: PatchOutbound
+  t: TFunction
+  issues: readonly StreamFieldIssue[]
+  onInvalidInputsChange: ReportInvalidInputs
+}) {
+  const settings = readSettings(ob)
+  const rawStream = (ob as { streamSettings?: unknown }).streamSettings
+  const stream = isPlainObject(rawStream) ? rawStream : {}
+  const masque = isPlainObject(stream.masqueSettings) ? stream.masqueSettings : {}
+  const tls = isPlainObject(stream.tlsSettings) ? stream.tlsSettings : {}
+  const patchStream = (next: Record<string, unknown>) => patchOutbound(stripEmptyStreamSettingsFromRecord({ ...(ob as Record<string, unknown>), streamSettings: next }) as Outbound)
+
+  return (
+    <MasqueSettingsFields
+      side="client"
+      settings={settings}
+      onSettingsChange={next => commitSettings(ob, next, patchOutbound)}
+      transport={masque}
+      onTransportChange={next => patchStream({ ...stream, masqueSettings: next })}
+      alpn={tls.alpn}
+      onAlpnChange={alpn => patchStream({ ...stream, tlsSettings: { ...tls, alpn } })}
+      issues={issues}
+      onInvalidInputsChange={onInvalidInputsChange}
+      t={t}
+    />
+  )
+}
+
+export function OutboundSpecialProtocolSettings({
+  ob,
+  patchOutbound,
+  t,
+  streamIssues,
+  onInvalidInputsChange,
+}: {
+  ob: Outbound
+  patchOutbound: PatchOutbound
+  t: TFunction
+  /** Kit issues the MASQUE box shows: `streamFieldIssuesForOutbound(ob)`, computed once by the dialog. */
+  streamIssues: readonly StreamFieldIssue[]
+  /** Inputs of the MASQUE box holding text that does not parse (`[]` once it unmounts). */
+  onInvalidInputsChange?: ReportInvalidInputs
+}) {
   if (ob.protocol === 'freedom') {
     return (
       <>
@@ -1413,6 +1531,14 @@ export function OutboundSpecialProtocolSettings({ ob, patchOutbound, t }: { ob: 
       <>
         <Separator className="my-1" />
         <OutboundWireGuardSettings ob={ob} patchOutbound={patchOutbound} t={t} />
+      </>
+    )
+  }
+  if (ob.protocol === 'masque') {
+    return (
+      <>
+        <Separator className="my-1" />
+        <OutboundMasqueSettings ob={ob} patchOutbound={patchOutbound} t={t} issues={streamIssues} onInvalidInputsChange={onInvalidInputsChange ?? noop} />
       </>
     )
   }

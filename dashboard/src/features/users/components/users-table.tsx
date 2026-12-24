@@ -1,3 +1,5 @@
+import { CustomizeUserView } from './customize-user-view'
+import { availableUserFields, readUserView, writeUserView, type UserViewPreferences } from './user-view-preferences'
 import { setupColumns } from '@/features/users/components/columns'
 import { ActionButtonsModalHost } from '@/features/users/components/action-buttons'
 import SetOwnerModal from '@/features/users/dialogs/set-owner-modal'
@@ -7,38 +9,30 @@ import { Filters } from '@/features/users/components/filters'
 import { type UseEditFormValues } from '@/features/users/forms/user-form'
 import useDirDetection from '@/hooks/use-dir-detection'
 import {
-  getGetUsersQueryOptions,
   bulkDeleteUsers,
   bulkDisableUsers,
   bulkEnableUsers,
   bulkResetUsersDataUsage,
   bulkRevokeUsersSubscription,
   useGetUsers,
+  useGetGroupsSimple,
   UserResponse,
   UserStatus,
-  UsersResponse,
 } from '@/service/api'
 
 import { useAdmin } from '@/hooks/use-admin'
-import {
-  getUsersPerPageLimitSize,
-  getUsersShowCreatedBy,
-  getUsersShowSelectionCheckbox,
-  setUsersPerPageLimitSize,
-  setUsersShowCreatedBy,
-  setUsersShowSelectionCheckbox,
-} from '@/utils/userPreferenceStorage'
+import { getUsersPerPageLimitSize, setUsersPerPageLimitSize } from '@/utils/userPreferenceStorage'
 import { bytesToFormGigabytes, gbToBytes } from '@/utils/formatByte'
 import { normalizeDatePickerValueForEditForm } from '@/utils/userEditDateUtils'
-import { useQueryClient, useMutation } from '@tanstack/react-query'
+import { hashKey, useQueryClient, useMutation } from '@tanstack/react-query'
 import { endOfDay, startOfDay } from 'date-fns'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Layers, Link2Off, Power, PowerOff, RefreshCcw, Trash2, UserCog, Users } from 'lucide-react'
-import UserModal from '../dialogs/user-modal'
-import { PaginationControls } from './filters'
+import UserModal from '../dialogs/user-modal.lazy'
+import { PaginationControls } from '@/components/common/pagination-controls'
 import AdvanceSearchModal from '@/features/users/dialogs/advance-search-modal'
 import type { AdvanceSearchFormValue } from '@/features/users/forms/advance-search-form'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
@@ -164,6 +158,7 @@ const UsersTable = memo(() => {
   const isInitializingFromURLRef = useRef(false)
   const { admin } = useAdmin()
   const canReadAllUsers = hasScopeAll(admin, 'users', 'read')
+  const canReadHwids = hasPermission(admin, 'hwids', 'read')
   const canUpdateUsers = hasPermission(admin, 'users', 'update')
   const canUpdateAllUsers = hasScopeAll(admin, 'users', 'update')
   const canDeleteUsers = hasPermission(admin, 'users', 'delete')
@@ -220,8 +215,21 @@ const UsersTable = memo(() => {
   const [isAdvanceSearchApplying, setIsAdvanceSearchApplying] = useState(false)
   const resetAdvanceSearchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isSorting, setIsSorting] = useState(false)
-  const [showCreatedBy, setShowCreatedBy] = useState(getUsersShowCreatedBy())
-  const [showSelectionCheckbox, setShowSelectionCheckbox] = useState(getUsersShowSelectionCheckbox())
+  const viewAccount = admin?.username || ''
+  const [savedView, setSavedView] = useState(() => ({ account: viewAccount, value: readUserView(viewAccount) }))
+  const view = useMemo(() => (savedView.account === viewAccount ? savedView.value : readUserView(viewAccount)), [savedView, viewAccount])
+  const allowedFields = useMemo(() => availableUserFields(canReadHwids), [canReadHwids])
+  const [isCustomizeViewOpen, setIsCustomizeViewOpen] = useState(false)
+  const needsGroups = isCustomizeViewOpen || [...view.desktop, ...view.mobileExpanded].includes('groups')
+  const { data: viewGroups } = useGetGroupsSimple({ all: true }, { query: { enabled: needsGroups && hasPermission(admin, 'groups', 'read') } })
+  const groupNames = useMemo(() => new Map((viewGroups?.groups || []).map(group => [group.id, group.name])), [viewGroups])
+  const handleViewApply = useCallback(
+    (next: UserViewPreferences) => {
+      setSavedView({ account: viewAccount, value: next })
+      if (!writeUserView(viewAccount, next)) toast.error(t('usersView.storageError'))
+    },
+    [t, viewAccount],
+  )
 
   const [filters, setFilters] = useState<{
     limit: number
@@ -356,8 +364,6 @@ const UsersTable = memo(() => {
       is_username: !urlParams.isProtocol && !urlParams.isId,
       is_id: urlParams.isId,
       is_protocol: urlParams.isProtocol,
-      show_created_by: getUsersShowCreatedBy(),
-      show_selection_checkbox: getUsersShowSelectionCheckbox(),
       admin: urlParams.admin || [],
       group: urlParams.group || [],
       status: urlParams.status || '0',
@@ -450,8 +456,6 @@ const UsersTable = memo(() => {
       advanceSearchForm.setValue('is_id', Boolean(filters.ids?.length || filters.is_id))
       advanceSearchForm.setValue('is_protocol', Boolean(filters.proxy_id || filters.is_protocol))
       advanceSearchForm.setValue('is_username', !Boolean(filters.proxy_id || filters.is_protocol || filters.ids?.length || filters.is_id))
-      advanceSearchForm.setValue('show_created_by', showCreatedBy)
-      advanceSearchForm.setValue('show_selection_checkbox', showSelectionCheckbox)
       advanceSearchForm.setValue('no_data_limit', Boolean(filters.no_data_limit))
       advanceSearchForm.setValue('no_expire', Boolean(filters.no_expire))
       advanceSearchForm.setValue('data_limit_min', filters.data_limit_min ? bytesToFormGigabytes(filters.data_limit_min) : undefined)
@@ -481,8 +485,6 @@ const UsersTable = memo(() => {
     filters.online,
     filters.no_data_limit,
     filters.no_expire,
-    showCreatedBy,
-    showSelectionCheckbox,
     advanceSearchForm,
   ])
 
@@ -491,6 +493,7 @@ const UsersTable = memo(() => {
     refetch,
     isLoading,
     isFetching,
+    isPlaceholderData,
   } = useGetUsers(filters, {
     query: {
       staleTime: 0,
@@ -727,15 +730,15 @@ const UsersTable = memo(() => {
     }
   }, [])
 
-  const handleManualRefresh = async () => {
+  const handleManualRefresh = useCallback(() => {
     isAutoRefreshingRef.current = false
     return refetch()
-  }
+  }, [refetch])
 
-  const handleAutoRefresh = async () => {
+  const handleAutoRefresh = useCallback(() => {
     isAutoRefreshingRef.current = true
-    return refetch()
-  }
+    return refetch({ cancelRefetch: false })
+  }, [refetch])
 
   const clearSelection = useCallback(() => {
     setResetSelectionKey(prev => prev + 1)
@@ -752,12 +755,6 @@ const UsersTable = memo(() => {
   const selectedEnableEligibleIds = selectedUsers.filter(user => user.status === 'disabled').map(user => user.id)
   const disableEligibleCount = selectedDisableEligibleIds.length
   const enableEligibleCount = selectedEnableEligibleIds.length
-
-  useEffect(() => {
-    if (!showSelectionCheckbox && selectedUserIds.length > 0) {
-      clearSelection()
-    }
-  }, [clearSelection, selectedUserIds.length, showSelectionCheckbox])
 
   const deleteMutation = useMutation({
     mutationFn: (ids: number[]) => bulkDeleteUsers({ ids }),
@@ -954,23 +951,8 @@ const UsersTable = memo(() => {
       clearSelectedUserTimeoutRef.current = null
     }
 
-    const cachedData = queryClient.getQueriesData<UsersResponse>({
-      queryKey: ['/api/users'],
-      exact: false,
-    })
-
-    let latestUser = user
-    for (const [, data] of cachedData) {
-      if (data?.users) {
-        const foundUser = data.users.find(u => u.id === user.id)
-        if (foundUser) {
-          latestUser = foundUser
-          break
-        }
-      }
-    }
-
-    setSelectedUser(latestUser)
+    // Edit the copy the clicked row shows: it comes from the query on screen, while other cached pages or searches can hold older copies.
+    setSelectedUser(user)
     setEditModalOpen(true)
   }
 
@@ -1009,22 +991,22 @@ const UsersTable = memo(() => {
     }
   }, [])
 
-  const columns = useMemo(
-    () =>
+  const columnsForView = useCallback(
+    (config: UserViewPreferences) =>
       setupColumns({
         t,
         dir,
-        showCreatedBy: canReadAllUsers && showCreatedBy,
-        showSelectionCheckbox: showSelectionCheckbox && canBulkMutateUsers,
+        allowedFields,
+        groupNames,
+        showCreatedBy: canReadAllUsers && config.showCreatedBy,
+        showSelectionCheckbox: canBulkMutateUsers,
         handleSort,
-        filters: {
-          sort: filters.sort,
-          status: filters.status,
-        },
+        filters: { sort: filters.sort, status: filters.status },
         handleStatusFilter,
       }),
-    [t, dir, canReadAllUsers, showCreatedBy, showSelectionCheckbox, canBulkMutateUsers, handleSort, filters.sort, filters.status, handleStatusFilter],
+    [t, dir, allowedFields, groupNames, canReadAllUsers, canBulkMutateUsers, handleSort, filters.sort, filters.status, handleStatusFilter],
   )
+  const columns = useMemo(() => columnsForView(view), [columnsForView, view])
 
   const handleAdvanceSearchSubmit = async (values: AdvanceSearchFormValue) => {
     if (isAdvanceSearchApplying) return
@@ -1053,42 +1035,24 @@ const UsersTable = memo(() => {
       offset: 0,
     }
 
+    // The table owns the request. An eager fetch here followed by a stale
+    // observer mount would execute the same search twice.
+    isAutoRefreshingRef.current = false
     setIsAdvanceSearchApplying(true)
-
-    try {
-      try {
-        await queryClient.fetchQuery(
-          getGetUsersQueryOptions(nextFilters, {
-            query: {
-              staleTime: 0,
-              gcTime: 0,
-              retry: 1,
-            },
-          }),
-        )
-      } catch {
-        // Preserve previous behavior: apply filters even if the eager fetch fails.
-      }
-
-      if (canReadAllUsers) {
-        setShowCreatedBy(values.show_created_by)
-        setUsersShowCreatedBy(values.show_created_by)
-      }
-      setShowSelectionCheckbox(values.show_selection_checkbox)
-      setUsersShowSelectionCheckbox(values.show_selection_checkbox)
-      if (!values.show_selection_checkbox) {
-        clearSelection()
-      }
-      setFilters(() => ({
-        ...nextFilters,
-      }))
-      setCurrentPage(0)
-      setIsAdvanceSearchOpen(false)
-      advanceSearchForm.reset(values)
-    } finally {
-      setIsAdvanceSearchApplying(false)
+    if (hashKey([filters]) === hashKey([nextFilters])) {
+      void refetch({ cancelRefetch: false })
+    } else {
+      setFilters(nextFilters)
     }
+    setCurrentPage(0)
+    advanceSearchForm.reset(values)
   }
+
+  useEffect(() => {
+    if (!isAdvanceSearchApplying || isFetching) return
+    setIsAdvanceSearchApplying(false)
+    setIsAdvanceSearchOpen(false)
+  }, [isAdvanceSearchApplying, isFetching])
 
   const handleAdvanceSearchOpenChange = (open: boolean) => {
     if (isAdvanceSearchApplying && !open) return
@@ -1114,8 +1078,6 @@ const UsersTable = memo(() => {
       is_username: true,
       is_protocol: false,
       is_id: false,
-      show_created_by: showCreatedBy,
-      show_selection_checkbox: showSelectionCheckbox,
       no_data_limit: false,
       no_expire: false,
       no_group: false,
@@ -1156,7 +1118,7 @@ const UsersTable = memo(() => {
 
   const totalUsers = usersData?.total || 0
   const totalPages = Math.ceil(totalUsers / itemsPerPage)
-  const isPageLoading = isChangingPage || (isFetching && !isFirstLoadRef.current && !isAutoRefreshingRef.current)
+  const isPageLoading = isPlaceholderData || isChangingPage || (isFetching && !isFirstLoadRef.current && !isAutoRefreshingRef.current)
   const hasActiveFilters = !!(
     filters.search ||
     filters.proxy_id ||
@@ -1183,15 +1145,46 @@ const UsersTable = memo(() => {
   return (
     <div>
       <Filters
+        viewControl={
+          <CustomizeUserView
+            value={view}
+            allowedFields={allowedFields}
+            canShowCreator={canReadAllUsers}
+            onApply={handleViewApply}
+            onOpenChange={setIsCustomizeViewOpen}
+            renderPreview={(draft, mobile) => (
+              <DataTable
+                columns={columnsForView(draft)}
+                data={
+                  usersList.length
+                    ? usersList.slice(0, 1)
+                    : [{ id: 123, username: 'alex', status: 'active', used_traffic: 12 * 1024 ** 3, data_limit: 50 * 1024 ** 3, created_at: '2026-01-01T00:00:00Z' }]
+                }
+                view={draft}
+                allowedFields={allowedFields}
+                groupNames={groupNames}
+                previewExpanded={mobile}
+              />
+            )}
+          />
+        }
         filters={filters}
         onFilterChange={handleFilterChange}
         advanceSearchOnOpen={setIsAdvanceSearchOpen}
+        isFetching={isFetching}
         refetch={handleManualRefresh}
         autoRefetch={handleAutoRefresh}
         handleSort={handleSort}
         onClearAdvanceSearch={handleClearAdvanceSearch}
       />
-      {canBulkMutateUsers && <BulkActionsBar selectedCount={selectedCount} onClear={clearSelection} actions={bulkActions} />}
+      {canBulkMutateUsers && (
+        <BulkActionsBar
+          selectedCount={selectedCount}
+          onClear={clearSelection}
+          // While the table shows loading rows the selected users are out of sight, so no bulk action until they are back
+          actions={isPageLoading ? bulkActions.map(action => ({ ...action, disabled: true })) : bulkActions}
+        />
+      )}
       {isEmpty && (
         <Card className="mb-12">
           <CardContent className="p-8 text-center">
@@ -1225,6 +1218,9 @@ const UsersTable = memo(() => {
       {isCurrentlyLoading && !isSearchEmpty && (
         <DataTable
           columns={columns}
+          view={view}
+          allowedFields={allowedFields}
+          groupNames={groupNames}
           data={[]}
           isLoading={true}
           isFetching={false}
@@ -1236,6 +1232,9 @@ const UsersTable = memo(() => {
       {!isEmpty && !isSearchEmpty && !isCurrentlyLoading && (
         <DataTable
           columns={columns}
+          view={view}
+          allowedFields={allowedFields}
+          groupNames={groupNames}
           data={usersList}
           isLoading={false}
           isFetching={isPageLoading}
@@ -1247,11 +1246,9 @@ const UsersTable = memo(() => {
       <PaginationControls
         currentPage={currentPage}
         totalPages={totalPages}
-        itemsPerPage={itemsPerPage}
-        totalUsers={totalUsers}
         isLoading={isPageLoading}
         onPageChange={handlePageChange}
-        onItemsPerPageChange={handleItemsPerPageChange}
+        pageSize={{ value: itemsPerPage, onChange: handleItemsPerPageChange }}
       />
       {canUpdateUsers && selectedUser && (
         <UserModal

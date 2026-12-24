@@ -1,6 +1,7 @@
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import CoreConfig, Node
 from app.models.core import (
     CoreCreate,
@@ -9,6 +10,8 @@ from app.models.core import (
     CoreSimpleSortField,
     CoreSimpleSortOption,
 )
+
+from .general import fetch_simple_list, reorder_rows
 
 
 def _build_core_simple_sort_clause(sort_option: CoreSimpleSortOption):
@@ -46,12 +49,15 @@ async def create_core_config(db: AsyncSession, core_config: CoreCreate) -> CoreC
     Returns:
         CoreConfig: The newly created CoreConfig object.
     """
+    await begin_immediate_if_sqlite(db)
+    next_sort_order = (await db.execute(select(func.coalesce(func.max(CoreConfig.sort_order), -1) + 1))).scalar_one()
     db_core_config = CoreConfig(
         name=core_config.name,
         type=core_config.type,
         config=core_config.config,
         exclude_inbound_tags=core_config.exclude_inbound_tags or set(),
         fallbacks_inbound_tags=core_config.fallbacks_inbound_tags or set(),
+        sort_order=next_sort_order,
     )
     db.add(db_core_config)
     await db.commit()
@@ -91,6 +97,7 @@ async def remove_core_config(db: AsyncSession, db_core_config: CoreConfig) -> No
         db (AsyncSession): The database session.
         db_core_config (CoreConfig): The CoreConfig object to be removed.
     """
+    await db.execute(update(Node).where(Node.core_config_id == db_core_config.id).values(core_config_id=None))
     await db.delete(db_core_config)
     await db.commit()
 
@@ -109,7 +116,7 @@ async def get_core_configs(db: AsyncSession, query: CoreListQuery) -> tuple[list
             - list[CoreConfig]: A list of CoreConfig objects
             - int: The total count of core configurations
     """
-    stmt = select(CoreConfig).order_by(CoreConfig.created_at.asc())
+    stmt = select(CoreConfig).order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
     if query.ids:
         stmt = stmt.where(CoreConfig.id.in_(query.ids))
     if query.offset:
@@ -151,26 +158,20 @@ async def get_cores_simple(
         sort_clauses.append(CoreConfig.id.asc())
         stmt = stmt.order_by(*sort_clauses)
     else:
-        stmt = stmt.order_by(CoreConfig.created_at.asc(), CoreConfig.id.asc())
+        stmt = stmt.order_by(CoreConfig.sort_order.asc(), CoreConfig.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
 
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+async def reorder_core_configs(db: AsyncSession, ordered_ids: list[int]) -> bool:
+    """Reorder the requested cores while preserving non-requested positions."""
+    return await reorder_rows(db, CoreConfig, ordered_ids)
 
 
 async def remove_cores(db: AsyncSession, core_ids: list[int]) -> None:

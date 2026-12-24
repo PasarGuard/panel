@@ -25,11 +25,20 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_object_session
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
+from sqlalchemy.orm import Mapped, MappedAsDataclass, mapped_column, query_expression, relationship
 from sqlalchemy.sql.expression import select, text
 
 from app.db.base import Base
-from app.db.compiles_types import CaseSensitiveString, DaysDiff, EnumArray, SqliteCompatibleBigInteger, StringArray
+from app.db.compiles_types import (
+    CaseSensitiveString,
+    DaysDiff,
+    EnumArray,
+    SqliteCompatibleBigInteger,
+    StringArray,
+    WebAuthnBinary,
+    WebAuthnChallenge,
+    WebAuthnCredentialId,
+)
 
 PostgresJSONB = JSON().with_variant(JSONB(none_as_null=True), "postgresql")
 
@@ -58,6 +67,20 @@ users_groups_association = Table(
     fk_id_table_column("groups_id", "groups.id", primary_key=True),
 )
 
+# The association primary keys are ordered from the owning entity to the group.
+# Reverse indexes keep group-centric joins, counts, and bulk deletes from scanning
+# every membership row on databases that do not auto-index foreign keys.
+Index(
+    "ix_inbounds_groups_association_group_id_inbound_id",
+    inbounds_groups_association.c.group_id,
+    inbounds_groups_association.c.inbound_id,
+)
+Index(
+    "ix_users_groups_association_groups_id_user_id",
+    users_groups_association.c.groups_id,
+    users_groups_association.c.user_id,
+)
+
 
 class AdminStatus(str, Enum):
     active = "active"
@@ -65,7 +88,7 @@ class AdminStatus(str, Enum):
     limited = "limited"
 
 
-class IdMixin:
+class IdMixin(MappedAsDataclass):
     id: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, primary_key=True, init=False, autoincrement=True)
 
 
@@ -85,6 +108,9 @@ class Admin(Base, CreatedAtUTCMixin):
         back_populates="admin", init=False, default_factory=list, cascade="all, delete-orphan"
     )
     api_keys: Mapped[list[APIKey]] = relationship(
+        back_populates="admin", init=False, default_factory=list, cascade="all, delete-orphan"
+    )
+    passkeys: Mapped[list[AdminPasskey]] = relationship(
         back_populates="admin", init=False, default_factory=list, cascade="all, delete-orphan"
     )
 
@@ -145,20 +171,27 @@ class Admin(Base, CreatedAtUTCMixin):
         return self.reseted_usage + self.used_traffic
 
     @property
-    def users_sync_blocked(self) -> bool:
-        """True when this admin's users should NOT be synced to nodes."""
-        return (self.status == AdminStatus.limited and self.role.disconnect_users_when_limited) or (
-            self.status == AdminStatus.disabled and self.role.disconnect_users_when_disabled
-        )
-
-    @property
     def total_users(self) -> int:
         return len(self.users)
 
-    @property
-    def has_api_keys(self) -> bool:
-        """True when the admin owns at least one API key."""
-        return len(self.api_keys) > 0
+
+class AdminPasskey(Base, IdMixin):
+    __tablename__ = "admin_passkeys"
+    admin_id: Mapped[int] = fk_id_column("admins.id", ondelete="CASCADE")
+    admin: Mapped[Admin] = relationship(back_populates="passkeys", init=False)
+    credential_id: Mapped[bytes] = mapped_column(WebAuthnCredentialId(1024), unique=True)
+    public_key: Mapped[bytes] = mapped_column(WebAuthnBinary(4096))
+    sign_count: Mapped[int] = mapped_column(BigInteger, default=0)
+    name: Mapped[str] = mapped_column(String(128), default="This device")
+
+
+class PasskeyChallenge(Base):
+    __tablename__ = "passkey_challenges"
+    id: Mapped[int] = mapped_column(SqliteCompatibleBigInteger, primary_key=True, autoincrement=True, init=False)
+    challenge: Mapped[bytes] = mapped_column(WebAuthnChallenge(128), unique=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
+    admin_id: Mapped[int | None] = fk_id_column("admins.id", ondelete="CASCADE", default=None)
 
 
 class AdminUsageLogs(Base, IdMixin):
@@ -193,6 +226,7 @@ class DataLimitResetStrategy(str, Enum):
 class User(Base, CreatedAtUTCMixin):
     __tablename__ = "users"
     __table_args__ = (
+        Index("idx_users_created_at_id", "created_at", "id"),
         Index("idx_users_admin_online", "admin_id", "online_at"),
         Index("idx_users_admin_status", "admin_id", "status"),
         Index("idx_users_admin_created", "admin_id", "created_at"),
@@ -238,6 +272,7 @@ class User(Base, CreatedAtUTCMixin):
     edit_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     last_status_change: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     _reseted_usage_query: Mapped[int | None] = query_expression(repr=False)
+    hwid_count: Mapped[int | None] = query_expression(repr=False)
 
     @hybrid_property
     def expire(self) -> dt | None:
@@ -283,12 +318,10 @@ class User(Base, CreatedAtUTCMixin):
     def lifetime_used_traffic(self) -> int:
         return self.reseted_usage + self.used_traffic
 
-    @property
-    def last_traffic_reset_time(self):
-        return self.usage_logs[-1].reset_at if self.usage_logs else self.created_at
-
     async def inbounds(self) -> list[str]:
         """Returns a flat list of all included inbound tags for enabled groups."""
+        if "_wireguard_inbounds" in self.__dict__:
+            return list(self.__dict__["_wireguard_inbounds"])
         loaded_groups = self.__dict__.get("groups")
         if loaded_groups is not None:
             inbound_tags: set[str] = set()
@@ -358,27 +391,35 @@ class User(Base, CreatedAtUTCMixin):
         return and_(cls.data_limit.isnot(None), cls.data_limit > 0, cls.data_limit <= cls.used_traffic)
 
     @hybrid_property
+    def came_online(self) -> bool:
+        """Traffic was seen since the last edit (or creation); older traffic does not count."""
+        if not self.online_at:
+            return False
+        base_time = (self.edit_at or self.created_at).replace(tzinfo=UTC)
+        return self.online_at.replace(tzinfo=UTC) >= base_time
+
+    @came_online.expression
+    def came_online(cls):
+        base_time = case((cls.edit_at.isnot(None), cls.edit_at), else_=cls.created_at)
+        return and_(cls.online_at.isnot(None), cls.online_at >= base_time)
+
+    @hybrid_property
     def become_online(self) -> bool:
-        now = dt.now(UTC)
+        if self.came_online:
+            return True
 
-        # Check if online_at is set and greater than or equal to base time
-        if self.online_at:
-            base_time = (self.edit_at or self.created_at).replace(tzinfo=UTC)
-            return self.online_at.replace(tzinfo=UTC) >= base_time
-
-        # Check if on_hold_timeout has passed
-        return bool(self.on_hold_timeout and self.on_hold_timeout.replace(tzinfo=UTC) <= now)
+        # Check if on_hold_timeout has passed without traffic since the last edit
+        return bool(self.on_hold_timeout and self.on_hold_timeout.replace(tzinfo=UTC) <= dt.now(UTC))
 
     @become_online.expression
     def become_online(cls):
         now = func.current_timestamp()
-        base_time = case((cls.edit_at.isnot(None), cls.edit_at), else_=cls.created_at)
 
         return or_(
             # online_at condition
-            and_(cls.online_at.isnot(None), cls.online_at >= base_time),
-            # on_hold_timeout condition
-            and_(cls.online_at.is_(None), cls.on_hold_timeout.isnot(None), cls.on_hold_timeout <= now),
+            cls.came_online,
+            # on_hold_timeout condition (only matters when no traffic since the last edit)
+            and_(cls.on_hold_timeout.isnot(None), cls.on_hold_timeout <= now),
         )
 
     @hybrid_property
@@ -411,6 +452,7 @@ class UserSubscriptionUpdate(Base, CreatedAtUTCMixin):
     __table_args__ = (
         Index("idx_user_subscription_updates_user_id", "user_id"),
         Index("idx_user_subscription_updates_user_created", "user_id", "created_at"),
+        Index("idx_user_subscription_updates_created_at", "created_at"),
     )
     user_id: Mapped[int] = fk_id_column("users.id", ondelete="CASCADE")
     user: Mapped[User] = relationship(back_populates="subscription_updates", init=False)
@@ -448,7 +490,8 @@ template_group_association = Table(
 class NextPlan(Base, IdMixin):
     __tablename__ = "next_plans"
     __table_args__ = (
-        # user_id will already have an index from the FK
+        # Only MySQL/MariaDB index FK columns on their own; PostgreSQL and SQLite need this for ON DELETE CASCADE.
+        Index("ix_next_plans_user_id", "user_id"),
         # Add if you frequently query by template
         Index("ix_next_plans_user_template_id", "user_template_id"),
     )
@@ -582,7 +625,6 @@ class ProxyHost(Base, IdMixin):
     )
     is_disabled: Mapped[bool | None] = mapped_column(default=False)
     fragment_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
-    noise_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
     random_user_agent: Mapped[bool] = mapped_column(default=False, server_default="0")
     use_sni_as_host: Mapped[bool] = mapped_column(default=False, server_default="0")
     http_headers: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
@@ -635,6 +677,7 @@ class Node(Base, CreatedAtUTCMixin):
     xray_version: Mapped[str | None] = mapped_column(String(32), nullable=True, init=False)
     message: Mapped[str | None] = mapped_column(String(1024), nullable=True, init=False)
     server_ca: Mapped[str] = mapped_column(String(2048), nullable=False)
+    certificate_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, kw_only=True)
     api_key: Mapped[str | None] = mapped_column(String(36))
     node_version: Mapped[str | None] = mapped_column(String(32), nullable=True, init=False)
     core_config_id: Mapped[int | None] = fk_id_column("core_configs.id", ondelete="SET NULL", nullable=True)
@@ -668,6 +711,7 @@ class Node(Base, CreatedAtUTCMixin):
     default_timeout: Mapped[int] = mapped_column(default=10, server_default=text("10"))
     internal_timeout: Mapped[int] = mapped_column(default=15, server_default=text("15"))
     proxy_url: Mapped[str | None] = mapped_column(String(256), default="", unique=False, nullable=True)
+    sort_order: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     _reseted_uplink_query: Mapped[int | None] = query_expression(repr=False)
     _reseted_downlink_query: Mapped[int | None] = query_expression(repr=False)
 
@@ -764,6 +808,21 @@ class NodeUsage(Base, IdMixin):
     downlink: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class NodeOutboundUsage(Base, IdMixin):
+    __tablename__ = "node_outbound_usages"
+    __table_args__ = (
+        UniqueConstraint("created_at", "node_id", "outbound_tag"),
+        # The unique constraint already serves created_at range scans
+        Index("ix_node_outbound_usages_node_id_created_at", "node_id", "created_at"),
+    )
+    created_at: Mapped[dt] = mapped_column(DateTime(timezone=True), unique=False)  # 10 minute per record
+    node_id: Mapped[int] = fk_id_column("nodes.id", ondelete="CASCADE")
+    # Xray tags are case sensitive; MySQL's default collation is not
+    outbound_tag: Mapped[str] = mapped_column(CaseSensitiveString(256))
+    uplink: Mapped[int] = mapped_column(BigInteger, default=0)
+    downlink: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class NodeUsageResetLogs(Base, CreatedAtUTCMixin):
     __tablename__ = "node_usage_reset_logs"
     __table_args__ = (
@@ -778,11 +837,17 @@ class NodeUsageResetLogs(Base, CreatedAtUTCMixin):
 
 class NotificationReminder(Base, CreatedAtUTCMixin):
     __tablename__ = "notification_reminders"
+    __table_args__ = (
+        # "Already sent?" checks and the ON DELETE CASCADE from users filter by these columns.
+        Index("ix_notification_reminders_user_id_type_threshold", "user_id", "type", "threshold", "for_chat"),
+    )
     user_id: Mapped[int] = fk_id_column("users.id", ondelete="CASCADE")
     user: Mapped[User] = relationship(back_populates="notification_reminders", init=False)
     type: Mapped[ReminderType] = mapped_column(SQLEnum(ReminderType))
     threshold: Mapped[int | None] = mapped_column(default=None)
     expires_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Telegram/Discord reminders and webhooks have separate thresholds, so each keeps its own rows.
+    for_chat: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class AdminNotificationReminder(Base, CreatedAtUTCMixin):
@@ -808,6 +873,7 @@ class Group(Base, IdMixin):
         secondary=template_group_association, back_populates="groups", init=False
     )
     is_disabled: Mapped[bool] = mapped_column(server_default="0", default=False)
+    _total_users_query: Mapped[int | None] = query_expression(repr=False)
 
     @hybrid_property
     def inbound_ids(self) -> list[int]:
@@ -841,6 +907,10 @@ class Group(Base, IdMixin):
 
     @hybrid_property
     def total_users(self) -> int:
+        # Populated by a SQL COUNT (with_expression / load_group_attrs) so group
+        # summaries never have to hydrate every member.
+        if self._total_users_query is not None:
+            return int(self._total_users_query)
         return len(self.users)
 
     @total_users.expression
@@ -867,6 +937,7 @@ class CoreConfig(Base, CreatedAtUTCMixin):
     type: Mapped[CoreType] = mapped_column(SQLEnum(CoreType), default=CoreType.xray, server_default=CoreType.xray)
     exclude_inbound_tags: Mapped[set[str] | None] = mapped_column(StringArray(2048), default_factory=set)
     fallbacks_inbound_tags: Mapped[set[str] | None] = mapped_column(StringArray(2048), default_factory=set)
+    sort_order: Mapped[int] = mapped_column(default=0, server_default=text("0"))
 
 
 class WireGuardSubnet(Base, IdMixin):
@@ -899,12 +970,16 @@ class ClientTemplate(Base, IdMixin):
 
 class NodeStat(Base, CreatedAtUTCMixin):
     __tablename__ = "node_stats"
+    __table_args__ = (
+        Index("ix_node_stats_created_at", "created_at"),
+        Index("ix_node_stats_node_id_created_at", "node_id", "created_at"),
+    )
     node_id: Mapped[int] = fk_id_column("nodes.id")
     node: Mapped[Node] = relationship(back_populates="stats", init=False)
     mem_total: Mapped[int] = mapped_column(BigInteger, unique=False, nullable=False)
     mem_used: Mapped[int] = mapped_column(BigInteger, unique=False, nullable=False)
     cpu_cores: Mapped[int] = mapped_column(unique=False, nullable=False)
-    cpu_usage: Mapped[float] = mapped_column(unique=False, nullable=False)
+    cpu_usage: Mapped[float] = mapped_column(Float, unique=False, nullable=False)
     incoming_bandwidth_speed: Mapped[int] = mapped_column(BigInteger, unique=False, nullable=False)
     outgoing_bandwidth_speed: Mapped[int] = mapped_column(BigInteger, unique=False, nullable=False)
 
@@ -918,6 +993,7 @@ class Settings(Base, IdMixin):
     subscription: Mapped[dict] = mapped_column(JSON())
     hwid: Mapped[dict] = mapped_column(JSON())
     general: Mapped[dict] = mapped_column(JSON())
+    cleanup: Mapped[dict] = mapped_column(JSON(), default_factory=dict)
 
 
 class AdminRole(Base, CreatedAtUTCMixin):
@@ -969,6 +1045,9 @@ class APIKey(Base, CreatedAtUTCMixin):
     note: Mapped[str | None] = mapped_column(String(512), default=None)
     expire_date: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     revoked_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
+    max_requests: Mapped[int | None] = mapped_column(default=None)
+    request_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    delete_on_limit: Mapped[bool] = mapped_column(default=False, server_default="0")
     status: Mapped[APIKeyStatus] = mapped_column(
         SQLEnum(APIKeyStatus, name="apikeystatus", create_constraint=True),
         default=APIKeyStatus.active,
@@ -987,14 +1066,27 @@ class APIKey(Base, CreatedAtUTCMixin):
     def is_expired(cls):
         return and_(cls.expire_date.isnot(None), cls.expire_date <= func.current_timestamp())
 
+    @hybrid_property
+    def is_limited(self) -> bool:
+        """True when max_requests is set and request_count has reached or passed it."""
+        return self.max_requests is not None and self.max_requests > 0 and self.request_count >= self.max_requests
+
+    @is_limited.expression
+    def is_limited(cls):
+        return and_(cls.max_requests.isnot(None), cls.max_requests > 0, cls.request_count >= cls.max_requests)
+
     @property
-    def is_usable(self) -> bool:
-        """False if the key is disabled, its admin is missing/disabled, or it has expired."""
+    def is_active_credential(self) -> bool:
+        """Check revocation and expiry separately from admission of new requests."""
         if self.status == APIKeyStatus.disabled:
             return False
         if self.admin is None or self.admin.status == AdminStatus.disabled:
             return False
         return not self.is_expired
+
+    @property
+    def is_usable(self) -> bool:
+        return self.is_active_credential and not self.is_limited
 
 
 class TempKey(Base):

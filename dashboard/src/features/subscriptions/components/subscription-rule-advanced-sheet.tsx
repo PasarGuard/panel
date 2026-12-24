@@ -1,19 +1,18 @@
+import { withCustomVariableDefaults, type SubscriptionSettingsForm } from './subscription-settings-schema'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import type { SubscriptionFormData } from './subscription-settings-schema'
 import { CustomVariablesPopover, VariablesList } from '@/components/ui/variables-popover'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Info, Plus, Trash2 } from 'lucide-react'
-import { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 export interface SubscriptionRuleAdvancedSheetProps {
-  form: UseFormReturn<SubscriptionFormData>
+  form: SubscriptionSettingsForm
   ruleIndex: number
   rowId: string
   open: boolean
@@ -22,6 +21,7 @@ export interface SubscriptionRuleAdvancedSheetProps {
 
 export function SubscriptionRuleAdvancedSheet({ form, ruleIndex, rowId, open, onOpenChange }: SubscriptionRuleAdvancedSheetProps) {
   const { t } = useTranslation()
+  const customVariables = withCustomVariableDefaults(form.watch('custom_variables'))
   const dir = useDirDetection()
   const isMobile = useIsMobile()
   const infoPopoverSide = isMobile ? 'bottom' : dir === 'rtl' ? 'left' : 'right'
@@ -68,7 +68,7 @@ export function SubscriptionRuleAdvancedSheet({ form, ruleIndex, rowId, open, on
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side={dir === 'rtl' ? 'left' : 'right'} className={cn('flex h-full max-h-screen w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg')} onOpenAutoFocus={e => e.preventDefault()}>
-        <SheetHeader className="flex flex-shrink-0 flex-col space-y-1 border-b px-6 pe-14 pt-6 pb-4 text-start">
+        <SheetHeader className="shrink-0 border-b px-6 py-3 pe-14 text-start">
           <SheetTitle>{t('settings.subscriptions.rules.advancedTitle')}</SheetTitle>
           <SheetDescription>{t('settings.subscriptions.rules.advancedDescription')}</SheetDescription>
         </SheetHeader>
@@ -96,7 +96,7 @@ export function SubscriptionRuleAdvancedSheet({ form, ruleIndex, rowId, open, on
                     </div>
                   </PopoverContent>
                 </Popover>
-                <CustomVariablesPopover customVariables={form.watch('custom_variables') || []} side={infoPopoverSide} align={infoPopoverAlign} sideOffset={5} />
+                <CustomVariablesPopover customVariables={customVariables} side={infoPopoverSide} align={infoPopoverAlign} sideOffset={5} />
               </div>
             </div>
 

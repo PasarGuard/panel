@@ -11,6 +11,7 @@ from tests.api.helpers import (
     get_inbounds,
     unique_name,
 )
+from tests.api.sample_data import XRAY_CONFIG
 
 
 def test_host_create(access_token):
@@ -322,8 +323,16 @@ def test_host_finalmask_new_types(access_token):
             {
                 "type": "xdns",
                 "settings": {
-                    "domains": ["dns1.com", "dns2.com"],
-                    "resolvers": ["+udp://1.1.1.1:53"],
+                    "domains": [{"names": ["dns1.com", "dns2.com"], "lenLimit": 128}],
+                    "resolvers": [
+                        {
+                            "addrs": ["https://dns.example/dns-query"],
+                            "worker": 8,
+                            "tlsConfig": {"serverName": "front.example"},
+                            "quicConfig": {"congestion": "bbr"},
+                        }
+                    ],
+                    "extraPoll": 2,
                 },
             },
             {
@@ -349,7 +358,8 @@ def test_host_finalmask_new_types(access_token):
                             "type": "array",
                             "packet": [1, 2, 255],
                             "delay": "10-20",
-                        }
+                        },
+                        {"type": "exp", "packet": "<b 0d0a><t><r 24>", "delay": "1-3"},
                     ],
                 },
             },
@@ -394,54 +404,123 @@ def test_host_finalmask_new_types(access_token):
         assert len(fm.get("udp", [])) == 6
         assert fm["udp"][0]["type"] == "realm"
         assert fm["udp"][1]["type"] == "mkcp-legacy"
+        assert fm["udp"][2]["settings"] == finalmask_payload["udp"][2]["settings"]
         assert fm["udp"][5]["settings"].get("reset") == "30-60"
         noise = (fm["udp"][5]["settings"].get("noise") or [{}])[0]
         assert noise.get("type") == "array"
         assert noise.get("packet") == [1, 2, 255]
         assert noise.get("rand") is None
         assert "apply_to" not in noise
+        exp_noise = fm["udp"][5]["settings"]["noise"][1]
+        assert exp_noise["type"] == "exp"
+        assert exp_noise["packet"] == "<b 0d0a><t><r 24>"
+        assert exp_noise["delay"] == "1-3"
+        assert exp_noise.get("rand") is None
     finally:
         client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
         delete_core(access_token, core["id"])
 
 
-def test_host_fragment_interval_roundtrip(access_token):
-    """Freedom fragment interval must persist as interval (not serialize away as delay)."""
+def test_host_finalmask_udphop(access_token):
+    """Xray udphop UDP mask keeps its Xray field names and normalizes form values."""
     core = create_core(access_token)
-    inbound_list = get_inbounds(access_token)
-    assert inbound_list
-    inbound = inbound_list[0]
-
-    create_response = client.post(
-        "/api/host",
-        headers={"Authorization": f"Bearer {access_token}"},
-        json={
-            "remark": unique_name("fragment_interval"),
-            "address": ["127.0.0.1"],
-            "port": 443,
-            "inbound_tag": inbound,
-            "priority": 1,
-            "fragment_settings": {
-                "xray": {
-                    "packets": "tlshello",
-                    "length": "10-20",
-                    "interval": "5-10",
-                }
-            },
-        },
-    )
-    assert create_response.status_code == status.HTTP_201_CREATED, create_response.text
-    host_id = create_response.json()["id"]
+    created_ids = []
 
     try:
+        inbound_list = get_inbounds(access_token)
+        assert inbound_list
+        inbound = inbound_list[0]
+
+        create_response = client.post(
+            "/api/host",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "remark": unique_name("test_host_finalmask_udphop"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": inbound,
+                "priority": 1,
+                "final_mask_settings": {
+                    "udp": [
+                        {
+                            "type": "udphop",
+                            "settings": {
+                                "mode": "intervalLocal,intervalRemote",
+                                "interval": "",
+                                "remoteIPs": ["203.0.113.0/24"],
+                                "remotePorts": [20000, "20005-20010"],
+                            },
+                        }
+                    ]
+                },
+            },
+        )
+        if create_response.status_code == status.HTTP_201_CREATED:
+            created_ids.append(create_response.json()["id"])
+        assert create_response.status_code == status.HTTP_201_CREATED, create_response.text
+        host_id = create_response.json()["id"]
+
         get_res = client.get(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
         assert get_res.status_code == status.HTTP_200_OK
-        xray = (get_res.json().get("fragment_settings") or {}).get("xray") or {}
-        assert xray.get("interval") == "5-10"
-        assert xray.get("length") == "10-20"
-        assert "delay" not in xray
+        layer = get_res.json()["final_mask_settings"]["udp"][0]
+        assert layer["type"] == "udphop"
+        assert layer["settings"]["mode"] == "intervalLocal,intervalRemote"
+        assert layer["settings"]["remoteIPs"] == ["203.0.113.0/24"]
+        assert layer["settings"]["remotePorts"] == "20000,20005-20010"
+        assert layer["settings"].get("interval") is None
+
+        invalid_response = client.post(
+            "/api/host",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "remark": unique_name("test_host_finalmask_udphop_invalid"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": inbound,
+                "priority": 1,
+                "final_mask_settings": {"udp": [{"type": "udphop", "settings": {"mode": "random"}}]},
+            },
+        )
+        if invalid_response.status_code == status.HTTP_201_CREATED:
+            created_ids.append(invalid_response.json()["id"])
+        assert invalid_response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, invalid_response.text
     finally:
-        client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
+        for host_id in created_ids:
+            client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
+        delete_core(access_token, core["id"])
+
+
+def test_host_finalmask_noise_exp_invalid(access_token):
+    """exp noise needs a non-empty packet template."""
+    core = create_core(access_token)
+    created_ids = []
+
+    try:
+        inbound_list = get_inbounds(access_token)
+        assert inbound_list
+        inbound = inbound_list[0]
+
+        response = client.post(
+            "/api/host",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "remark": unique_name("test_host_finalmask_noise_exp_invalid"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": inbound,
+                "priority": 1,
+                "final_mask_settings": {
+                    "udp": [{"type": "noise", "settings": {"noise": [{"type": "exp", "packet": ""}]}}]
+                },
+            },
+        )
+        if response.status_code == status.HTTP_201_CREATED:
+            created_ids.append(response.json()["id"])
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, response.text
+        assert "exp noise needs a non-empty packet template string" in response.text, response.text
+    finally:
+        for host_id in created_ids:
+            client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
         delete_core(access_token, core["id"])
 
 
@@ -488,4 +567,144 @@ def test_host_finalmask_legacy_interval_to_delays(access_token):
         assert "length" not in settings
     finally:
         client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
+        delete_core(access_token, core["id"])
+
+
+def test_host_finalmask_header_custom_numeric_rand(access_token):
+    """Header-custom rand is an int32 in Xray, and the API returns Xray camelCase keys."""
+    core = create_core(access_token)
+    created_ids = []
+
+    try:
+        inbound = get_inbounds(access_token)[0]
+        header_custom = {
+            "type": "header-custom",
+            "settings": {
+                "client": [{"type": "array", "packet": [1, 2], "rand": "32", "randRange": "32"}],
+                "server": [{"type": "array", "packet": [1, 2], "rand": "", "delay": "5-10", "rand_range": "0-255"}],
+            },
+        }
+        create_response = client.post(
+            "/api/host",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "remark": unique_name("test_host_finalmask_header_rand"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": inbound,
+                "priority": 1,
+                "final_mask_settings": {"udp": [header_custom]},
+            },
+        )
+        if create_response.status_code == status.HTTP_201_CREATED:
+            created_ids.append(create_response.json()["id"])
+        assert create_response.status_code == status.HTTP_201_CREATED, create_response.text
+        host_id = create_response.json()["id"]
+
+        get_res = client.get(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
+        assert get_res.status_code == status.HTTP_200_OK
+        settings = get_res.json()["final_mask_settings"]["udp"][0]["settings"]
+        client_item = settings["client"][0]
+        assert client_item["rand"] == 32
+        assert client_item["randRange"] == "32"
+        server_item = settings["server"][0]
+        assert server_item["randRange"] == "0-255"
+        assert "rand" not in server_item
+        assert "delay" not in server_item
+        assert "rand_range" not in get_res.text
+
+        invalid_response = client.post(
+            "/api/host",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "remark": unique_name("test_host_finalmask_header_rand_invalid"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": inbound,
+                "priority": 1,
+                "final_mask_settings": {
+                    "udp": [{"type": "header-custom", "settings": {"client": [{"type": "array", "rand": "1-8"}]}}]
+                },
+            },
+        )
+        if invalid_response.status_code == status.HTTP_201_CREATED:
+            created_ids.append(invalid_response.json()["id"])
+        assert invalid_response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, invalid_response.text
+    finally:
+        for host_id in created_ids:
+            client.delete(f"/api/host/{host_id}", headers={"Authorization": f"Bearer {access_token}"})
+        delete_core(access_token, core["id"])
+
+
+def test_non_mtproto_host_ignores_mtproto_settings(access_token):
+    core = create_core(access_token)
+    # Use an inbound of the Xray core created here: the global list can start with another core's MTProto inbound.
+    available = set(get_inbounds(access_token))
+    xray_inbound = next(inbound["tag"] for inbound in XRAY_CONFIG["inbounds"] if inbound["tag"] in available)
+    host_id = None
+    try:
+        response = client.post(
+            "/api/host",
+            headers=auth_headers(access_token),
+            json={
+                "remark": unique_name("xray_host_mtproto_settings"),
+                "address": ["127.0.0.1"],
+                "port": 443,
+                "inbound_tag": xray_inbound,
+                "priority": 1,
+                "transport_settings": {"mtproto_settings": {"link_type": "web"}},
+            },
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.text
+        host_id = response.json()["id"]
+    finally:
+        if host_id is not None:
+            client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
+        delete_core(access_token, core["id"])
+
+
+def test_host_keeps_singbox_and_finalmask_without_legacy_settings(access_token):
+    core = create_core(access_token)
+    host_id = None
+    try:
+        inbounds = get_inbounds(access_token)
+        assert inbounds
+        singbox = {"fragment": True, "fragment_fallback_delay": "100ms", "record_fragment": True}
+        finalmask = {
+            "tcp": [{"type": "fragment", "settings": {"packets": "tlshello", "lengths": ["10-20"], "delays": ["5-10"]}}]
+        }
+        payload = {
+            "remark": unique_name("host_camouflage"),
+            "priority": 1,
+            "address": ["127.0.0.1"],
+            "port": 443,
+            "inbound_tag": inbounds[0],
+            "fragment_settings": {
+                "xray": {"packets": "tlshello", "length": "10-20", "interval": "5-10"},
+                "sing_box": singbox,
+            },
+            "noise_settings": {"xray": [{"type": "rand", "packet": "10-20"}]},
+            "final_mask_settings": finalmask,
+        }
+        response = client.post("/api/host", headers=auth_headers(access_token), json=payload)
+        assert response.status_code == status.HTTP_201_CREATED, response.text
+        host_id = response.json()["id"]
+        for data in (
+            response.json(),
+            client.get(f"/api/host/{host_id}", headers=auth_headers(access_token)).json(),
+        ):
+            assert "noise_settings" not in data
+            assert data["fragment_settings"] == {"sing_box": singbox}
+            settings = data["final_mask_settings"]["tcp"][0]["settings"]
+            assert settings["lengths"] == ["10-20"]
+            assert settings["delays"] == ["5-10"]
+
+        payload["fragment_settings"] = {"sing_box": {**singbox, "fragment_fallback_delay": "200ms"}}
+        response = client.put(f"/api/host/{host_id}", headers=auth_headers(access_token), json=payload)
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert response.json()["fragment_settings"]["sing_box"]["fragment_fallback_delay"] == "200ms"
+        assert "noise_settings" not in response.json()
+    finally:
+        if host_id is not None:
+            client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
         delete_core(access_token, core["id"])

@@ -7,29 +7,35 @@ from fastapi import Response
 from fastapi.responses import HTMLResponse
 
 from app.db import AsyncSession
-from app.db.crud.hwid import (
-    get_user_hwid_by_value,
-    get_user_hwid_count,
-    register_user_hwid,
-)
+from app.db.crud.hwid import get_user_hwid_by_value, register_user_hwid
 from app.db.crud.user import get_user_usages, user_sub_update
 from app.db.models import User
 from app.models.admin import AdminDetails
-from app.models.settings import Application, ConfigFormat, HWIDSettings, SubRule, Subscription as SubSettings
-from app.models.stats import UserUsageStatsList
+from app.models.settings import (
+    Application,
+    ConfigFormat,
+    HeaderPlacement,
+    HWIDSettings,
+    SubRule,
+    Subscription as SubSettings,
+)
+from app.models.stats import USAGE_RECORD_GRANULARITY, UserUsageStatsList
 from app.models.subscription import SubscriptionUsageQuery
 from app.models.user import SubscriptionUserResponse, UsersResponseWithInbounds
 from app.settings import hwid_settings, subscription_settings
 from app.subscription import sub_update_buffer as _sub_update_buffer  # noqa: F401  # registers per-worker flush loop
 from app.subscription.share import (
+    TELEGRAM_PAGE_LINKS_FORMAT,
     apply_custom_format_variables,
     encode_title,
     generate_subscription,
     get_effective_custom_variables,
+    inject_body_placement,
     setup_format_variables,
 )
 from app.templates import render_template
-from app.utils.hwid import resolve_effective_hwid_settings
+from app.utils.hwid import resolve_effective_hwid_limit, resolve_effective_hwid_settings
+from app.utils.performance import phase
 from config import template_settings
 
 from . import BaseOperation
@@ -89,6 +95,13 @@ client_config = {
 
 class SubscriptionOperation(BaseOperation):
     _ENCODED_RULE_RESPONSE_HEADERS: ClassVar[set[str]] = {"announce", "profile-title"}
+    _ALWAYS_HTTP_HEADERS: ClassVar[set[str]] = {"content-disposition", "cache-control"}
+    _BODY_PLACEMENT_FORMATS: ClassVar[set[ConfigFormat]] = {
+        ConfigFormat.links,
+        ConfigFormat.links_base64,
+        ConfigFormat.clash,
+        ConfigFormat.clash_meta,
+    }
     _SUB_CONFIG_LOAD: ClassVar[dict[str, bool]] = {
         "load_next_plan": False,
         "load_usage_logs": False,
@@ -102,21 +115,18 @@ class SubscriptionOperation(BaseOperation):
         "load_lifetime_used_traffic": True,
     }
 
+    resolve_subscription_hwid_limit = staticmethod(resolve_effective_hwid_limit)
+
     @staticmethod
     async def validated_user(db_user: User) -> UsersResponseWithInbounds:
-        user = UsersResponseWithInbounds.model_validate(db_user.__dict__)
-        user.inbounds = await db_user.inbounds()
+        with phase("subscription.user_model"):
+            user = UsersResponseWithInbounds.model_validate(db_user.__dict__)
+        with phase("subscription.inbounds"):
+            user.inbounds = await db_user.inbounds()
         user.expire = db_user.expire
         user.lifetime_used_traffic = db_user.lifetime_used_traffic
 
         return user
-
-    @staticmethod
-    async def detect_client_type(user_agent: str, rules: list[SubRule]) -> ConfigFormat | None:
-        """Detect the appropriate client configuration based on the user agent."""
-        for rule in rules:
-            if re.match(rule.pattern, user_agent):
-                return rule.target
 
     @staticmethod
     def detect_client_rule(user_agent: str, rules: list[SubRule]) -> SubRule | None:
@@ -221,35 +231,17 @@ class SubscriptionOperation(BaseOperation):
     def _format_rule_response_headers(
         cls, rule: SubRule | None, format_variables: dict[str, str | int | float]
     ) -> dict[str, str]:
-        if not rule or not rule.response_headers:
-            return {}
-
-        headers: dict[str, str] = {}
-        for raw_name, raw_value in rule.response_headers.items():
-            header_name = str(raw_name).strip()
-            if not header_name or raw_value is None:
-                continue
-
-            formatted_value = cls._stringify_rule_header_value(raw_value, format_variables)
-            if not formatted_value:
-                continue
-
-            if header_name.lower() in cls._ENCODED_RULE_RESPONSE_HEADERS:
-                formatted_value = encode_title(formatted_value)
-
-            headers[header_name] = formatted_value
-
-        return headers
+        return cls._format_response_headers(rule.response_headers if rule else None, format_variables)
 
     @classmethod
-    def _format_subscription_response_headers(
-        cls, sub_settings: SubSettings, format_variables: dict[str, str | int | float]
+    def _format_response_headers(
+        cls, raw_headers: dict[str, Any] | None, format_variables: dict[str, str | int | float]
     ) -> dict[str, str]:
-        if not sub_settings.response_headers:
+        if not raw_headers:
             return {}
 
         headers: dict[str, str] = {}
-        for raw_name, raw_value in sub_settings.response_headers.items():
+        for raw_name, raw_value in raw_headers.items():
             header_name = str(raw_name).strip()
             if not header_name or raw_value is None:
                 continue
@@ -264,6 +256,63 @@ class SubscriptionOperation(BaseOperation):
             headers[header_name] = formatted_value
 
         return headers
+
+    async def _build_config_headers(
+        self,
+        user: UsersResponseWithInbounds,
+        request_url: str,
+        sub_settings: SubSettings,
+        client_type: ConfigFormat,
+        *,
+        inline: bool = False,
+        extension: str = "",
+        rule: SubRule | None = None,
+    ) -> dict[str, str]:
+        headers = self.create_response_headers(user, request_url, sub_settings, inline=inline, extension=extension)
+        try:
+            variables = await self._get_rule_response_header_variables(user, client_type)
+            headers.update(self._format_response_headers(sub_settings.response_headers, variables))
+            headers.update(self._format_rule_response_headers(rule, variables))
+            headers = self.sanitize_response_headers(headers)
+        except ValueError as exc:
+            await self.raise_error(message=str(exc), code=400)
+
+        return headers
+
+    def _config_response(
+        self,
+        conf: str | bytes,
+        media_type: str,
+        headers: dict[str, str],
+        placement: HeaderPlacement,
+        client_type: ConfigFormat,
+    ) -> Response:
+        headers, body_lines = self._split_headers_for_placement(headers, placement, client_type)
+        if body_lines:
+            conf = inject_body_placement(
+                conf, body_lines, placement.value, client_config.get(client_type, {}).get("as_base64", False)
+            )
+        return Response(content=conf, media_type=media_type, headers=headers)
+
+    @classmethod
+    def _split_headers_for_placement(
+        cls,
+        headers: dict[str, str],
+        placement: HeaderPlacement,
+        client_type: ConfigFormat | None,
+    ) -> tuple[dict[str, str], list[str]]:
+        """Split response headers into (still-HTTP headers, body comment lines) per placement setting."""
+        if placement == HeaderPlacement.header or client_type not in cls._BODY_PLACEMENT_FORMATS:
+            return headers, []
+
+        http_headers: dict[str, str] = {}
+        body_lines: list[str] = []
+        for key, value in headers.items():
+            if key.lower() in cls._ALWAYS_HTTP_HEADERS:
+                http_headers[key] = value
+            else:
+                body_lines.append(f"#{key}: {value}")
+        return http_headers, body_lines
 
     @staticmethod
     def _stringify_rule_header_value(value: Any, format_variables: dict[str, str | int | float]) -> str:
@@ -318,6 +367,17 @@ class SubscriptionOperation(BaseOperation):
             config["media_type"],
         )
 
+    async def fetch_page_links(self, user: UsersResponseWithInbounds) -> list[str]:
+        """Share links for the subscription page and the dashboard, including Telegram proxy links."""
+        sub_settings = await subscription_settings()
+        conf = await generate_subscription(
+            user=user,
+            config_format=TELEGRAM_PAGE_LINKS_FORMAT,
+            as_base64=False,
+            randomize_order=sub_settings.randomize_order,
+        )
+        return conf.splitlines()
+
     @staticmethod
     def is_hwid_enabled(
         global_hwid_conf: HWIDSettings,
@@ -343,17 +403,6 @@ class SubscriptionOperation(BaseOperation):
             forced = False
 
         return forced or (effective_limit is not None and effective_limit > 0)
-
-    @staticmethod
-    def resolve_subscription_hwid_limit(
-        user_hwid_limit: int | None,
-        effective_hwid_conf: HWIDSettings | None,
-    ) -> int | None:
-        if user_hwid_limit is not None:
-            return user_hwid_limit
-        if effective_hwid_conf is None or not effective_hwid_conf.enabled:
-            return None
-        return effective_hwid_conf.fallback_limit
 
     async def is_user_hwid_enabled(self, db_user: User, *, is_manual_sub: bool = False) -> bool:
         role_hwid_settings = db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None
@@ -409,16 +458,9 @@ class SubscriptionOperation(BaseOperation):
                 last_used = last_used.replace(tzinfo=UTC)
             if last_used is not None and (dt.now(UTC) - last_used).total_seconds() < 300:
                 return
-            await register_user_hwid(db, user_id, x_hwid, x_device_os, x_ver_os, x_device_model)
-            return
 
-        # It's a new HWID, check limit
-        if limit is not None and limit > 0:
-            current_count = await get_user_hwid_count(db, user_id)
-            if current_count >= limit:
-                await self.raise_error(message="Device limit reached", code=403)
-
-        await register_user_hwid(db, user_id, x_hwid, x_device_os, x_ver_os, x_device_model)
+        if not await register_user_hwid(db, user_id, x_hwid, x_device_os, x_ver_os, x_device_model, limit=limit):
+            await self.raise_error(message="Device limit reached", code=403)
 
     async def user_subscription(
         self,
@@ -437,7 +479,16 @@ class SubscriptionOperation(BaseOperation):
         Provides a subscription link based on the user agent (Clash, V2Ray, etc.).
         """
         sub_settings: SubSettings = await subscription_settings()
-        db_user = await self.get_validated_sub(db, token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
+        matched_rule = self.detect_client_rule(user_agent, sub_settings.rules)
+        wireguard_fast = (
+            "text/html" not in accept_header
+            and matched_rule is not None
+            and matched_rule.target == ConfigFormat.wireguard
+        )
+        with phase("subscription.user_lookup"):
+            db_user = await self.get_validated_sub(
+                db, token, load_admin_role=True, wireguard_fast=wireguard_fast, **self._SUB_CONFIG_LOAD
+            )
         role_hwid_settings = db_user.admin.role.hwid if db_user.admin and db_user.admin.role else None
         user = await self.validated_user(db_user)
         is_browser_request = "text/html" in accept_header
@@ -455,11 +506,7 @@ class SubscriptionOperation(BaseOperation):
             )
             links = []
             if is_allow_browser_config:
-                conf, media_type = await self.fetch_config(
-                    user,
-                    ConfigFormat.links,
-                )
-                links = conf.splitlines()
+                links = await self.fetch_page_links(user)
 
             format_variables = await self.get_format_variables(user)
             formatted_announce = self._format_announce(sub_settings, format_variables)
@@ -473,6 +520,10 @@ class SubscriptionOperation(BaseOperation):
                 )
             )
         else:
+            # Reject unsupported clients before registering the HWID, so they never use up a device slot
+            client_type = matched_rule.target if matched_rule else None
+            if client_type == ConfigFormat.block or not client_type:
+                await self.raise_error(message="Client not supported", code=406)
             await self.validate_and_register_hwid(
                 db,
                 db_user.id,
@@ -483,44 +534,24 @@ class SubscriptionOperation(BaseOperation):
                 x_ver_os,
                 x_device_model,
             )
-            matched_rule = self.detect_client_rule(user_agent, sub_settings.rules)
-            client_type = matched_rule.target if matched_rule else None
-            if client_type == ConfigFormat.block or not client_type:
-                await self.raise_error(message="Client not supported", code=406)
 
             # Update user subscription info
             await user_sub_update(db, db_user.id, user_agent, ip=ip, hwid=x_hwid)
-            conf, media_type = await self.fetch_config(user, client_type)
+            with phase("subscription.render"):
+                conf, media_type = await self.fetch_config(user, client_type)
 
             # If disable_sub_template is True and it's a browser request, use inline to view instead of download
             inline_view = sub_settings.disable_sub_template and is_browser_request
-            response_headers = self.create_response_headers(
-                user,
-                request_url,
-                sub_settings,
-                inline=inline_view,
-                extra_headers={},
+            response_headers = await self._build_config_headers(
+                user, request_url, sub_settings, client_type, inline=inline_view, rule=matched_rule
             )
-            try:
-                response_headers.update(
-                    self._format_subscription_response_headers(
-                        sub_settings, await self._get_rule_response_header_variables(user, client_type)
-                    )
-                )
-                response_headers.update(
-                    self._format_rule_response_headers(
-                        matched_rule, await self._get_rule_response_header_variables(user, client_type)
-                    )
-                )
-                response_headers = self.sanitize_response_headers(response_headers)
-            except ValueError as exc:
-                await self.raise_error(message=str(exc), code=400)
+            return self._config_response(conf, media_type, response_headers, sub_settings.header_placement, client_type)
 
-        # Create response with appropriate headers
-        return Response(content=conf, media_type=media_type, headers=response_headers)
-
-    async def get_format_variables(self, user: UsersResponseWithInbounds) -> dict:
-        """Get format variables for URL formatting."""
+    async def _build_format_variables(
+        self,
+        user: UsersResponseWithInbounds,
+        extra_variables: dict[str, str | int | float] | None = None,
+    ) -> dict:
         sub_settings: SubSettings = await subscription_settings()
         custom_variables = get_effective_custom_variables(user, sub_settings.custom_variables)
         format_variables = setup_format_variables(user, sub_settings.custom_variables)
@@ -529,20 +560,20 @@ class SubscriptionOperation(BaseOperation):
         formatted_title = SubscriptionOperation._format_profile_title(user, format_variables, sub_settings)
 
         format_variables.update({"PROFILE_TITLE": formatted_title})
+        if extra_variables:
+            format_variables.update(extra_variables)
         apply_custom_format_variables(format_variables, custom_variables)
 
         return format_variables
 
+    async def get_format_variables(self, user: UsersResponseWithInbounds) -> dict:
+        """Get format variables for URL formatting."""
+        return await self._build_format_variables(user)
+
     async def _get_rule_response_header_variables(
         self, user: UsersResponseWithInbounds, client_format: ConfigFormat
     ) -> dict[str, str | int | float]:
-        format_variables = await self.get_format_variables(user)
-        format_variables.update({"format": client_format.value})
-        sub_settings: SubSettings = await subscription_settings()
-        apply_custom_format_variables(
-            format_variables, get_effective_custom_variables(user, sub_settings.custom_variables)
-        )
-        return format_variables
+        return await self._build_format_variables(user, extra_variables={"format": client_format.value})
 
     async def user_subscription_with_client_type(
         self,
@@ -560,7 +591,14 @@ class SubscriptionOperation(BaseOperation):
 
         if client_type == ConfigFormat.block or not getattr(sub_settings.manual_sub_request, client_type):
             await self.raise_error(message="Client not supported", code=406)
-        db_user = await self.get_validated_sub(db, token=token, load_admin_role=True, **self._SUB_CONFIG_LOAD)
+        with phase("subscription.user_lookup"):
+            db_user = await self.get_validated_sub(
+                db,
+                token=token,
+                load_admin_role=True,
+                wireguard_fast=client_type == ConfigFormat.wireguard,
+                **self._SUB_CONFIG_LOAD,
+            )
         user = await self.validated_user(db_user)
 
         await self.validate_and_register_hwid(
@@ -575,22 +613,17 @@ class SubscriptionOperation(BaseOperation):
             is_manual_sub=True,
         )
 
-        response_headers = self.create_response_headers(
-            user, request_url, sub_settings, extension=client_config.get(client_type, {}).get("extension", "")
+        response_headers = await self._build_config_headers(
+            user,
+            request_url,
+            sub_settings,
+            client_type,
+            extension=client_config.get(client_type, {}).get("extension", ""),
         )
-        try:
-            response_headers.update(
-                self._format_subscription_response_headers(
-                    sub_settings, await self._get_rule_response_header_variables(user, client_type)
-                )
-            )
-            response_headers = self.sanitize_response_headers(response_headers)
-        except ValueError as exc:
-            await self.raise_error(message=str(exc), code=400)
-        conf, media_type = await self.fetch_config(user, client_type)
+        with phase("subscription.render"):
+            conf, media_type = await self.fetch_config(user, client_type)
 
-        # Create response headers
-        return Response(content=conf, media_type=media_type, headers=response_headers)
+        return self._config_response(conf, media_type, response_headers, sub_settings.header_placement, client_type)
 
     def _build_subscription_body_payload(
         self,
@@ -637,21 +670,14 @@ class SubscriptionOperation(BaseOperation):
         is_hwid_enabled = await self.is_user_hwid_enabled(db_user)
 
         links = []
-        if sub_settings.allow_browser_config:
-            conf, _ = await self.fetch_config(user, ConfigFormat.links)
-            links = conf.splitlines()
+        global_hwid_conf: HWIDSettings = await hwid_settings()
+        if sub_settings.allow_browser_config and (
+            not is_hwid_enabled or not global_hwid_conf.require_hwid_for_manual_sub
+        ):
+            links = await self.fetch_page_links(user)
         format_variables = await self.get_format_variables(user)
         formatted_announce = self._format_announce(sub_settings, format_variables)
-        response_headers = self.create_response_headers(user, request_url, sub_settings)
-        try:
-            response_headers.update(
-                self._format_subscription_response_headers(
-                    sub_settings, await self._get_rule_response_header_variables(user, ConfigFormat.links)
-                )
-            )
-            response_headers = self.sanitize_response_headers(response_headers)
-        except ValueError as exc:
-            await self.raise_error(message=str(exc), code=400)
+        response_headers = await self._build_config_headers(user, request_url, sub_settings, ConfigFormat.links)
 
         return self._build_raw_subscription_payload(
             user,
@@ -675,21 +701,21 @@ class SubscriptionOperation(BaseOperation):
         sub_settings: SubSettings = await subscription_settings()
         user = await self.validated_user(db_user)
 
-        response_headers = self.create_response_headers(
-            user, request_url, sub_settings, extension=client_config.get(client_type, {}).get("extension", "")
+        response_headers = await self._build_config_headers(
+            user,
+            request_url,
+            sub_settings,
+            client_type,
+            extension=client_config.get(client_type, {}).get("extension", ""),
         )
-        try:
-            response_headers.update(
-                self._format_subscription_response_headers(
-                    sub_settings, await self._get_rule_response_header_variables(user, client_type)
-                )
-            )
-            response_headers = self.sanitize_response_headers(response_headers)
-        except ValueError as exc:
-            await self.raise_error(message=str(exc), code=400)
-        conf, media_type = await self.fetch_config(user, client_type)
+        if client_type == ConfigFormat.links:
+            # The dashboard reads this endpoint, so it gets the page links with Telegram proxy links.
+            conf = "\n".join(await self.fetch_page_links(user))
+            media_type = client_config[client_type]["media_type"]
+        else:
+            conf, media_type = await self.fetch_config(user, client_type)
 
-        return Response(content=conf, media_type=media_type, headers=response_headers)
+        return self._config_response(conf, media_type, response_headers, sub_settings.header_placement, client_type)
 
     async def user_subscription_by_id(
         self, db: AsyncSession, user_id: int, admin: AdminDetails, client_type: ConfigFormat, request_url: str = ""
@@ -774,28 +800,13 @@ class SubscriptionOperation(BaseOperation):
 
             # If disable_sub_template is True and it's a browser request, use inline to view instead of download
             inline_view = sub_settings.disable_sub_template and is_browser_request
-            response_headers = self.create_response_headers(
-                user,
-                request_url,
-                sub_settings,
-                inline=inline_view,
-                extra_headers={},
+            response_headers = await self._build_config_headers(
+                user, request_url, sub_settings, client_type, inline=inline_view, rule=matched_rule
             )
-            try:
-                response_headers.update(
-                    self._format_subscription_response_headers(
-                        sub_settings, await self._get_rule_response_header_variables(user, client_type)
-                    )
-                )
-                response_headers.update(
-                    self._format_rule_response_headers(
-                        matched_rule, await self._get_rule_response_header_variables(user, client_type)
-                    )
-                )
-                response_headers = self.sanitize_response_headers(response_headers)
-            except ValueError as exc:
-                await self.raise_error(message=str(exc), code=400)
 
+            response_headers, _ = self._split_headers_for_placement(
+                response_headers, sub_settings.header_placement, client_type
+            )
             config = client_config.get(client_type, {})
             if "media_type" in config:
                 response_headers["content-type"] = config["media_type"]
@@ -809,7 +820,9 @@ class SubscriptionOperation(BaseOperation):
         query: SubscriptionUsageQuery,
     ) -> UserUsageStatsList:
         """Fetches the usage statistics for the user within a specified date range."""
-        start, end = await self.validate_dates(query.start, query.end, True)
+        start, end = await self.validate_dates(
+            query.start, query.end, True, period=query.period, granularity=USAGE_RECORD_GRANULARITY
+        )
 
         db_user = await self.get_validated_sub(
             db,

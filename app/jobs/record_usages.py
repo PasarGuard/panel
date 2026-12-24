@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 import time
 from collections import defaultdict
@@ -7,20 +8,23 @@ from operator import attrgetter
 
 from PasarGuardNodeBridge import NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common.service_pb2 import StatType
-from sqlalchemy import BigInteger, DateTime, and_, bindparam, func, insert, select, union_all, update
+from sqlalchemy import BigInteger, DateTime, and_, any_, bindparam, case, func, insert, or_, select, text, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import ARRAY, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import DatabaseError, OperationalError
+from sqlalchemy.exc import DatabaseError, DataError, IntegrityError, OperationalError
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Insert
 
-from app import scheduler
+from app import on_shutdown, scheduler
 from app.db import GetDB
 from app.db.base import engine
-from app.db.models import Admin, Node, NodeUsage, NodeUserUsage, System, User
+from app.db.models import Admin, Node, NodeOutboundUsage, NodeUsage, NodeUserUsage, System, User
 from app.node import node_manager
 from app.operation.admin_sync import enforce_admin_limits_now
+from app.settings import general_settings
 from app.utils.logger import get_logger
+from app.utils.performance import phase, record_phase, skipped_usage_jobs
 from config import job_settings, runtime_settings, usage_settings
 
 logger = get_logger("record-usages")
@@ -39,6 +43,16 @@ USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT = {
     "sqlite": 400,
 }
 USER_ADMIN_LOOKUP_BATCH_SIZE = 1_000
+MYSQL_JSON_BATCH_SIZE = 2_000
+OUTBOUND_TAG_MAX_LENGTH = 256
+_pending_user_usage_history: defaultdict[tuple[dt, int, int], int] = defaultdict(int)
+_user_usage_history_lock = asyncio.Lock()
+_user_usage_history_last_flush: float | None = None
+# Failed flushes keep at most this many older 10-minute buckets (one hour) next to the current one
+USER_USAGE_HISTORY_MAX_PENDING_BUCKETS = 6
+# Dialects whose node user history is coalesced in memory; SQLite still writes every cycle
+BUFFERED_USER_USAGE_HISTORY_DIALECTS = ("postgresql", "mysql")
+ONLINE_AT_WRITE_INTERVAL = td(minutes=1)
 DEADLOCK_MAX_RETRIES = 5
 
 # Prevent overlapping usage jobs from stacking writes (and deadlocks) when
@@ -46,6 +60,11 @@ DEADLOCK_MAX_RETRIES = 5
 _user_usage_running = False
 _node_usage_running = False
 _usage_coefficient_cache: dict[int, tuple[float, float]] = {}
+
+
+def _monotonic_now() -> float:
+    """Return the process clock used to schedule history flushes."""
+    return time.monotonic()
 
 
 def _chunked(items: list, size: int):
@@ -97,7 +116,7 @@ def build_node_user_usage_upsert(dialect: str, upsert_params: list[dict]):
                 source.c.node_id,
                 func.sum(source.c.value).label("used_traffic"),
             )
-            .select_from(source.join(User, User.id == source.c.uid))
+            .select_from(source.join(User, User.id == source.c.uid).join(Node, Node.id == source.c.node_id))
             .group_by(source.c.created_at, source.c.uid, source.c.node_id)
         )
 
@@ -121,62 +140,298 @@ def build_node_user_usage_upsert(dialect: str, upsert_params: list[dict]):
             )
         ]
 
-    select_parts = []
-    stmt_params = {}
-    for index, param in enumerate(upsert_params):
-        uid_key = f"uid_{index}"
-        node_id_key = f"node_id_{index}"
-        created_at_key = f"created_at_{index}"
-        value_key = f"value_{index}"
-        select_parts.append(
-            select(
-                bindparam(uid_key).label("uid"),
-                bindparam(node_id_key).label("node_id"),
-                bindparam(created_at_key).label("created_at"),
-                bindparam(value_key).label("value"),
-            )
-        )
-        stmt_params[uid_key] = param["uid"]
-        stmt_params[node_id_key] = param["node_id"]
-        stmt_params[created_at_key] = param["created_at"]
-        stmt_params[value_key] = param["value"]
-
-    source = union_all(*select_parts).subquery("source")
-    select_stmt = (
-        select(
-            source.c.created_at,
-            source.c.uid,
-            source.c.node_id,
-            func.sum(source.c.value).label("used_traffic"),
-        )
-        .select_from(source.join(User, User.id == source.c.uid))
-        .group_by(source.c.created_at, source.c.uid, source.c.node_id)
-    )
-
     if dialect == "mysql":
-        insert_source = select_stmt.subquery("insert_source")
-        insert_select_stmt = select(
-            insert_source.c.created_at,
-            insert_source.c.uid,
-            insert_source.c.node_id,
-            insert_source.c.used_traffic,
+        # One statement that asyncmy sends as a multi-row VALUES list; building a UNION of
+        # one SELECT per row cost more CPU than the write itself. IGNORE turns the foreign key
+        # error of a user or node deleted since the stats were read into a warning and skips
+        # that row, as the users and nodes join does on the other dialects.
+        stmt = (
+            mysql_insert(NodeUserUsage)
+            .values(
+                created_at=bindparam("created_at"),
+                user_id=bindparam("uid"),
+                node_id=bindparam("node_id"),
+                used_traffic=bindparam("value"),
+            )
+            .prefix_with("IGNORE")
         )
-        stmt = mysql_insert(NodeUserUsage).from_select(
-            ["created_at", "user_id", "node_id", "used_traffic"],
-            insert_select_stmt,
-        )
-        stmt = stmt.on_duplicate_key_update(used_traffic=NodeUserUsage.used_traffic + insert_source.c.used_traffic)
-        return [(stmt, stmt_params)]
+        stmt = stmt.on_duplicate_key_update(used_traffic=NodeUserUsage.used_traffic + stmt.inserted.used_traffic)
+        return [(stmt, upsert_params)]
 
-    stmt = sqlite_insert(NodeUserUsage).from_select(
-        ["created_at", "user_id", "node_id", "used_traffic"],
-        select_stmt,
+    # SQLite can bind every row to the same statement. Joining both parents
+    # inside the write skips users and nodes deleted during stats collection.
+    source = (
+        select(bindparam("created_at"), User.id, Node.id, bindparam("value"))
+        .select_from(User)
+        .join(Node, Node.id == bindparam("node_id"))
+        .where(User.id == bindparam("uid"))
     )
+    stmt = sqlite_insert(NodeUserUsage).from_select(["created_at", "user_id", "node_id", "used_traffic"], source)
     stmt = stmt.on_conflict_do_update(
         index_elements=["created_at", "user_id", "node_id"],
         set_={"used_traffic": NodeUserUsage.used_traffic + stmt.excluded.used_traffic},
     )
-    return [(stmt, stmt_params)]
+    # SQLite compares the bucket key as text. Match the old sqlite3 adapter
+    # exactly, including the UTC offset, so a mid-bucket upgrade adds to the
+    # existing row. Keep the caller's datetime keys intact for retries.
+    params = [dict(row, created_at=row["created_at"].isoformat(" ")) for row in upsert_params]
+    return [(stmt, params)]
+
+
+def build_node_outbound_usage_upsert(dialect: str, upsert_params: list[dict]):
+    """Build one executemany UPSERT that adds per-outbound deltas to their bucket rows."""
+    values = {
+        "node_id": bindparam("node_id"),
+        "created_at": bindparam("created_at"),
+        "outbound_tag": bindparam("tag"),
+        "uplink": bindparam("up"),
+        "downlink": bindparam("down"),
+    }
+    if dialect == "mysql":
+        # IGNORE skips a row whose node was deleted after the existing-node check
+        stmt = mysql_insert(NodeOutboundUsage).values(**values).prefix_with("IGNORE")
+        stmt = stmt.on_duplicate_key_update(
+            uplink=NodeOutboundUsage.uplink + stmt.inserted.uplink,
+            downlink=NodeOutboundUsage.downlink + stmt.inserted.downlink,
+        )
+        return [(stmt, upsert_params)]
+
+    insert_fn = pg_insert if dialect == "postgresql" else sqlite_insert
+    stmt = insert_fn(NodeOutboundUsage).values(**values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["created_at", "node_id", "outbound_tag"],
+        set_={
+            "uplink": NodeOutboundUsage.uplink + stmt.excluded.uplink,
+            "downlink": NodeOutboundUsage.downlink + stmt.excluded.downlink,
+        },
+    )
+    return [(stmt, upsert_params)]
+
+
+def _pg_users_locked_in_id_order(ids_param: str, *conditions, name: str):
+    """Lock users in id order for a standalone online timestamp update.
+
+    The UPDATE alone locks rows in plan order: with a hash join that probes `users` with a sequential scan,
+    that is heap order. The usage reset and the bulk writers lock users in id order, so the two could
+    deadlock. The UPDATE joins this CTE, which takes the same FOR NO KEY UPDATE locks sorted by id first.
+    `ids_param` names the UPDATE's id array parameter; `= ANY(...)` lets the lock use the primary key.
+    `conditions` get the CTE's `users` alias, so the lock covers the same rows as the UPDATE.
+    """
+    users = aliased(User, name=f"{name}_users")
+    ids = bindparam(ids_param, type_=ARRAY(BigInteger()))
+    return (
+        select(users.id)
+        .where(users.id == any_(ids), *(condition(users) for condition in conditions))
+        .order_by(users.id)
+        .with_for_update(of=users, key_share=True)
+        .cte(name)
+        .prefix_with("MATERIALIZED")
+    )
+
+
+def build_user_traffic_update(dialect: str, usage_params: list[dict]):
+    """Build a set-based user traffic update on PostgreSQL and MySQL, an executemany one on SQLite."""
+    if dialect in ("postgresql", "mysql"):
+        aggregated_usage = defaultdict(int)
+        for param in usage_params:
+            aggregated_usage[param["uid"]] += param["value"]
+
+        aggregated_usage = dict(sorted(aggregated_usage.items()))
+
+    if dialect == "mysql":
+        # asyncmy runs an executemany UPDATE as one round trip per row, so add the
+        # deltas of the whole batch in one statement with a CASE on the primary key
+        stmt = (
+            update(User)
+            .where(User.id.in_(list(aggregated_usage)))
+            .values(used_traffic=User.used_traffic + case(aggregated_usage, value=User.id))
+            .execution_options(synchronize_session=False)
+        )
+        return stmt, None
+
+    if dialect == "postgresql":
+        source = (
+            func.unnest(
+                bindparam("uids", type_=ARRAY(BigInteger())),
+                bindparam("traffic_values", type_=ARRAY(BigInteger())),
+            )
+            .table_valued("uid", "value")
+            .render_derived(name="usage_source")
+        )
+        # Carry the delta through the ordered lock step instead of matching
+        # the same array again via ANY and then joining unnest a second time.
+        users = aliased(User, name="locked_usage_users_users")
+        locked = (
+            select(users.id, source.c.value)
+            .join(source, users.id == source.c.uid)
+            .order_by(users.id)
+            .with_for_update(of=users, key_share=True)
+            .cte("locked_usage_users")
+            .prefix_with("MATERIALIZED")
+        )
+        stmt = (
+            update(User)
+            .where(User.id == locked.c.id)
+            .values(used_traffic=User.used_traffic + locked.c.value)
+            .execution_options(synchronize_session=False)
+        )
+        return (
+            stmt,
+            {
+                "uids": list(aggregated_usage),
+                "traffic_values": list(aggregated_usage.values()),
+            },
+        )
+
+    stmt = (
+        update(User)
+        .where(User.id == bindparam("uid"))
+        .values(used_traffic=User.used_traffic + bindparam("value"))
+        .execution_options(synchronize_session=False)
+    )
+    return stmt, usage_params
+
+
+def build_online_at_updates(dialect: str, user_ids: list[int], now: dt):
+    """Build throttled online timestamp updates without per-user statements."""
+    if not user_ids:
+        return []
+
+    cutoff = now - ONLINE_AT_WRITE_INTERVAL
+
+    def stale(users):
+        return or_(users.online_at.is_(None), users.online_at <= cutoff)
+
+    stale_online_at = stale(User)
+
+    if dialect == "postgresql":
+        locked = _pg_users_locked_in_id_order("online_user_ids", stale, name="locked_online_users")
+        stmt = (
+            update(User)
+            .where(User.id == locked.c.id, stale_online_at)
+            .values(online_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        return [(stmt, {"online_user_ids": user_ids})]
+
+    batch_size = NODE_USER_USAGE_BATCH_SIZE_BY_DIALECT.get(dialect, len(user_ids))
+    return [
+        (
+            update(User)
+            .where(User.id.in_(batch), stale_online_at)
+            .values(online_at=now)
+            .execution_options(synchronize_session=False),
+            None,
+        )
+        for batch in _chunked(user_ids, batch_size)
+    ]
+
+
+def _mysql_json_updates_available() -> bool:
+    # server_version_info is populated when the first connection is checked out.
+    dialect = engine.dialect
+    return dialect.name == "mysql" and not dialect.is_mariadb and (dialect.server_version_info or ()) >= (8, 0, 4)
+
+
+def _mysql_traffic_update(model, online_at=None):
+    # Both table names are fixed. Keep the SQL shape independent of batch size.
+    # Each id must appear once, since a joined UPDATE changes a matching row once.
+    table = "users" if model is User else "admins"
+    params = {}
+    timestamp = ""
+    if online_at is not None:
+        timestamp = (
+            ", target.online_at = CASE WHEN target.online_at IS NULL OR target.online_at <= :cutoff "
+            "THEN :seen ELSE target.online_at END"
+        )
+        params.update(seen=online_at, cutoff=online_at - ONLINE_AT_WRITE_INTERVAL)
+    stmt = text(
+        f"UPDATE {table} AS target JOIN JSON_TABLE(:deltas, '$[*]' COLUMNS ("
+        "uid BIGINT PATH '$[0]' ERROR ON ERROR, delta BIGINT PATH '$[1]' ERROR ON ERROR"
+        ")) AS src ON target.id = src.uid SET target.used_traffic = target.used_traffic + src.delta" + timestamp
+    )
+    return stmt, params
+
+
+def _pg_online_at_value(online_at: dt):
+    stale = or_(User.online_at.is_(None), User.online_at <= online_at - ONLINE_AT_WRITE_INTERVAL)
+    return case((stale, online_at), else_=User.online_at)
+
+
+class _UsageWriteRolledBack(Exception):
+    """The combined write failed and can be replaced by a traffic-only write."""
+
+
+async def _write_traffic_with_online_at(combined, combined_params, traffic_only, traffic_params) -> bool:
+    """Return whether the timestamps were written, falling back only after rollback."""
+    try:
+        await safe_execute(combined, combined_params, report_rollback=True)
+        return True
+    except _UsageWriteRolledBack:
+        logger.exception("Failed to write user traffic with online timestamps; retrying traffic alone")
+    await safe_execute(traffic_only, traffic_params)
+    return False
+
+
+async def update_users_traffic(usage_params: list[dict], *, online_at: dt | None = None) -> list[int]:
+    """Add user traffic deltas, writing due online timestamps in the same statement where supported.
+
+    Returns the ids whose online timestamp was not written when ``online_at`` is given,
+    so the caller can update it separately without risking the traffic increment.
+    """
+    if not usage_params:
+        return []
+
+    dialect = await get_dialect()
+    ordered_params = sorted(usage_params, key=lambda item: int(item["uid"]))
+    async with JOB_SEM:
+        if dialect == "postgresql":
+            stmt, params = build_user_traffic_update(dialect, ordered_params)
+            if online_at is None:
+                await safe_execute(stmt, params)
+                return []
+            combined = stmt.values(online_at=_pg_online_at_value(online_at))
+            if await _write_traffic_with_online_at(combined, params, stmt, params):
+                return []
+            return list(params["uids"])
+
+        if dialect == "mysql" and _mysql_json_updates_available():
+            totals = defaultdict(int)
+            for row in ordered_params:
+                totals[int(row["uid"])] += row["value"]
+            traffic_stmt, _ = _mysql_traffic_update(User)
+            if online_at is not None:
+                combined_stmt, timestamp_params = _mysql_traffic_update(User, online_at)
+            untouched = []
+            for batch in _chunked(list(totals.items()), MYSQL_JSON_BATCH_SIZE):
+                deltas = {"deltas": json.dumps(batch, separators=(",", ":"))}
+                if online_at is None:
+                    await safe_execute(traffic_stmt, deltas)
+                elif not await _write_traffic_with_online_at(
+                    combined_stmt, {**timestamp_params, **deltas}, traffic_stmt, deltas
+                ):
+                    untouched.extend(uid for uid, _ in batch)
+            return untouched
+
+        batch_size = USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT.get(dialect, len(ordered_params))
+        for batch in _chunked(ordered_params, batch_size):
+            await safe_execute(*build_user_traffic_update(dialect, batch))
+
+    if online_at is None:
+        return []
+    return list(dict.fromkeys(int(row["uid"]) for row in ordered_params))
+
+
+async def touch_users_online_at(user_ids: list[int], now: dt | None = None) -> None:
+    if not user_ids:
+        return
+
+    now = now or dt.now(UTC)
+    dialect = await get_dialect()
+    user_ids = sorted(set(user_ids))
+    async with JOB_SEM:
+        for stmt, params in build_online_at_updates(dialect, user_ids, now):
+            await safe_execute(stmt, params)
 
 
 def build_node_usage_upsert(dialect: str, upsert_param: dict):
@@ -271,13 +526,14 @@ def _is_retriable_db_error(err) -> bool:
     if errno in (1213, 1205):
         return True
     orig = getattr(err, "orig", err)
-    if getattr(orig, "code", None) == "40P01":
+    # The asyncpg and psycopg adapters expose the SQLSTATE as `sqlstate`, psycopg2 as `pgcode`
+    if "40P01" in (getattr(orig, "sqlstate", None), getattr(orig, "pgcode", None)):
         return True
     message = str(err).lower()
     return "deadlock" in message or "lock wait timeout" in message or "database is locked" in message
 
 
-async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES):
+async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIES, *, report_rollback: bool = False):
     """
     Safely execute database operations with deadlock and connection handling.
     Creates a fresh DB session for each retry attempt to release locks.
@@ -286,6 +542,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         stmt: SQLAlchemy statement to execute
         params (list[dict], optional): Parameters for the statement
         max_retries (int, optional): Maximum number of attempts including the first
+        report_rollback (bool, optional): Raise _UsageWriteRolledBack when the statement itself failed,
+            so the caller can replace the write. Errors from commit are never retried in this mode.
     """
     statement = stmt
 
@@ -306,17 +564,30 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
         connectable = engine.execution_options(isolation_level="READ COMMITTED")
 
     for attempt in range(max_retries):
+        statement_error = None
         try:
             # engine.begin() ensures commit/rollback + connection return on exit
+            acquiring = time.perf_counter()
             async with connectable.begin() as conn:
-                if params is None:
-                    await conn.execute(statement)
-                else:
-                    await conn.execute(statement, params)
-                return
+                record_phase("usage.connect", (time.perf_counter() - acquiring) * 1000)
+                try:
+                    if params is None:
+                        await conn.execute(statement)
+                    else:
+                        await conn.execute(statement, params)
+                except Exception as err:
+                    statement_error = err
+                    raise
+            return
 
         except (OperationalError, DatabaseError) as err:
             # Session auto-closed by context manager, locks released
+            if report_rollback and err is not statement_error:
+                # The transaction context rolled back if it propagated the statement
+                # error unchanged. An error from commit or cleanup may follow a write
+                # that already took effect, so never replay it.
+                raise
+
             mysql_errno = _mysql_errno(err)
             is_sqlite_locked = "database is locked" in str(err).lower()
 
@@ -340,6 +611,8 @@ async def safe_execute(stmt, params=None, max_retries: int = DEADLOCK_MAX_RETRIE
 
             if attempt >= max_retries - 1 and _is_retriable_db_error(err):
                 logger.error("Usage write failed after %s attempts: %s", max_retries, err)
+            if report_rollback:
+                raise _UsageWriteRolledBack from err
             raise
 
 
@@ -360,43 +633,43 @@ def _get_time_bucket(now: dt | None = None) -> dt:
     return now.replace(minute=(now.minute // 10) * 10, second=0, microsecond=0)
 
 
-async def record_user_stats_batched(all_node_params: dict, usage_coefficients: dict):
-    """
-    Record user statistics for ALL nodes in a single batched UPSERT operation.
-    This eliminates per-node write amplification and reduces lock contention.
-
-    Args:
-        all_node_params: Dict mapping node_id -> list of user stat params
-        usage_coefficients: Dict mapping node_id -> usage coefficient
-    """
-    if not all_node_params:
-        return
-
-    # Aggregate all params across all nodes into single list
-    created_at = _get_time_bucket()
-    dialect = await get_dialect()
-
-    # Prepare parameters for all nodes in one batch
-    upsert_params = []
+def _prepare_node_user_usage_params(
+    all_node_params: dict,
+    usage_coefficients: dict,
+    created_at: dt,
+) -> list[dict]:
+    """Normalize and aggregate nonzero node-user history deltas."""
+    rows = []
     for node_id, params in all_node_params.items():
         if not params:
             continue
         coeff = usage_coefficients.get(node_id, 1.0)
-        for p in params:
-            upsert_params.append(
-                {
-                    "uid": int(p["uid"]),
-                    "value": int(p["value"] * coeff),
-                    "node_id": node_id,
-                    "created_at": created_at,
-                }
-            )
+        # Each node appears once. Release its totals before processing the next
+        # node and avoid allocating a (user, node) tuple for every sample.
+        totals: dict[int, int] = {}
+        for param in params:
+            value = int(param["value"] * coeff)
+            if value:
+                uid = int(param["uid"])
+                totals[uid] = totals.get(uid, 0) + value
+        rows.extend(
+            {"uid": uid, "value": value, "node_id": node_id, "created_at": created_at}
+            for uid, value in totals.items()
+            if value
+        )
+    return rows
 
+
+async def _write_node_user_usage_params(dialect: str, upsert_params: list[dict]) -> None:
+    """Write prepared history deltas using the existing dialect-specific UPSERTs."""
     if not upsert_params:
         return
 
-    # Consistent lock order reduces InnoDB deadlocks across overlapping writers
-    upsert_params.sort(key=lambda item: (item["uid"], item["node_id"]))
+    # Consistent lock order reduces InnoDB deadlocks across overlapping writers.
+    # Node-major order matters: each row's foreign key takes a shared lock on its
+    # nodes.id, so the VALUES list must walk nodes in the same ascending order as
+    # the node traffic UPDATE (see issue #1277).
+    upsert_params.sort(key=lambda item: (item["node_id"] or 0, item["uid"]))
 
     batch_size = NODE_USER_USAGE_BATCH_SIZE_BY_DIALECT.get(dialect, len(upsert_params))
     batches = list(_chunked(upsert_params, batch_size))
@@ -411,23 +684,171 @@ async def record_user_stats_batched(all_node_params: dict, usage_coefficients: d
     # Execute batched UPSERTs with concurrency control
     async with JOB_SEM:
         for batch in batches:
-            queries = build_node_user_usage_upsert(dialect, batch)
-            for stmt, stmt_params in queries:
-                await safe_execute(stmt, stmt_params)
+            try:
+                with phase("usage.history"):
+                    for stmt, stmt_params in build_node_user_usage_upsert(dialect, batch):
+                        await safe_execute(stmt, stmt_params)
+            except (DataError, IntegrityError) as err:
+                # The same rows would be rejected again on every retry and block all later history writes
+                logger.error(
+                    "Dropped %s node user usage history rows (%s bytes) rejected by the database: %s",
+                    len(batch),
+                    sum(param["value"] for param in batch),
+                    getattr(err, "orig", err),
+                )
 
 
-async def record_node_stats_batched(all_node_params: dict):
+async def record_user_stats_batched(all_node_params: dict, usage_coefficients: dict):
+    """Record node-user history immediately using batched dialect-specific UPSERTs."""
+    if not all_node_params:
+        return
+
+    created_at = _get_time_bucket()
+    dialect = await get_dialect()
+    upsert_params = _prepare_node_user_usage_params(all_node_params, usage_coefficients, created_at)
+    await _write_node_user_usage_params(dialect, upsert_params)
+
+
+def _drop_stale_pending_user_usage_history() -> None:
+    """Keep failed flushes from piling up history without limit."""
+    buckets = sorted({created_at for created_at, _, _ in _pending_user_usage_history})
+    if len(buckets) <= USER_USAGE_HISTORY_MAX_PENDING_BUCKETS:
+        return
+    cutoff = buckets[-USER_USAGE_HISTORY_MAX_PENDING_BUCKETS]
+    stale_keys = [key for key in _pending_user_usage_history if key[0] < cutoff]
+    for key in stale_keys:
+        del _pending_user_usage_history[key]
+    logger.error(
+        "Dropped %s buffered node user usage history rows older than %s after repeated flush failures",
+        len(stale_keys),
+        cutoff.isoformat(),
+    )
+
+
+async def _flush_pending_user_usage_history_locked(now_monotonic: float | None = None) -> int:
+    """Flush buffered history while the caller holds the history buffer lock."""
+    global _user_usage_history_last_flush
+
+    if not _pending_user_usage_history:
+        return 0
+
+    upsert_params = [
+        {
+            "uid": uid,
+            "value": value,
+            "node_id": node_id,
+            "created_at": created_at,
+        }
+        for (created_at, uid, node_id), value in _pending_user_usage_history.items()
+        if value
+    ]
+    if upsert_params:
+        dialect = await get_dialect()
+        upsert_params.sort(key=lambda item: (item["uid"], item["node_id"]))
+        batch_size = NODE_USER_USAGE_BATCH_SIZE_BY_DIALECT.get(dialect, len(upsert_params))
+        for batch in _chunked(upsert_params, batch_size):
+            try:
+                await _write_node_user_usage_params(dialect, batch)
+            except Exception:
+                _drop_stale_pending_user_usage_history()
+                raise
+            # Each batch commits on its own, so a later failed batch must not retry this one
+            for param in batch:
+                del _pending_user_usage_history[(param["created_at"], param["uid"], param["node_id"])]
+    _pending_user_usage_history.clear()
+    _user_usage_history_last_flush = now_monotonic if now_monotonic is not None else _monotonic_now()
+    return len(upsert_params)
+
+
+async def flush_user_usage_history_if_due(now_monotonic: float | None = None) -> int:
+    """Flush buffered history once its configured deadline passes."""
+    global _user_usage_history_last_flush
+
+    if not _pending_user_usage_history:
+        return 0
+
+    now_monotonic = now_monotonic if now_monotonic is not None else _monotonic_now()
+    async with _user_usage_history_lock:
+        if _user_usage_history_last_flush is None:
+            _user_usage_history_last_flush = now_monotonic
+            return 0
+        flush_due = now_monotonic - _user_usage_history_last_flush >= usage_settings.user_usage_history_flush_interval
+        if not flush_due:
+            return 0
+        return await _flush_pending_user_usage_history_locked(now_monotonic)
+
+
+async def record_user_stats(all_node_params: dict, usage_coefficients: dict) -> None:
+    """Coalesce PostgreSQL and MySQL history writes while preserving the immediate SQLite path."""
+    if not all_node_params:
+        return
+
+    dialect = await get_dialect()
+    if dialect not in BUFFERED_USER_USAGE_HISTORY_DIALECTS:
+        await record_user_stats_batched(all_node_params, usage_coefficients)
+        return
+
+    created_at = _get_time_bucket()
+    upsert_params = _prepare_node_user_usage_params(all_node_params, usage_coefficients, created_at)
+    if not upsert_params:
+        return
+
+    now_monotonic = _monotonic_now()
+    async with _user_usage_history_lock:
+        bucket_changed = any(key[0] != created_at for key in _pending_user_usage_history)
+        if bucket_changed:
+            try:
+                flushed_rows = await _flush_pending_user_usage_history_locked(now_monotonic)
+                logger.debug("Flushed %s node user usage history rows before bucket rollover", flushed_rows)
+            except Exception:
+                for param in upsert_params:
+                    key = (param["created_at"], param["uid"], param["node_id"])
+                    _pending_user_usage_history[key] += param["value"]
+                raise
+
+        for param in upsert_params:
+            key = (param["created_at"], param["uid"], param["node_id"])
+            _pending_user_usage_history[key] += param["value"]
+
+        if _user_usage_history_last_flush is None:
+            # Preserve the established contract that the first sample is
+            # immediately queryable. Later samples are coalesced until the
+            # configured interval or bucket rollover.
+            flushed_rows = await _flush_pending_user_usage_history_locked(now_monotonic)
+            logger.debug("Flushed %s initial node user usage history rows", flushed_rows)
+            return
+        flush_due = now_monotonic - _user_usage_history_last_flush >= usage_settings.user_usage_history_flush_interval
+        if flush_due:
+            flushed_rows = await _flush_pending_user_usage_history_locked(now_monotonic)
+            logger.debug("Flushed %s coalesced node user usage history rows", flushed_rows)
+
+
+@on_shutdown
+async def _flush_user_usage_history_on_shutdown() -> None:
+    """Best-effort flush of buffered analytical history during graceful shutdown."""
+    async with _user_usage_history_lock:
+        if not _pending_user_usage_history:
+            return
+        try:
+            flushed_rows = await _flush_pending_user_usage_history_locked()
+            logger.info("Flushed %s pending node user usage history rows on shutdown", flushed_rows)
+        except Exception:
+            logger.exception("Failed to flush pending node user usage history during shutdown")
+
+
+async def record_node_stats_batched(all_node_params: dict, created_at: dt | None = None):
     """
     Record node-level statistics for ALL nodes in batched operations.
     This reduces write amplification and lock contention.
 
     Args:
         all_node_params: Dict mapping node_id -> list of node stat params
+        created_at: Bucket to write into; defaults to the current one
     """
     if not all_node_params:
         return
 
-    created_at = _get_time_bucket()
+    created_at = created_at or _get_time_bucket()
     dialect = await get_dialect()
 
     # Process each node's stats with concurrency control
@@ -458,7 +879,59 @@ async def record_node_stats_batched(all_node_params: dict):
     # Execute all node stats with limited concurrency
     tasks = [_record_single_node(node_id, params) for node_id, params in all_node_params.items()]
     if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for node_id, result in zip(all_node_params, results):
+            if isinstance(result, Exception):
+                logger.error("Failed to record node usage history for node %s: %s", node_id, result)
+
+
+def _prepare_node_outbound_usage_params(all_node_params: dict, created_at: dt) -> list[dict]:
+    """Fold outbound deltas into one nonzero row per node and tag."""
+    aggregated: dict[tuple[int, str], list[int]] = {}
+    for node_id, params in all_node_params.items():
+        for param in params or ():
+            tag = (param.get("tag") or "")[:OUTBOUND_TAG_MAX_LENGTH]
+            if not tag:
+                continue
+            totals = aggregated.setdefault((node_id, tag), [0, 0])
+            totals[0] += param.get("up", 0)
+            totals[1] += param.get("down", 0)
+
+    return [
+        {"node_id": node_id, "tag": tag, "up": up, "down": down, "created_at": created_at}
+        for (node_id, tag), (up, down) in sorted(aggregated.items())
+        if up or down
+    ]
+
+
+async def record_outbound_stats_batched(all_node_params: dict, created_at: dt | None = None) -> None:
+    """Record per-outbound history for nodes that still exist."""
+    upsert_params = _prepare_node_outbound_usage_params(all_node_params, created_at or _get_time_bucket())
+    if not upsert_params:
+        return
+
+    # A node deleted since its stats were read would fail the whole batch on its foreign key
+    async with GetDB() as db:
+        existing_ids = set(
+            (
+                await db.execute(select(Node.id).where(Node.id.in_({param["node_id"] for param in upsert_params})))
+            ).scalars()
+        )
+    upsert_params = [param for param in upsert_params if param["node_id"] in existing_ids]
+    if not upsert_params:
+        return
+
+    dialect = await get_dialect()
+    async with JOB_SEM:
+        try:
+            for stmt, stmt_params in build_node_outbound_usage_upsert(dialect, upsert_params):
+                await safe_execute(stmt, stmt_params)
+        except (DataError, IntegrityError) as err:
+            logger.error(
+                "Dropped %s node outbound usage rows rejected by the database: %s",
+                len(upsert_params),
+                getattr(err, "orig", err),
+            )
 
 
 def _process_users_stats_response(stats_response):
@@ -493,7 +966,8 @@ async def _await_usage_job(job_name: str, impl, interval: int, interval_env: str
     # No global wait_for kill: get_stats uses reset=True, so cancelling mid-run drops traffic.
     start = time.monotonic()
     try:
-        await impl()
+        with phase(job_name):
+            await impl()
     except asyncio.CancelledError:
         logger.warning("%s was cancelled", job_name)
     elapsed = time.monotonic() - start
@@ -514,7 +988,8 @@ async def _node_usage_coefficient(node: PasarGuardNode, node_id: int) -> float:
         return cached[0]
     try:
         extra = await node.get_extra()
-        coeff = float(extra.get("usage_coefficient", 1) or 1) if extra else 1.0
+        raw_coeff = extra.get("usage_coefficient") if extra else None
+        coeff = float(raw_coeff) if raw_coeff is not None else 1.0
     except Exception as exc:
         logger.warning("Failed to get extra data for node %s: %s", node_id, exc)
         coeff = cached[0] if cached is not None else 1.0
@@ -570,9 +1045,11 @@ async def get_users_stats(node: PasarGuardNode, node_id: int | None = None):
 
 
 def _process_outbounds_stats_response(stats_response):
-    """Fold outbound uplink/downlink stats into per-row params."""
+    """Fold outbound uplink/downlink stats into per-row params, keeping each outbound tag."""
     params = [
-        {"up": stat.value, "down": 0} if stat.type == "uplink" else {"up": 0, "down": stat.value}
+        {"tag": stat.name, "up": stat.value, "down": 0}
+        if stat.type == "uplink"
+        else {"tag": stat.name, "up": 0, "down": stat.value}
         for stat in filter(attrgetter("value"), stats_response.stats)
     ]
     return params
@@ -597,26 +1074,32 @@ async def calculate_admin_usage(users_usage: list) -> tuple[dict, set[int]]:
     if not users_usage:
         return {}, set()
 
-    # Get unique user IDs from users_usage
-    uids = {int(user_usage["uid"]) for user_usage in users_usage}
-
-    async with GetDB() as db:
-        # Query only relevant users' admin IDs
-        user_admin_pairs = []
-        for uid_batch in _chunked(list(uids), USER_ADMIN_LOOKUP_BATCH_SIZE):
-            stmt = select(User.id, User.admin_id).where(User.id.in_(uid_batch))
-            result = await db.execute(stmt)
-            user_admin_pairs.extend(result.fetchall())
-
-    user_admin_map = {uid: admin_id for uid, admin_id in user_admin_pairs}
+    deltas: dict[int, int] = {}
+    for usage in users_usage:
+        uid = int(usage["uid"])
+        deltas[uid] = deltas.get(uid, 0) + usage["value"]
 
     admin_usage = defaultdict(int)
-    for user_usage in users_usage:
-        admin_id = user_admin_map.get(int(user_usage["uid"]))
-        if admin_id:
-            admin_usage[admin_id] += user_usage["value"]
+    valid_ids = set()
+    users = User.__table__.c
+    lookup = select(users.id, users.admin_id)
+    async with GetDB() as db:
+        # Consume one batch at a time instead of retaining every database row
+        # and a second full mapping from user to admin.
+        dialect = db.bind.dialect.name
+        batch_size = 8_000 if dialect in ("postgresql", "mysql") else USER_ADMIN_LOOKUP_BATCH_SIZE
+        for batch in _chunked(sorted(deltas), batch_size):
+            # A sorted set with no gaps needs only two bound parameters.
+            if batch[-1] - batch[0] + 1 == len(batch):
+                condition = users.id.between(batch[0], batch[-1])
+            else:
+                condition = users.id.in_(batch)
+            for uid, admin_id in await db.execute(lookup.where(condition)):
+                valid_ids.add(uid)
+                if admin_id:
+                    admin_usage[admin_id] += deltas[uid]
 
-    return admin_usage, set(user_admin_map.keys())
+    return admin_usage, valid_ids
 
 
 async def calculate_users_usage(api_params: dict, usage_coefficient: dict) -> list:
@@ -641,6 +1124,13 @@ async def _record_user_usages_impl():
     Separated to allow timeout wrapper.
     """
     job_start_time = time.time()
+    try:
+        flushed_rows = await flush_user_usage_history_if_due()
+        if flushed_rows:
+            logger.debug("Flushed %s due node user usage history rows", flushed_rows)
+    except Exception:
+        logger.exception("Failed to flush due node user usage history; pending rows will be retried")
+
     nodes: tuple[int, PasarGuardNode] = await node_manager.get_healthy_nodes()
 
     if not nodes:
@@ -684,37 +1174,44 @@ async def _record_user_usages_impl():
 
         # Update User table with concurrency control
         if valid_users_usage:
-            valid_users_usage.sort(key=lambda item: int(item["uid"]))
-            user_stmt = (
-                update(User)
-                .where(User.id == bindparam("uid"))
-                .values(used_traffic=User.used_traffic + bindparam("value"), online_at=dt.now(UTC))
-                .execution_options(synchronize_session=False)
-            )
-            dialect = await get_dialect()
-            batch_size = USER_TRAFFIC_UPDATE_BATCH_SIZE_BY_DIALECT.get(dialect, len(valid_users_usage))
-            async with JOB_SEM:
-                for batch in _chunked(valid_users_usage, batch_size):
-                    await safe_execute(user_stmt, batch)
+            online_at = dt.now(UTC)
+            # Supported engines update each row once, including a due online timestamp.
+            untouched = await update_users_traffic(valid_users_usage, online_at=online_at)
+            if untouched:
+                try:
+                    await touch_users_online_at(untouched, online_at)
+                except Exception:
+                    # Traffic totals are authoritative. A delayed online timestamp is
+                    # preferable to aborting the rest of the usage accounting cycle.
+                    logger.exception("Failed to update throttled user online timestamps")
             logger.debug(f"Updated {len(valid_users_usage)} users")
 
         # Update Admin table with concurrency control
         if admin_usage:
-            admin_data = [{"admin_id": aid, "value": val} for aid, val in sorted(admin_usage.items())]
-            admin_stmt = (
-                update(Admin)
-                .where(Admin.id == bindparam("admin_id"))
-                .values(used_traffic=Admin.used_traffic + bindparam("value"))
-                .execution_options(synchronize_session=False)
-            )
+            ordered = sorted(admin_usage.items())
             async with JOB_SEM:
-                await safe_execute(admin_stmt, admin_data)
-            logger.debug(f"Updated {len(admin_data)} admins")
+                if await get_dialect() == "mysql" and _mysql_json_updates_available() and len(ordered) > 1:
+                    # Bound each payload while keeping all admin increments in one transaction.
+                    stmt, _ = _mysql_traffic_update(Admin)
+                    params = [
+                        {"deltas": json.dumps(batch, separators=(",", ":"))}
+                        for batch in _chunked(ordered, MYSQL_JSON_BATCH_SIZE)
+                    ]
+                    await safe_execute(stmt, params)
+                else:
+                    admin_stmt = (
+                        update(Admin)
+                        .where(Admin.id == bindparam("admin_id"))
+                        .values(used_traffic=Admin.used_traffic + bindparam("value"))
+                        .execution_options(synchronize_session=False)
+                    )
+                    await safe_execute(admin_stmt, [{"admin_id": aid, "value": val} for aid, val in ordered])
+            logger.debug(f"Updated {len(ordered)} admins")
             try:
                 await enforce_admin_limits_now(logger=logger)
             except Exception:
                 logger.exception("Failed to enforce admin limits after usage recording")
-        if usage_settings.disable_recording_node_usage:
+        if not (await general_settings()).usage.record_node_usage:
             return
 
         # Batch all node user usage writes into single operation
@@ -726,9 +1223,9 @@ async def _record_user_usages_impl():
                 filtered_node_params[node_id] = filtered_params
 
         if filtered_node_params:
-            await record_user_stats_batched(filtered_node_params, usage_coefficient)
+            await record_user_stats(filtered_node_params, usage_coefficient)
             total_records = sum(len(params) for params in filtered_node_params.values())
-            logger.debug(f"Recorded {total_records} node user usage records across {len(filtered_node_params)} nodes")
+            logger.debug(f"Processed {total_records} node user usage deltas across {len(filtered_node_params)} nodes")
 
         job_duration = time.time() - job_start_time
         logger.debug(
@@ -753,6 +1250,7 @@ async def record_user_usages():
     """
     global _user_usage_running
     if _user_usage_running:
+        skipped_usage_jobs.add(1, {"job": "record_user_usages"})
         logger.warning(
             "record_user_usages skipped; previous run still in progress. %s",
             _usage_job_hint("JOB_RECORD_USER_USAGES_INTERVAL", job_settings.record_user_usages_interval),
@@ -842,11 +1340,21 @@ async def _record_node_usages_impl():
         async with JOB_SEM:
             await safe_execute(system_update_stmt)
 
-        if usage_settings.disable_recording_node_usage:
+        usage = (await general_settings()).usage
+        if not (usage.record_node_usage or usage.record_outbound_usage):
             return
 
-        # Batch all node usage writes
-        await record_node_stats_batched(api_params)
+        # One bucket for both histories, so a tick that crosses a boundary keeps them aligned
+        created_at = _get_time_bucket()
+        if usage.record_node_usage:
+            await record_node_stats_batched(api_params, created_at)
+
+        if usage.record_outbound_usage:
+            try:
+                await record_outbound_stats_batched(api_params, created_at)
+            except Exception:
+                # Node totals are already recorded; per-outbound history is optional
+                logger.exception("Failed to record node outbound usage history")
 
         job_duration = time.time() - job_start_time
         logger.debug(
@@ -864,6 +1372,7 @@ async def record_node_usages():
     """Record node usages. Same skip rules as ``record_user_usages``."""
     global _node_usage_running
     if _node_usage_running:
+        skipped_usage_jobs.add(1, {"job": "record_node_usages"})
         logger.warning(
             "record_node_usages skipped; previous run still in progress. %s",
             _usage_job_hint("JOB_RECORD_NODE_USAGES_INTERVAL", job_settings.record_node_usages_interval),

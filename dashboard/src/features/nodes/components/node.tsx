@@ -11,6 +11,7 @@ import { useNodeReleases } from '@/hooks/use-node-releases'
 import NodeUsageDisplay from './node-usage-display'
 import NodeActionsMenu from './node-actions-menu'
 import UpdateCoreDialog from '@/features/nodes/dialogs/update-core-modal'
+import { isXrayCoreType } from '@/features/core-editor/kit/core-kind'
 import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 
@@ -25,6 +26,7 @@ interface NodeProps {
   canUpdateCore?: boolean
   canReadStats?: boolean
   selectionControl?: ReactNode
+  reorderControl?: ReactNode
   selected?: boolean
 }
 
@@ -39,6 +41,7 @@ export default function Node({
   canUpdateCore = true,
   canReadStats = true,
   selectionControl,
+  reorderControl,
   selected = false,
 }: NodeProps) {
   const { t } = useTranslation()
@@ -48,11 +51,10 @@ export default function Node({
   const { latestVersion: latestNodeVersion, hasUpdate: hasNodeUpdate } = useNodeReleases()
   const coreVersion = node.core_version ?? node.xray_version
   const resolvedCoreType = coresData?.cores?.find(c => c.id === node.core_config_id)?.type ?? null
-  const isWireGuardCore = resolvedCoreType === 'wg'
-  const isXrayBackend = resolvedCoreType !== 'wg'
+  const isXrayBackend = isXrayCoreType(resolvedCoreType)
   const coreUpdateVersion = node.xray_version ?? coreVersion
   const hasCoreUpdate = !!(isXrayBackend && coreUpdateVersion && latestXrayVersion && hasXrayUpdate(coreUpdateVersion))
-  const hasNodeVersionUpdate = !isWireGuardCore && !!latestNodeVersion && !!node.node_version && hasNodeUpdate(node.node_version)
+  const hasNodeVersionUpdate = !!latestNodeVersion && !!node.node_version && hasNodeUpdate(node.node_version)
 
   const getStatusConfig = () => {
     switch (node.status) {
@@ -119,6 +121,7 @@ export default function Node({
         }}
       >
         <div className="flex items-start gap-3 p-3">
+          {reorderControl}
           {selectionControl ? <div className="pt-1">{selectionControl}</div> : null}
           <div className="min-w-0 flex-1">
             {/* Header */}
@@ -235,7 +238,7 @@ export default function Node({
                               <span>{t('version.currentVersion', { defaultValue: 'Current' })}</span>
                               <span className="font-mono font-medium">{node.node_version}</span>
                             </div>
-                            {!isWireGuardCore && latestNodeVersion && (
+                            {latestNodeVersion && (
                               <div className="flex items-center justify-between gap-4">
                                 <span>{t('version.latestVersion', { defaultValue: 'Latest' })}</span>
                                 <span className="font-mono font-medium">{latestNodeVersion}</span>

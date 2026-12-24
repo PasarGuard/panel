@@ -232,7 +232,7 @@
                 text-overflow: ellipsis;
             }
 
-            .copy-button, .qr-button {
+            .copy-button, .qr-button, .open-button {
                 background: hsl(var(--primary));
                 color: hsl(var(--primary-foreground));
                 border: none;
@@ -244,8 +244,15 @@
                 transition: background-color 0.2s;
             }
 
-            .copy-button:hover, .qr-button:hover {
+            .copy-button:hover, .qr-button:hover, .open-button:hover {
                 background: hsl(var(--primary) / 0.9);
+            }
+
+            .open-button {
+                line-height: normal;
+                text-align: center;
+                text-decoration: none;
+                white-space: nowrap;
             }
 
             .copy-all-button {
@@ -479,7 +486,7 @@
                     padding: 6px;
                 }
 
-                .copy-button, .qr-button {
+                .copy-button, .qr-button, .open-button {
                     width: 100%;
                     padding: 8px 12px;
                     font-size: 0.8rem;
@@ -550,7 +557,7 @@
 
             {% if announce %}
             <div class="announcement">
-                <span>{{ announce | replace('\n', '<br>') }}</span>
+                <span>{{ announce | replace('\n', '<br>' | safe) }}</span>
                 {% if announce_url %}
                 <a href="{{ announce_url }}" target="_blank">More info</a>
                 {% endif %}
@@ -602,21 +609,27 @@
                     <input type="text" class="link-input" value="{{ link }}" readonly />
                     <button
                         class="copy-button"
-                        onclick="copyLink('{{ link }}', this)"
+                        data-link="{{ link }}"
+                        onclick="copyLink(this.dataset.link, this)"
                     >
                         Copy
                     </button>
                     <button class="qr-button" data-link="{{ link }}">
                         QR Code
                     </button>
+                    {% if link.startswith(("tg://proxy?", "tg://webproxy?")) %}
+                    <a class="open-button" href="{{ link }}">Open in Telegram</a>
+                    {% endif %}
                 </div>
                 {% endfor %}
+                {% if links %}
                 <button
                     class="copy-all-button"
                     onclick="copyAllLinks(this)"
                 >
                     Copy All Links
                 </button>
+                {% endif %}
             </div>
             {% endif %}
 
@@ -650,7 +663,7 @@
                     </ul>
                     {% endif %}
                     {% if app.import_url %}
-                    <button onclick="importConfig('{{ app.import_url }}')">Import Config</button>
+                    <button data-url="{{ app.import_url }}" onclick="importConfig(this.dataset.url)">Import Config</button>
                     {% endif %}
                 </div>
                 {% endfor %}

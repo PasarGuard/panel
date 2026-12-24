@@ -69,6 +69,8 @@ class ServerSettings(EnvSettings):
     loop: str = Field(default="auto", validation_alias="UVICORN_LOOP")
     proxy_headers: bool = Field(default=False, validation_alias="UVICORN_PROXY_HEADERS")
     forwarded_allow_ips: str | list[str] = Field(default="127.0.0.1", validation_alias="UVICORN_FORWARDED_ALLOW_IPS")
+    gzip_enabled: bool = Field(default=True, validation_alias="GZIP_ENABLED")
+    gzip_minimum_size: int = Field(default=1000, ge=1, validation_alias="GZIP_MINIMUM_SIZE")
 
     @field_validator("ssl_ca_type")
     @classmethod
@@ -99,6 +101,9 @@ class NatsSettings(EnvSettings):
     scheduler_rpc_timeout: float = Field(default=5.0, validation_alias="NATS_SCHEDULER_RPC_TIMEOUT")
     node_command_max_payload_bytes: int = Field(default=900000, validation_alias="NATS_NODE_COMMAND_MAX_PAYLOAD_BYTES")
     node_update_users_batch_size: int = Field(default=100, validation_alias="NATS_NODE_UPDATE_USERS_BATCH_SIZE")
+    # An update of at least this many users is queued per node as bulk entries of
+    # NATS_NODE_UPDATE_USERS_BATCH_SIZE users each instead of one entry per user. 0 disables it.
+    node_bulk_sync_min_users: int = Field(default=20, validation_alias="NATS_NODE_BULK_SYNC_MIN_USERS")
     core_pubsub_channel: str = Field(default="core_hosts_updates", validation_alias="CORE_PUBSUB_CHANNEL")
     host_pubsub_channel: str = Field(default="host_manager_updates", validation_alias="HOST_PUBSUB_CHANNEL")
     telegram_kv_bucket: str = Field(default="pasarguard_telegram", validation_alias="NATS_TELEGRAM_KV_BUCKET")
@@ -110,6 +115,9 @@ class NatsSettings(EnvSettings):
     )
     scheduler_leader_kv_bucket: str = Field(
         default="pasarguard_scheduler_leader", validation_alias="NATS_SCHEDULER_LEADER_KV_BUCKET"
+    )
+    notification_dedup_kv_bucket: str = Field(
+        default="pasarguard_notification_dedup", validation_alias="NATS_NOTIFICATION_DEDUP_KV_BUCKET"
     )
     notification_stream: str = Field(default="NOTIFICATIONS", validation_alias="NATS_NOTIFICATION_STREAM")
     notification_subject: str = Field(default="notifications.queue", validation_alias="NATS_NOTIFICATION_SUBJECT")
@@ -130,8 +138,6 @@ class CorsSettings(EnvSettings):
 class SubscriptionEnvSettings(EnvSettings):
     xray_path: str = Field(default="", validation_alias="XRAY_SUBSCRIPTION_PATH")
     fallback_path: str = Field(default="sub", validation_alias="SUBSCRIPTION_PATH")
-    clients_limit: int = Field(default=10, validation_alias="USER_SUBSCRIPTION_CLIENTS_LIMIT")
-    external_config: str = Field(default="", validation_alias="EXTERNAL_CONFIG")
 
     @cached_property
     def path(self) -> str:
@@ -148,11 +154,6 @@ class TemplateSettings(EnvSettings):
         default="subscription/index.html", validation_alias="SUBSCRIPTION_PAGE_TEMPLATE"
     )
     home_page_template: str = Field(default="home/index.html", validation_alias="HOME_PAGE_TEMPLATE")
-
-
-class UserCleanupSettings(EnvSettings):
-    autodelete_days: int = Field(default=-1, validation_alias="USERS_AUTODELETE_DAYS")
-    include_limited_accounts: bool = Field(default=False, validation_alias="USER_AUTODELETE_INCLUDE_LIMITED_ACCOUNTS")
 
 
 class TelegramEnvSettings(EnvSettings):
@@ -179,6 +180,8 @@ class LoggingSettings(EnvSettings):
 class AuthSettings(EnvSettings):
     sudo_username: str = Field(default="", validation_alias="SUDO_USERNAME")
     sudo_password: str = Field(default="", validation_alias="SUDO_PASSWORD")
+    passkey_rp_id: str = Field(default="", validation_alias="PASSKEY_RP_ID")
+    passkey_origin: str = Field(default="", validation_alias="PASSKEY_ORIGIN")
     sudoers: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -189,11 +192,10 @@ class AuthSettings(EnvSettings):
 
 
 class UsageSettings(EnvSettings):
-    disable_recording_node_usage: bool = Field(default=False, validation_alias="DISABLE_RECORDING_NODE_USAGE")
-    enable_recording_nodes_stats: bool = Field(default=False, validation_alias="ENABLE_RECORDING_NODES_STATS")
-    reset_user_usage_clean_chart_data: bool = Field(
-        default=False,
-        validation_alias="RESET_USER_USAGE_CLEAN_CHART_DATA",
+    user_usage_history_flush_interval: int = Field(
+        default=60,
+        ge=1,
+        validation_alias="USER_USAGE_HISTORY_FLUSH_INTERVAL",
     )
 
 
@@ -215,10 +217,6 @@ class JobSettings(EnvSettings):
     )
 
 
-class FeatureSettings(EnvSettings):
-    stop_nodes_on_shutdown: bool = Field(default=True, validation_alias="STOP_NODES_ON_SHUTDOWN")
-
-
 database_settings = DatabaseSettings()
 server_settings = ServerSettings()
 dashboard_settings = DashboardSettings()
@@ -227,16 +225,11 @@ cors_settings = CorsSettings()
 subscription_env_settings = SubscriptionEnvSettings()
 jwt_settings = JwtSettings()
 template_settings = TemplateSettings()
-user_cleanup_settings = UserCleanupSettings()
 telegram_env_settings = TelegramEnvSettings()
 logging_settings = LoggingSettings()
 auth_settings = AuthSettings()
 usage_settings = UsageSettings()
 job_settings = JobSettings()
-feature_settings = FeatureSettings()
-
-if not database_settings.is_postgresql:
-    usage_settings.enable_recording_nodes_stats = False
 
 if runtime_settings.debug and dashboard_settings.vite_base_api == "/":
     scheme = "https" if server_settings.has_ssl else "http"
