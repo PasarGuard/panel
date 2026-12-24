@@ -1,5 +1,6 @@
+import { useLiveNodeStats } from './use-live-node-stats'
 import { Skeleton } from '@/components/ui/skeleton'
-import { NodeRealtimeStats, NodeSimple, SystemResourceStats, SystemUsersStats, useRealtimeNodeStats } from '@/service/api'
+import { NodeRealtimeStats, NodeSimple, SystemResourceStats, SystemUsersStats } from '@/service/api'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CostumeBarChart } from '@/components/charts/costume-bar-chart'
@@ -51,14 +52,7 @@ export default function StatisticsCharts({
   const selectedNodeConnected = selectedNode?.status === 'connected'
   const shouldFetchNodeRealtime = canViewNodeStats && !!selectedNodeId && selectedNodeConnected
 
-  // Only fetch realtime node stats for connected nodes.
-  const { data: nodeStats, isLoading: isLoadingNodeStats } = useRealtimeNodeStats(selectedNodeId || 0, {
-    query: {
-      enabled: shouldFetchNodeRealtime,
-      refetchInterval: 1500, // Update every 1.5 seconds for faster realtime updates
-      staleTime: 1000, // Consider data stale after 1 second
-    },
-  })
+  const { data: nodeStats, isLoading: isLoadingNodeStats } = useLiveNodeStats(shouldFetchNodeRealtime ? selectedNodeId : undefined)
 
   // Handle resize events to refresh charts
   const handleResize = useCallback(() => {
@@ -95,14 +89,6 @@ export default function StatisticsCharts({
       }
     }
   }, [handleResize])
-
-  // Clear any existing intervals when server selection changes
-  useEffect(() => {
-    return () => {
-      // This cleanup function will run when the component unmounts or when selectedServer changes
-      // The query will be automatically disabled when selectedServer changes due to the enabled option
-    }
-  }, [selectedServer])
 
   if ((actualSelectedServer === 'master' && isLoading) || (canViewNodeStats && isLoadingNodes) || (shouldFetchNodeRealtime && isLoadingNodeStats)) {
     return <StatisticsSkeletons canViewNodeStats={canViewNodeStats} />

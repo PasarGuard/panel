@@ -79,7 +79,7 @@ async def _send_usage_limit_warning_notifications(db):
         candidate_ids = [admin.id for admin in candidate_admins]
 
         # Lock the Admin rows to serialize reminder checks/creation for these admins
-        await db.execute(select(Admin.id).where(Admin.id.in_(candidate_ids)).with_for_update())
+        await db.execute(select(Admin.id).where(Admin.id.in_(candidate_ids)).order_by(Admin.id).with_for_update())
 
         # Fetch existing reminders for this threshold to avoid duplicate notifications
         result = await db.execute(

@@ -108,6 +108,7 @@ export const subscriptionSchema = z.object({
   allow_browser_config: z.boolean().optional(),
   disable_sub_template: z.boolean().optional(),
   randomize_order: z.boolean().optional(),
+  external_links: z.array(z.string()).optional(),
   custom_variables: customVariablesSchema,
   response_headers: z.record(z.string()).optional(),
   header_placement: z.enum(['header', 'body_start', 'body_end']).optional(),
@@ -140,7 +141,6 @@ export type SubscriptionSettingsForm = UseFormReturn<SubscriptionFormInput, unkn
 export const withCustomVariableDefaults = (variables: SubscriptionFormInput['custom_variables']) => (variables ?? []).map(variable => ({ key: variable.key ?? '', value: variable.value ?? '' }))
 export type SubscriptionRuleFormData = SubscriptionFormData['rules'][number]
 export type SubscriptionPlatform = SubscriptionApplicationFormData['platform']
-export type SubscriptionLanguage = NonNullable<SubscriptionApplicationFormData['download_links']>[number]['language']
 
 export const defaultSubscriptionRules: SubscriptionRuleFormData[] = [
   {

@@ -6,11 +6,11 @@ import UsageModal from '@/features/users/dialogs/usage-modal.lazy'
 import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { UserHwidsModal } from '@/features/users/dialogs/user-hwids-modal'
 import { UserSubscriptionClientsModal } from '@/features/users/dialogs/user-subscription-clients-modal'
-import { type UseEditFormValues, type UseFormValues, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
+import { MTPROTO_LIMIT_MAX, type UseEditFormValues, type UseFormValues, mtprotoSettingsSchema, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
@@ -21,11 +21,10 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useAdmin } from '@/hooks/use-admin'
 import useDirDetection from '@/hooks/use-dir-detection'
+import { useIsMobile } from '@/hooks/use-mobile'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
 import {
-  getGeneralSettings,
-  getGetGeneralSettingsQueryKey,
   getGetGroupsSimpleQueryKey,
   modifyUserById,
   setUserDisabledById,
@@ -46,7 +45,8 @@ import { bytesToFormGigabytes, formatBytes, formGigabytesToBytes, gbToBytes } fr
 import { invalidateUserMetricsQueries, upsertUserInUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarClock,
   CalendarPlus,
@@ -330,6 +330,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const canUseUserTemplates = hasPermission(admin, 'templates', 'read_simple')
   const showTemplateTab = canUseUserTemplates || requireTemplateForCreate
   const dir = useDirDetection()
+  const isDrawer = useIsMobile()
   const handleError = useDynamicErrorHandler()
   const [loading, setLoading] = useState(false)
   const status = form.watch('status')
@@ -539,13 +540,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       },
     },
   )
-
-  const { data: generalSettings } = useQuery({
-    queryKey: getGetGeneralSettingsQueryKey(),
-    queryFn: () => getGeneralSettings(),
-    enabled: isDialogOpen,
-    refetchOnMount: true,
-  })
 
   const syncUserCacheFromApiResponse = (user: UserResponse, options?: { allowInsert?: boolean; notifySuccessCallback?: boolean }) => {
     upsertUserInUsersCache(queryClient, user, { allowInsert: options?.allowInsert ?? false })
@@ -1058,6 +1052,15 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
 
         // Clean proxy settings to ensure proper enum values
         const cleanedProxySettings = cleanProxySettings(values.proxy_settings)
+        const mtprotoSettings = values.proxy_settings?.mtproto
+        if (cleanedProxySettings && mtprotoSettings) {
+          // An empty secret is null: the backend keeps the stored one (or generates one for a new user).
+          cleanedProxySettings.mtproto = {
+            ...mtprotoSettings,
+            secret: mtprotoSettings.secret?.trim() || null,
+            user_ad_tag: mtprotoSettings.user_ad_tag?.trim().toLowerCase() ?? '',
+          }
+        }
         const hasProxySettings = !!cleanedProxySettings
 
         const normalizedDataLimitGb = Number(preparedValues.data_limit ?? 0)
@@ -1220,6 +1223,12 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     return arr.join('')
   }
 
+  function generateMtprotoSecret(): string {
+    const bytes = new Uint8Array(16)
+    window.crypto.getRandomValues(bytes)
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  }
+
   const generateAllProxySettings = React.useCallback(() => {
     const newSettings = {
       vmess: { id: uuidv4() },
@@ -1228,12 +1237,34 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       shadowsocks: { password: generatePassword() },
       hysteria: { auth: uuidv4() },
       masque: { password: generatePassword() },
-      // Keep backend-managed peer keys when regenerating the other credentials.
+      // keep the MTProto ad tag and limits; only the secret rotates
+      mtproto: { ...form.getValues('proxy_settings.mtproto'), secret: generateMtprotoSecret() },
+      // WireGuard keys rotate through their dedicated control.
       wireguard: form.getValues('proxy_settings.wireguard'),
     }
     form.setValue('proxy_settings', newSettings as any, { shouldDirty: true, shouldValidate: true })
     handleFieldChange('proxy_settings', newSettings)
     toast.success(t('userDialog.proxySettings.allGenerated', { defaultValue: 'All proxy credentials regenerated' }))
+  }, [form, handleFieldChange, t])
+
+  const setWireGuardKeys = (privateKey: string, publicKey: string) => {
+    form.setValue('proxy_settings.wireguard.private_key', privateKey, { shouldDirty: true })
+    form.setValue('proxy_settings.wireguard.public_key', publicKey, { shouldDirty: true })
+    handleFieldChange('proxy_settings', form.getValues('proxy_settings'))
+  }
+
+  const generateWireGuardProxySettings = () => {
+    const { privateKey, publicKey } = generateWireGuardKeyPair()
+    setWireGuardKeys(privateKey, publicKey)
+    toast.success(t('userDialog.proxySettings.wireguardGenerated', { defaultValue: 'WireGuard keypair generated' }))
+  }
+
+  const generateMtprotoProxySettings = React.useCallback(() => {
+    const secret = generateMtprotoSecret()
+    form.setValue('proxy_settings.mtproto.secret', secret, { shouldDirty: true, shouldValidate: true })
+    form.trigger('proxy_settings.mtproto.secret')
+    handleFieldChange('proxy_settings.mtproto.secret', secret)
+    toast.success(t('userDialog.proxySettings.mtprotoGenerated', { defaultValue: 'MTProto secret generated' }))
   }, [form, handleFieldChange, t])
 
   const hasMeaningfulProxyValue = React.useCallback((value: unknown): boolean => {
@@ -1284,9 +1315,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
             {} as Record<string, unknown>,
           )
 
-          if (protocol === 'shadowsocks' && !cleanedProtocolSettings.method) {
-            delete cleanedProtocolSettings.method
-          }
 
           if (Object.keys(cleanedProtocolSettings).length > 0) {
             acc[protocol] = cleanedProtocolSettings
@@ -1301,7 +1329,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     [hasMeaningfulProxyValue],
   )
 
-  // Regenerate editable proxy credentials; WireGuard peers are managed by the backend.
   const GenerateProxySettingsButton = () => (
     <Button size="icon" type="button" variant="outline" onClick={generateAllProxySettings} className="flex items-center gap-1.5 border-0 text-xs">
       <RefreshCcw className="h-3 w-3" />
@@ -1413,30 +1440,108 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       if (!editingUser) {
         form.setValue('proxy_settings', undefined)
         form.setValue('data_limit', 0)
-        if (generalSettings) {
-          const validMethods = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-poly1305'] as const
-          const method = validMethods.find(m => m === generalSettings.default_method)
-          if (method) {
-            form.setValue('proxy_settings.shadowsocks.method', method)
-          }
-        }
       }
     }
-  }, [isDialogOpen, editingUser, generalSettings, form])
+  }, [isDialogOpen, editingUser, form])
+
+  const actionsMenu = editingUser && (
+    <DropdownMenu modal={false} open={isActionsMenuOpen} onOpenChange={setActionsMenuOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant={isDrawer ? 'ghost' : 'outline'}
+          size="icon"
+          aria-label={t('actions', { defaultValue: 'Actions' })}
+          className={cn(
+            'group',
+            isDrawer
+              ? 'relative size-8 shrink-0 after:absolute after:-inset-1 after:content-[""]'
+              : 'border-border/70 bg-background/80 hover:border-primary/40 hover:bg-primary/5 focus-visible:ring-primary/30 data-[state=open]:border-primary/50 data-[state=open]:bg-primary/10 h-10 w-10 shadow-sm backdrop-blur transition-all hover:shadow-md focus-visible:ring-2',
+          )}
+        >
+          <EllipsisVertical className="text-muted-foreground group-hover:text-foreground group-data-[state=open]:text-foreground h-4 w-4 transition-all duration-200 group-data-[state=open]:rotate-90" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align={isDrawer ? 'end' : 'start'}
+        onEscapeKeyDown={() => setActionsMenuOpen(false)}
+        onPointerDownOutside={() => setActionsMenuOpen(false)}
+        onInteractOutside={() => setActionsMenuOpen(false)}
+      >
+        {canViewAllUserIps && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setActionsMenuOpen(false)
+              setUserAllIPsModalOpen(true)
+            }}
+          >
+            <Network className="mr-2 h-4 w-4" />
+            <span>{t('userAllIPs.ipAddresses', { defaultValue: 'IP addresses' })}</span>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          onSelect={() => {
+            setActionsMenuOpen(false)
+            setUsageModalOpen(true)
+          }}
+        >
+          <PieChart className="mr-2 h-4 w-4" />
+          <span>{t('userDialog.usage', { defaultValue: 'Usage' })}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => {
+            setActionsMenuOpen(false)
+            setSubscriptionClientsModalOpen(true)
+          }}
+        >
+          <Users className="mr-2 h-4 w-4" />
+          <span>{t('subscriptionClients.clients', { defaultValue: 'Clients' })}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => {
+            setActionsMenuOpen(false)
+            setHwidsModalOpen(true)
+          }}
+        >
+          <Fingerprint className="mr-2 h-4 w-4" />
+          <span>{t('hwids.title', { defaultValue: 'Hardware IDs' })}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => {
+            setActionsMenuOpen(false)
+            setRevokeSubDialogOpen(true)
+          }}
+        >
+          <Link2Off className="mr-2 h-4 w-4" />
+          <span>{t('userDialog.revokeSubscription', { defaultValue: 'Revoke subscription' })}</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => {
+            setActionsMenuOpen(false)
+            setResetUsageDialogOpen(true)
+          }}
+        >
+          <RefreshCcw className="mr-2 h-4 w-4" />
+          <span>{t('userDialog.resetUsage', { defaultValue: 'Reset usage' })}</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleModalOpenChange}>
-      <DialogContent className={`h-auto lg:min-w-[900px]`}>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+      <DialogContent className={cn('h-auto lg:min-w-[900px]', isDrawer && 'flex flex-col gap-2.5 overflow-hidden')}>
+        <DialogHeader className={isDrawer ? 'flex-row items-center justify-between pe-0' : undefined}>
+          <DialogTitle className="flex items-center gap-1.5">
             {editingUser ? <Pencil className="h-5 w-5" /> : <UserRoundPlus className="h-5 w-5" />}
             <span>{editingUser ? t('userDialog.editUser', { defaultValue: 'Edit User' }) : t('createUser', { defaultValue: 'Create User' })}</span>
           </DialogTitle>
           <DialogDescription className="sr-only">{editingUser ? t('userDialog.editUser', { defaultValue: 'Edit User' }) : t('createUser', { defaultValue: 'Create User' })}</DialogDescription>
+          {isDrawer && actionsMenu}
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="-mr-4 max-h-[80dvh] overflow-y-auto px-2 pr-4 sm:max-h-[75dvh]">
+          <form onSubmit={form.handleSubmit(onSubmit)} className={isDrawer ? 'flex min-h-0 flex-col gap-4' : 'space-y-4'}>
+            <div className={cn('-mr-4 max-h-[80dvh] overflow-y-auto px-2 pr-4 sm:max-h-[75dvh]', isDrawer && 'min-h-0 flex-1 overscroll-contain')}>
               <div className="flex w-full flex-col items-center justify-between gap-6 lg:flex-row lg:items-start lg:pb-8">
                 <div className="w-full flex-[2] space-y-6">
                   <div className="flex w-full items-center justify-center gap-4">
@@ -1971,38 +2076,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                               </FormItem>
                             )}
                           />
-                          <FormField
-                            control={form.control}
-                            name="proxy_settings.shadowsocks.method"
-                            render={({ field }) => (
-                              <FormItem className="mb-2">
-                                <FormLabel>
-                                  {t('userDialog.proxySettings.shadowsocks')} {t('userDialog.proxySettings.method')}
-                                </FormLabel>
-                                <FormControl>
-                                  <Select
-                                    value={field.value ?? ''}
-                                    onValueChange={val => {
-                                      const methodValue = val || undefined
-                                      field.onChange(methodValue)
-                                      handleFieldChange('proxy_settings.shadowsocks.method', methodValue)
-                                    }}
-                                  >
-                                    <SelectTrigger>
-                                      <SelectValue placeholder={t('userDialog.proxySettings.method')} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="aes-128-gcm">aes-128-gcm</SelectItem>
-                                      <SelectItem value="aes-256-gcm">aes-256-gcm</SelectItem>
-                                      <SelectItem value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</SelectItem>
-                                      <SelectItem value="xchacha20-poly1305">xchacha20-poly1305</SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
                           {/* Hysteria */}
                           <FormField
                             control={form.control}
@@ -2083,6 +2156,166 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                                       <RefreshCcw className="h-3 w-3" />
                                     </Button>
                                   </div>
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          {/* MTProto */}
+                          <FormField
+                            control={form.control}
+                            name="proxy_settings.mtproto.secret"
+                            render={({ field }) => {
+                              const secretIssue = mtprotoSettingsSchema.shape.secret.safeParse(field.value).error?.issues[0]?.message
+                              return (
+                                <FormItem className="mb-2">
+                                  <FormLabel>{t('userDialog.proxySettings.mtprotoSecret', { defaultValue: 'MTProto secret' })}</FormLabel>
+                                  <FormControl>
+                                    <div dir="ltr" className={`flex items-center gap-2 ${dir === 'rtl' ? 'flex-row-reverse' : 'flex-row'}`}>
+                                      <Input
+                                        {...field}
+                                        value={field.value ?? ''}
+                                        placeholder={
+                                          editingUser
+                                            ? t('userDialog.proxySettings.mtprotoSecretPlaceholder', { defaultValue: '32 hex characters, or empty to keep the current one' })
+                                            : t('userDialog.proxySettings.mtprotoSecretPlaceholderNew', { defaultValue: '32 hex characters, or empty to generate one' })
+                                        }
+                                        onChange={e => {
+                                          field.onChange(e)
+                                          form.trigger('proxy_settings.mtproto.secret')
+                                          handleFieldChange('proxy_settings.mtproto.secret', e.target.value)
+                                        }}
+                                      />
+                                      <Button
+                                        size="icon"
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={generateMtprotoProxySettings}
+                                        title={t('userDialog.proxySettings.generateMtprotoSecret', { defaultValue: 'Generate MTProto secret' })}
+                                      >
+                                        <RefreshCcw className="h-3 w-3" />
+                                      </Button>
+                                    </div>
+                                  </FormControl>
+                                  <FormMessage>{secretIssue && t(secretIssue, { defaultValue: 'Must be 32 hex characters' })}</FormMessage>
+                                </FormItem>
+                              )
+                            }}
+                          />
+                          <FormField
+                            control={form.control}
+                            name="proxy_settings.mtproto.user_ad_tag"
+                            render={({ field }) => {
+                              const adTagIssue = mtprotoSettingsSchema.shape.user_ad_tag.safeParse(field.value).error?.issues[0]?.message
+                              return (
+                                <FormItem className="mb-2">
+                                  <FormLabel>{t('userDialog.proxySettings.mtprotoAdTag', { defaultValue: 'MTProto ad tag' })}</FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      {...field}
+                                      dir="ltr"
+                                      value={field.value ?? ''}
+                                      placeholder={t('userDialog.proxySettings.mtprotoAdTagPlaceholder', { defaultValue: "32 hex characters, or empty for the core's ad tag" })}
+                                      onChange={e => {
+                                        field.onChange(e)
+                                        form.trigger('proxy_settings.mtproto.user_ad_tag')
+                                        handleFieldChange('proxy_settings.mtproto.user_ad_tag', e.target.value)
+                                      }}
+                                    />
+                                  </FormControl>
+                                  <FormMessage>{adTagIssue && t(adTagIssue, { defaultValue: 'Must be empty or 32 hex characters' })}</FormMessage>
+                                </FormItem>
+                              )
+                            }}
+                          />
+                          <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {(
+                              [
+                                ['max_tcp_conns', 'mtprotoMaxTcpConns', 'MTProto max connections'],
+                                ['max_unique_ips', 'mtprotoMaxUniqueIps', 'MTProto max IPs'],
+                              ] as const
+                            ).map(([key, labelKey, defaultLabel]) => (
+                              <FormField
+                                key={key}
+                                control={form.control}
+                                name={`proxy_settings.mtproto.${key}`}
+                                render={({ field }) => {
+                                  const limitIssue = mtprotoSettingsSchema.shape[key].safeParse(field.value).error?.issues[0]?.message
+                                  return (
+                                    <FormItem>
+                                      <FormLabel>{t(`userDialog.proxySettings.${labelKey}`, { defaultValue: defaultLabel })}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          dir="ltr"
+                                          type="number"
+                                          inputMode="numeric"
+                                          min={0}
+                                          max={MTPROTO_LIMIT_MAX}
+                                          name={field.name}
+                                          ref={field.ref}
+                                          onBlur={field.onBlur}
+                                          value={field.value ? field.value : ''}
+                                          placeholder={t('userDialog.proxySettings.mtprotoLimitPlaceholder', { defaultValue: "Core's default" })}
+                                          onChange={e => {
+                                            const raw = e.target.value.trim()
+                                            const next = raw === '' ? 0 : Number(raw)
+                                            field.onChange(next)
+                                            form.trigger(`proxy_settings.mtproto.${key}`)
+                                            handleFieldChange(`proxy_settings.mtproto.${key}`, next)
+                                          }}
+                                        />
+                                      </FormControl>
+                                      <FormMessage>{limitIssue && t(limitIssue, { defaultValue: 'Must be a whole number from 0 to 4294967295' })}</FormMessage>
+                                    </FormItem>
+                                  )
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <p className="text-muted-foreground mb-2 text-xs">
+                            {t('userDialog.proxySettings.mtprotoLimitsHint', {
+                              defaultValue: "Empty uses the MTProto core's settings. Limits apply on each node separately.",
+                            })}
+                          </p>
+                          <FormField
+                            control={form.control}
+                            name="proxy_settings.wireguard.private_key"
+                            render={({ field }) => (
+                              <FormItem className="mb-2">
+                                <FormLabel>{t('userDialog.proxySettings.wireguardPrivateKey', { defaultValue: 'WireGuard Private key' })}</FormLabel>
+                                <div dir="ltr" className={`flex items-center gap-2 ${dir === 'rtl' ? 'flex-row-reverse' : 'flex-row'}`}>
+                                  <FormControl>
+                                    <Input
+                                      {...field}
+                                      value={field.value ?? ''}
+                                      onChange={e => {
+                                        const privateKey = e.target.value
+                                        setWireGuardKeys(privateKey, getWireGuardPublicKey(privateKey))
+                                      }}
+                                    />
+                                  </FormControl>
+                                  <Button
+                                    size="icon"
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={generateWireGuardProxySettings}
+                                    aria-label={t('userDialog.proxySettings.generateWireGuardKeyPair', { defaultValue: 'Generate WireGuard keypair' })}
+                                  >
+                                    <RefreshCcw className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={form.control}
+                            name="proxy_settings.wireguard.public_key"
+                            render={({ field }) => (
+                              <FormItem className="mb-2">
+                                <FormLabel>{t('userDialog.proxySettings.wireguardPublicKey', { defaultValue: 'WireGuard Public key' })}</FormLabel>
+                                <FormControl>
+                                  <Input dir="ltr" {...field} value={field.value ?? ''} readOnly />
                                 </FormControl>
                                 <FormMessage />
                               </FormItem>
@@ -2333,157 +2566,77 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
               </div>
               {renderUserMetaPanel('mt-4 lg:hidden')}
             </div>
-            {/* Cancel/Create buttons - always visible */}
-            <div className="-mx-1 mt-2 flex flex-row items-center justify-end gap-3 overflow-x-auto px-1 py-1 sm:mx-0 sm:px-0 sm:pt-2 sm:pb-0">
-              {editingUser && (
-                <DropdownMenu modal={false} open={isActionsMenuOpen} onOpenChange={setActionsMenuOpen}>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      aria-label={t('actions', { defaultValue: 'Actions' })}
-                      className="group border-border/70 bg-background/80 hover:border-primary/40 hover:bg-primary/5 focus-visible:ring-primary/30 data-[state=open]:border-primary/50 data-[state=open]:bg-primary/10 h-10 w-10 shadow-sm backdrop-blur transition-all hover:shadow-md focus-visible:ring-2"
-                    >
-                      <EllipsisVertical className="text-muted-foreground group-hover:text-foreground group-data-[state=open]:text-foreground h-4 w-4 transition-all duration-200 group-data-[state=open]:rotate-90" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="start"
-                    onEscapeKeyDown={() => setActionsMenuOpen(false)}
-                    onPointerDownOutside={() => setActionsMenuOpen(false)}
-                    onInteractOutside={() => setActionsMenuOpen(false)}
-                  >
-                    {canViewAllUserIps && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          setActionsMenuOpen(false)
-                          setUserAllIPsModalOpen(true)
-                        }}
-                      >
-                        <Network className="mr-2 h-4 w-4" />
-                        <span>{t('userAllIPs.ipAddresses', { defaultValue: 'IP addresses' })}</span>
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActionsMenuOpen(false)
-                        setUsageModalOpen(true)
-                      }}
-                    >
-                      <PieChart className="mr-2 h-4 w-4" />
-                      <span>{t('userDialog.usage', { defaultValue: 'Usage' })}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActionsMenuOpen(false)
-                        setSubscriptionClientsModalOpen(true)
-                      }}
-                    >
-                      <Users className="mr-2 h-4 w-4" />
-                      <span>{t('subscriptionClients.clients', { defaultValue: 'Clients' })}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActionsMenuOpen(false)
-                        setHwidsModalOpen(true)
-                      }}
-                    >
-                      <Fingerprint className="mr-2 h-4 w-4" />
-                      <span>{t('hwids.title', { defaultValue: 'Hardware IDs' })}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActionsMenuOpen(false)
-                        setRevokeSubDialogOpen(true)
-                      }}
-                    >
-                      <Link2Off className="mr-2 h-4 w-4" />
-                      <span>{t('userDialog.revokeSubscription', { defaultValue: 'Revoke subscription' })}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActionsMenuOpen(false)
-                        setResetUsageDialogOpen(true)
-                      }}
-                    >
-                      <RefreshCcw className="mr-2 h-4 w-4" />
-                      <span>{t('userDialog.resetUsage', { defaultValue: 'Reset usage' })}</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              <div className="flex shrink-0 items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={e => {
+            <DialogFooter className={isDrawer ? undefined : 'items-center gap-3 pt-2'}>
+              {!isDrawer && actionsMenu}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={e => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onOpenChange(false)
+                }}
+              >
+                {t('cancel', { defaultValue: 'Cancel' })}
+              </Button>
+              <LoaderButton
+                type="submit"
+                isLoading={loading}
+                disabled={!isFormValid}
+                loadingText={editingUser ? t('modifying') : t('creating')}
+                onClick={e => {
+                  if (!isFormValid) {
                     e.preventDefault()
                     e.stopPropagation()
-                    onOpenChange(false)
-                  }}
-                >
-                  {t('cancel', { defaultValue: 'Cancel' })}
-                </Button>
-                <LoaderButton
-                  type="submit"
-                  isLoading={loading}
-                  disabled={!isFormValid}
-                  loadingText={editingUser ? t('modifying') : t('creating')}
-                  onClick={e => {
-                    if (!isFormValid) {
-                      e.preventDefault()
-                      e.stopPropagation()
 
-                      // Check what's missing and show appropriate toast
-                      const currentValues = form.getValues()
+                    // Check what's missing and show appropriate toast
+                    const currentValues = form.getValues()
 
-                      if (selectedTemplateId) {
-                        // Template mode - only username required
-                        if (!currentValues.username || currentValues.username.length < 3) {
-                          toast.error(t('validation.required', { field: t('username', { defaultValue: 'Username' }) }))
-                        }
+                    if (selectedTemplateId) {
+                      // Template mode - only username required
+                      if (!currentValues.username || currentValues.username.length < 3) {
+                        toast.error(t('validation.required', { field: t('username', { defaultValue: 'Username' }) }))
+                      }
+                    } else {
+                      // Regular mode - check required fields
+                      const missingFields = []
+
+                      if (!currentValues.username || currentValues.username.length < 3) {
+                        missingFields.push(t('username', { defaultValue: 'Username' }))
+                      }
+
+                      if (!currentValues.group_ids || !Array.isArray(currentValues.group_ids) || currentValues.group_ids.length === 0) {
+                        missingFields.push(t('groups', { defaultValue: 'Groups' }))
+                      }
+
+                      if (!currentValues.status) {
+                        missingFields.push(t('status', { defaultValue: 'Status' }))
+                      }
+
+                      if (
+                        currentValues.status === 'on_hold' &&
+                        (!currentValues.on_hold_expire_duration || !Number.isFinite(Number(currentValues.on_hold_expire_duration)) || Number(currentValues.on_hold_expire_duration) <= 0)
+                      ) {
+                        missingFields.push(t('templates.expire'))
+                      }
+
+                      if (missingFields.length > 0) {
+                        toast.error(
+                          t('validation.missingFields', {
+                            fields: missingFields.join(', '),
+                            defaultValue: 'Please fill in the required fields: {{fields}}',
+                          }),
+                        )
                       } else {
-                        // Regular mode - check required fields
-                        const missingFields = []
-
-                        if (!currentValues.username || currentValues.username.length < 3) {
-                          missingFields.push(t('username', { defaultValue: 'Username' }))
-                        }
-
-                        if (!currentValues.group_ids || !Array.isArray(currentValues.group_ids) || currentValues.group_ids.length === 0) {
-                          missingFields.push(t('groups', { defaultValue: 'Groups' }))
-                        }
-
-                        if (!currentValues.status) {
-                          missingFields.push(t('status', { defaultValue: 'Status' }))
-                        }
-
-                        if (
-                          currentValues.status === 'on_hold' &&
-                          (!currentValues.on_hold_expire_duration || !Number.isFinite(Number(currentValues.on_hold_expire_duration)) || Number(currentValues.on_hold_expire_duration) <= 0)
-                        ) {
-                          missingFields.push(t('templates.expire'))
-                        }
-
-                        if (missingFields.length > 0) {
-                          toast.error(
-                            t('validation.missingFields', {
-                              fields: missingFields.join(', '),
-                              defaultValue: 'Please fill in the required fields: {{fields}}',
-                            }),
-                          )
-                        } else {
-                          toast.error(t('validation.formInvalid', { defaultValue: 'Form is invalid. Please check all fields.' }))
-                        }
+                        toast.error(t('validation.formInvalid', { defaultValue: 'Form is invalid. Please check all fields.' }))
                       }
                     }
-                  }}
-                >
-                  {editingUser ? t('modify', { defaultValue: 'Modify' }) : t('create', { defaultValue: 'Create' })}
-                </LoaderButton>
-              </div>
-            </div>
+                  }
+                }}
+              >
+                {editingUser ? t('modify', { defaultValue: 'Modify' }) : t('create', { defaultValue: 'Create' })}
+              </LoaderButton>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>

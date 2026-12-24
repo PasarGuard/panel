@@ -3,7 +3,7 @@
  * Do not edit manually.
  * PasarGuardAPI
  * Unified GUI Censorship Resistant Solution
- * OpenAPI spec version: 5.5.1
+ * OpenAPI spec version: 5.6.0
  */
 import {
   useMutation,
@@ -290,14 +290,18 @@ export interface APIKeyResponse {
 
 export interface APIKeyUpdate {
   admin_id?: number | null;
-  name?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name?: string;
   note?: string | null;
   permissions?: RolePermissions | null;
-  inherit_permissions?: boolean | null;
+  inherit_permissions?: boolean;
   expire_date?: string | null;
   max_requests?: number | null;
   delete_on_limit?: boolean;
-  status?: APIKeyStatus | null;
+  status?: APIKeyStatus;
 }
 
 export interface APIKeysResponse {
@@ -320,7 +324,10 @@ export interface CustomVariable {
   value?: string;
 }
 
-export interface UserNotificationEnable {
+/**
+ * An admin's own preferences. Reminders about their users are opt-in.
+ */
+export interface OwnerNotificationEnable {
   create?: boolean;
   modify?: boolean;
   delete?: boolean;
@@ -328,6 +335,8 @@ export interface UserNotificationEnable {
   reset_data_usage?: boolean;
   data_reset_by_next?: boolean;
   subscription_revoked?: boolean;
+  percentage_reached?: boolean;
+  days_left?: boolean;
 }
 
 /**
@@ -342,7 +351,7 @@ export interface AdminContactInfo {
   profile_title?: string | null;
   support_url?: string | null;
   custom_variables?: CustomVariable[];
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
 }
 
 export type AdminCreateStatus = typeof AdminCreateStatus[keyof typeof AdminCreateStatus] | null;
@@ -380,7 +389,7 @@ export interface AdminCreate {
   support_url?: string | null;
   custom_variables?: CustomVariable[] | null;
   note?: string | null;
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   role_id: number;
   permission_overrides?: RoleLimits | null;
   username: string;
@@ -454,7 +463,7 @@ export interface AdminDetails {
   profile_title?: string | null;
   support_url?: string | null;
   custom_variables?: CustomVariable[];
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   total_users?: number;
   used_traffic?: number;
   data_limit?: number | null;
@@ -488,7 +497,7 @@ export interface AdminModify {
   support_url?: string | null;
   custom_variables?: CustomVariable[] | null;
   note?: string | null;
-  notification_enable?: UserNotificationEnable | null;
+  notification_enable?: OwnerNotificationEnable | null;
   role_id?: number | null;
   permission_overrides?: RoleLimits | null;
 }
@@ -567,6 +576,18 @@ export interface AdminSimple {
   id: number;
   username: string;
 }
+
+/**
+ * What happens to the users of an admin that is being deleted.
+ */
+export type AdminUsersAction = typeof AdminUsersAction[keyof typeof AdminUsersAction];
+
+
+export const AdminUsersAction = {
+  keep: 'keep',
+  transfer: 'transfer',
+  delete: 'delete',
+} as const;
 
 /**
  * Response model for admins list with pagination and statistics.
@@ -772,6 +793,21 @@ export interface MasqueHostSettings {
   xmux?: XMuxSettings | null;
 }
 
+export type MtprotoHostSettingsLinkType = typeof MtprotoHostSettingsLinkType[keyof typeof MtprotoHostSettingsLinkType];
+
+
+export const MtprotoHostSettingsLinkType = {
+  auto: 'auto',
+  tls: 'tls',
+  secure: 'secure',
+  classic: 'classic',
+  web: 'web',
+} as const;
+
+export interface MtprotoHostSettings {
+  link_type?: MtprotoHostSettingsLinkType;
+}
+
 export interface XDriveHostSettings {
   xmux?: XMuxSettings | null;
 }
@@ -783,6 +819,7 @@ export interface TransportSettings {
   tcp_settings?: TcpSettings | null;
   websocket_settings?: WebSocketSettings | null;
   masque_settings?: MasqueHostSettings | null;
+  mtproto_settings?: MtprotoHostSettings | null;
   xdrive_settings?: XDriveHostSettings | null;
 }
 
@@ -833,6 +870,10 @@ export const Xudp = {
 } as const;
 
 export interface XrayMuxSettingsOutput {
+  maxInnerConns?: number | null;
+  xudpMaxInnerConns?: number | null;
+  maxReuseTimes?: number | null;
+  xudpMaxReuseTimes?: number | null;
   enabled?: boolean;
   concurrency?: number | null;
   xudpConcurrency?: number | null;
@@ -845,17 +886,6 @@ export interface MuxSettingsOutput {
   xray?: XrayMuxSettingsOutput | null;
 }
 
-export interface XrayFragmentSettings {
-  /** @pattern ^(:?tlshello|[\d-]{1,16})$ */
-  packets: string;
-  /** @pattern ^[\d-]{1,16}$ */
-  length: string;
-  /** @pattern ^[\d-]{1,16}$ */
-  interval: string;
-  maxSplit?: string | null;
-  [key: string]: unknown;
- }
-
 export interface SingBoxFragmentSettings {
   fragment?: boolean;
   /** @pattern ^$|^\d+ms$ */
@@ -864,23 +894,7 @@ export interface SingBoxFragmentSettings {
 }
 
 export interface FragmentSettings {
-  xray?: XrayFragmentSettings | null;
   sing_box?: SingBoxFragmentSettings | null;
-}
-
-export interface XrayNoiseSettings {
-  /** @pattern ^$|^(:?rand|str|base64|hex)$ */
-  type: string;
-  packet?: string | number[] | null;
-  delay?: string | number | null;
-  /** @pattern ip|ipv4|ipv6 */
-  apply_to?: string;
-  rand?: number | string | null;
-  [key: string]: unknown;
- }
-
-export interface NoiseSettings {
-  xray?: XrayNoiseSettings[] | null;
 }
 
 export type UserStatus = typeof UserStatus[keyof typeof UserStatus];
@@ -961,7 +975,6 @@ export interface BaseHost {
   transport_settings?: TransportSettings | null;
   mux_settings?: MuxSettingsOutput | null;
   fragment_settings?: FragmentSettings | null;
-  noise_settings?: NoiseSettings | null;
   random_user_agent?: boolean;
   use_sni_as_host?: boolean;
   vless_route?: string | null;
@@ -995,6 +1008,18 @@ export interface BodyAdminToken {
  * Model for bulk API key selection by IDs.
  */
 export interface BulkAPIKeySelection {
+  ids?: number[];
+}
+
+/**
+ * Model for bulk admin deletion, with what to do with their users.
+ */
+export interface BulkAdminRemove {
+  users_action?: AdminUsersAction;
+  /** ID of the admin that receives the users; required when users_action is transfer. */
+  transfer_to?: number | null;
+  /** Also disable the active and on_hold users that move; only with transfer. */
+  disable_users?: boolean;
   ids?: number[];
 }
 
@@ -1148,27 +1173,6 @@ export interface BulkUsersFromTemplate {
   start_number?: number | null;
 }
 
-export type ShadowsocksMethods = typeof ShadowsocksMethods[keyof typeof ShadowsocksMethods];
-
-
-export const ShadowsocksMethods = {
-  'aes-128-gcm': 'aes-128-gcm',
-  'aes-256-gcm': 'aes-256-gcm',
-  'chacha20-ietf-poly1305': 'chacha20-ietf-poly1305',
-  'xchacha20-poly1305': 'xchacha20-poly1305',
-} as const;
-
-export interface BulkUsersProxy {
-  dry_run?: boolean;
-  group_ids?: number[];
-  admins?: number[];
-  users?: number[];
-  status?: UserStatus[];
-  expire_after?: string | null;
-  expire_before?: string | null;
-  method?: ShadowsocksMethods | null;
-}
-
 export interface BulkUsersSelection {
   ids?: number[];
 }
@@ -1176,6 +1180,32 @@ export interface BulkUsersSelection {
 export interface BulkUsersSetOwner {
   ids?: number[];
   admin_username: string;
+}
+
+export interface CertificateFingerprintRequest {
+  /** PEM certificate or chain; the first certificate is used. */
+  pem?: string | null;
+  /** Certificate file path on the panel server, containing PEM or DER. */
+  file_path?: string | null;
+  /** TLS server hostname or IP address, without a scheme or port. */
+  server?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 65535
+     */
+  port?: number;
+  /** Optional TLS SNI override for server probes. */
+  server_name?: string | null;
+  /**
+     * @minimum 1
+     * @maximum 20
+     */
+  timeout?: number;
+}
+
+export interface CertificateFingerprintResponse {
+  /** SHA-256 of the complete leaf certificate DER, as 64 lowercase hexadecimal characters. */
+  sha256: string;
 }
 
 /**
@@ -1319,6 +1349,10 @@ export interface CoresSimpleResponse {
 export type CreateHostHttpHeaders = {[key: string]: string} | null;
 
 export interface XrayMuxSettingsInput {
+  maxInnerConns?: number | null;
+  xudpMaxInnerConns?: number | null;
+  maxReuseTimes?: number | null;
+  xudpMaxReuseTimes?: number | null;
   enabled?: boolean;
   concurrency?: number | null;
   xudp_concurrency?: number | null;
@@ -1339,7 +1373,21 @@ export const FinalMaskTcpType = {
   fragment: 'fragment',
   sudoku: 'sudoku',
   xmc: 'xmc',
+  'proxy-protocol': 'proxy-protocol',
 } as const;
+
+export type FinalMaskProxyProtocolSettingsVersion = typeof FinalMaskProxyProtocolSettingsVersion[keyof typeof FinalMaskProxyProtocolSettingsVersion];
+
+
+export const FinalMaskProxyProtocolSettingsVersion = {
+  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const;
+
+export interface FinalMaskProxyProtocolSettings {
+  version?: FinalMaskProxyProtocolSettingsVersion;
+  [key: string]: unknown;
+ }
 
 export interface FinalMaskTcpHeaderCustomItem {
   type?: string | null;
@@ -1375,6 +1423,31 @@ export interface FinalMaskSudokuSettings {
   [key: string]: unknown;
  }
 
+export type FinalMaskXmcPaddingDirection = typeof FinalMaskXmcPaddingDirection[keyof typeof FinalMaskXmcPaddingDirection];
+
+
+export const FinalMaskXmcPaddingDirection = {
+  c2s: 'c2s',
+  s2c: 's2c',
+} as const;
+
+export interface FinalMaskXmcPadding {
+  direction: FinalMaskXmcPaddingDirection;
+  /** @pattern ^\d+(-\d+)?$ */
+  length: string;
+  delay?: string | null;
+  [key: string]: unknown;
+ }
+
+export interface FinalMaskYggdrasil {
+  /** @pattern ^https?://[^/?#\s]+(/[^?#\s]*)?$ */
+  api: string;
+  username?: string | null;
+  password?: string | null;
+  player?: string | null;
+  [key: string]: unknown;
+ }
+
 export interface FinalMaskXmcProfile {
   username: string;
   uuid: string;
@@ -1384,6 +1457,12 @@ export interface FinalMaskXmcProfile {
  }
 
 export interface FinalMaskXmcSettings {
+  paddings?: FinalMaskXmcPadding[] | null;
+  noPadding?: boolean | null;
+  protocolVersion?: number | null;
+  dataChannel?: string | null;
+  paddingChannel?: string | null;
+  yggdrasil?: FinalMaskYggdrasil | null;
   hostname?: string | null;
   password?: string | null;
   profiles?: FinalMaskXmcProfile[] | null;
@@ -1391,7 +1470,7 @@ export interface FinalMaskXmcSettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskTcpLayerSettings = FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskSudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
+export type FinalMaskTcpLayerSettings = FinalMaskProxyProtocolSettings | FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskSudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
 
 export interface FinalMaskTcpLayer {
   type: FinalMaskTcpType;
@@ -1409,6 +1488,7 @@ export const FinalMaskUdpType = {
   salamander: 'salamander',
   sudoku: 'sudoku',
   xdns: 'xdns',
+  turn: 'turn',
   xicmp: 'xicmp',
   realm: 'realm',
   udphop: 'udphop',
@@ -1421,6 +1501,26 @@ export const FinalMaskUdpType = {
   'mkcp-original': 'mkcp-original',
   'mkcp-aes128gcm': 'mkcp-aes128gcm',
 } as const;
+
+export interface FinalMaskTurnServer {
+  /** @minLength 1 */
+  server: string;
+  /** @minLength 1 */
+  username: string;
+  /** @minLength 1 */
+  password: string;
+  [key: string]: unknown;
+ }
+
+export interface FinalMaskTurnSettings {
+  /** @minItems 1 */
+  servers: FinalMaskTurnServer[];
+  timeout?: number | null;
+  lifetime?: number | null;
+  idle?: number | null;
+  noChannelBind?: boolean | null;
+  [key: string]: unknown;
+ }
 
 export interface FinalMaskUdpHeaderCustomItem {
   type?: string | null;
@@ -1447,6 +1547,7 @@ export interface FinalMaskDomainSettings {
  }
 
 export interface FinalMaskXdnsDomain {
+  alphabet?: string | null;
   names?: string[];
   lenLimit?: number | null;
   labelLimit?: number | null;
@@ -1528,7 +1629,7 @@ export interface FinalMaskMkcpLegacySettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskUdpLayerSettings = FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskSudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
+export type FinalMaskUdpLayerSettings = FinalMaskTurnSettings | FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskSudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
 
 export interface FinalMaskUdpLayer {
   type: FinalMaskUdpType;
@@ -1595,7 +1696,6 @@ export interface CreateHost {
   transport_settings?: TransportSettings | null;
   mux_settings?: MuxSettingsInput | null;
   fragment_settings?: FragmentSettings | null;
-  noise_settings?: NoiseSettings | null;
   random_user_agent?: boolean;
   use_sni_as_host?: boolean;
   vless_route?: string | null;
@@ -1626,10 +1726,6 @@ export const DataLimitResetStrategy = {
   month: 'month',
   year: 'year',
 } as const;
-
-export interface ExtraSettings {
-  method?: ShadowsocksMethods | null;
-}
 
 export interface Forbidden {
   detail?: string;
@@ -1663,7 +1759,6 @@ export interface NodeHealthSettings {
 }
 
 export interface General {
-  default_method?: ShadowsocksMethods;
   on_hold_timeout_action?: OnHoldTimeoutAction;
   custom_variables?: CustomVariable[] | null;
   usage?: UsageSettings;
@@ -1776,6 +1871,11 @@ export interface HostNotificationEnable {
   modify_hosts?: boolean;
 }
 
+export interface HostPriorityUpdate {
+  id: number;
+  priority: number;
+}
+
 export interface HysteriaSettings {
   /** @minLength 1 */
   auth?: string;
@@ -1797,6 +1897,32 @@ export interface MasqueSettings {
 export interface ModifyUserByTemplate {
   user_template_id: number;
   note?: string | null;
+}
+
+export interface MoveOwnerlessUsers {
+  /** The admin that receives the users. */
+  admin_id: number;
+  /** Also disable the active and on_hold users. */
+  disable_users?: boolean;
+}
+
+export interface MovedUsersResponse {
+  count: number;
+}
+
+export interface MtprotoSettings {
+  secret?: string | null;
+  user_ad_tag?: string;
+  /**
+     * @minimum 0
+     * @maximum 4294967295
+     */
+  max_tcp_conns?: number;
+  /**
+     * @minimum 0
+     * @maximum 4294967295
+     */
+  max_unique_ips?: number;
 }
 
 export interface NextPlanModel {
@@ -1827,7 +1953,10 @@ export interface NodeCreate {
   /** @minimum 0 */
   usage_coefficient?: number;
   connection_type: NodeConnectionType;
-  server_ca: string;
+  /** PEM trust certificate. Inactive when certificate_sha256 is set. */
+  server_ca?: string;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive: number;
   core_config_id: number;
   api_key: string;
@@ -1867,6 +1996,8 @@ export interface NodeModify {
   usage_coefficient?: number | null;
   connection_type?: NodeConnectionType | null;
   server_ca?: string | null;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive?: number | null;
   core_config_id?: number | null;
   api_key?: string | null;
@@ -1900,13 +2031,14 @@ export interface NodeOutboundLatency {
   source: string;
 }
 
-export interface NodeUsageStat {
+export interface NodeOutboundUsageStat {
   period_start: string;
   uplink: number;
   downlink: number;
+  node_id?: number | null;
 }
 
-export type NodeOutboundUsageStatsListStats = {[key: string]: NodeUsageStat[]};
+export type NodeOutboundUsageStatsListStats = {[key: string]: NodeOutboundUsageStat[]};
 
 export type Period = typeof Period[keyof typeof Period];
 
@@ -1919,7 +2051,7 @@ export const Period = {
 } as const;
 
 /**
- * Usage per outbound tag; the key is the tag.
+ * Usage per outbound tag; the key is the tag. With group_by_node each stat also carries its node_id.
  */
 export interface NodeOutboundUsageStatsList {
   period?: Period | null;
@@ -1951,6 +2083,8 @@ export interface NodeResponse {
   usage_coefficient?: number;
   connection_type: NodeConnectionType;
   server_ca: string;
+  /** SHA-256 of the leaf certificate DER. Takes precedence over PEM; neither field uses system trust. */
+  certificate_sha256?: string | null;
   keep_alive: number;
   core_config_id: number | null;
   api_key: string | null;
@@ -2007,6 +2141,12 @@ export interface NodeStatsList {
   stats: NodeStats[];
 }
 
+export interface NodeUsageStat {
+  period_start: string;
+  uplink: number;
+  downlink: number;
+}
+
 export type NodeUsageStatsListStats = {[key: string]: NodeUsageStat[]};
 
 export interface NodeUsageStatsList {
@@ -2057,6 +2197,16 @@ export interface NotificationChannels {
   api_key?: NotificationChannel;
 }
 
+export interface UserNotificationEnable {
+  create?: boolean;
+  modify?: boolean;
+  delete?: boolean;
+  status_change?: boolean;
+  reset_data_usage?: boolean;
+  data_reset_by_next?: boolean;
+  subscription_revoked?: boolean;
+}
+
 export interface NotificationEnable {
   admin?: AdminNotificationEnable;
   admin_role?: BaseNotificationEnable;
@@ -2068,7 +2218,9 @@ export interface NotificationEnable {
   user_template?: BaseNotificationEnable;
   api_key?: BaseNotificationEnable;
   days_left?: boolean;
+  days_left_thresholds?: number[];
   percentage_reached?: boolean;
+  percentage_reached_thresholds?: number[];
 }
 
 export interface NotificationSettings {
@@ -2139,7 +2291,6 @@ export interface TrojanSettings {
 export interface ShadowsocksSettings {
   /** @minLength 22 */
   password?: string;
-  method?: ShadowsocksMethods;
 }
 
 export interface WireGuardSettings {
@@ -2156,6 +2307,7 @@ export interface ProxyTable {
   wireguard?: WireGuardSettings;
   hysteria?: HysteriaSettings;
   masque?: MasqueSettings;
+  mtproto?: MtprotoSettings;
 }
 
 export interface RealityScanRequest {
@@ -2208,6 +2360,9 @@ export interface RemoveAPIKeysResponse {
 export interface RemoveAdminsResponse {
   admins: string[];
   count: number;
+  users_action?: AdminUsersAction;
+  /** Number of users the users_action was applied to. */
+  users_count?: number;
 }
 
 /**
@@ -2345,6 +2500,7 @@ export interface Subscription {
   allow_browser_config?: boolean;
   disable_sub_template?: boolean;
   randomize_order?: boolean;
+  external_links?: string[];
   custom_variables?: CustomVariable[];
   clients_limit?: number;
 }
@@ -2657,7 +2813,6 @@ export interface UserTemplateCreate {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids: number[];
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -2675,7 +2830,6 @@ export interface UserTemplateModify {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids?: number[] | null;
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -2693,7 +2847,6 @@ export interface UserTemplateResponse {
   username_prefix?: string | null;
   username_suffix?: string | null;
   group_ids: number[];
-  extra_settings?: ExtraSettings | null;
   status?: UserStatusCreate | null;
   reset_usages?: boolean | null;
   on_hold_timeout?: number | null;
@@ -2782,6 +2935,24 @@ export interface WorkersHealth {
 }
 
 export type Health200 = { [key: string]: unknown };
+
+export type RemoveAdminParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+disable_users?: boolean;
+};
+
+export type RemoveAdminByUsernameParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+disable_users?: boolean;
+};
+
+export type RemoveAdminByIdParams = {
+users_action?: AdminUsersAction;
+transfer_to?: number | null;
+disable_users?: boolean;
+};
 
 export type GetAdminsParams = {
 ids?: number[] | null;
@@ -2928,6 +3099,7 @@ end?: string | null;
 export type GetOutboundUsageParams = {
 period?: Period;
 node_id?: number | null;
+group_by_node?: boolean;
 start?: string | null;
 end?: string | null;
 };
@@ -3033,6 +3205,7 @@ admin?: string[] | null;
 admin_ids?: number[] | null;
 group?: number[] | null;
 no_group?: boolean;
+no_admin?: boolean;
 search?: string | null;
 status?: UserStatus | UserStatus[] | null;
 sort?: string | null;
@@ -3134,6 +3307,7 @@ export const GetExpiredUsersTarget = {
   on_hold: 'on_hold',
   disabled: 'disabled',
   inactive: 'inactive',
+  ownerless: 'ownerless',
 } as const;
 
 export type DeleteExpiredUsersParams = {
@@ -3153,6 +3327,7 @@ export const DeleteExpiredUsersTarget = {
   on_hold: 'on_hold',
   disabled: 'disabled',
   inactive: 'inactive',
+  ownerless: 'ownerless',
 } as const;
 
 export type GetSubUserUsageParams = {
@@ -3730,22 +3905,22 @@ export const useCreateAdmin = <TError = ErrorType<Unauthorized | Forbidden | Con
       return useMutation(getCreateAdminMutationOptions(options), queryClient);
     }
 
-export const getModifyAdminUrl = (username: string,) => {
+export const getModifyAdminUrl = (id: number,) => {
 
 
 
 
-  return `/api/admin/${username}`
+  return `/api/admin/${id}`
 }
 
 /**
  * Modify an existing admin's details.
  * @summary Modify Admin
  */
-export const modifyAdmin = async (username: string,
+export const modifyAdmin = async (id: number,
     adminModify: AdminModify, options?: RequestInit): Promise<AdminDetails> => {
 
-  return orvalFetcher<AdminDetails>(getModifyAdminUrl(username),
+  return orvalFetcher<AdminDetails>(getModifyAdminUrl(id),
   {
     ...options,
     method: 'PUT',
@@ -3759,8 +3934,8 @@ export const modifyAdmin = async (username: string,
 
 
 export const getModifyAdminMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{username: string;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{username: string;data: BodyType<AdminModify>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext> => {
 
 const mutationKey = ['modifyAdmin'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -3772,10 +3947,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyAdmin>>, {username: string;data: BodyType<AdminModify>}> = (props) => {
-          const {username,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyAdmin>>, {id: number;data: BodyType<AdminModify>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  modifyAdmin(username,data,requestOptions)
+          return  modifyAdmin(id,data,requestOptions)
         }
 
 
@@ -3793,31 +3968,47 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Modify Admin
  */
 export const useModifyAdmin = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{username: string;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyAdmin>>,
         TError,
-        {username: string;data: BodyType<AdminModify>},
+        {id: number;data: BodyType<AdminModify>},
         TContext
       > => {
       return useMutation(getModifyAdminMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminUrl = (username: string,) => {
+export const getRemoveAdminUrl = (id: number,
+    params?: RemoveAdminParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/${username}`
+  return stringifiedParams.length > 0 ? `/api/admin/${id}?${stringifiedParams}` : `/api/admin/${id}`
 }
 
 /**
- * Remove an admin from the database.
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
+ * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin
  */
-export const removeAdmin = async (username: string, options?: RequestInit): Promise<void> => {
+export const removeAdmin = async (id: number,
+    params?: RemoveAdminParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminUrl(username),
+  return orvalFetcher<void>(getRemoveAdminUrl(id,params),
   {
     ...options,
     method: 'DELETE'
@@ -3830,9 +4021,9 @@ export const removeAdmin = async (username: string, options?: RequestInit): Prom
 
 
 
-export const getRemoveAdminMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext> => {
+export const getRemoveAdminMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{id: number;params?: RemoveAdminParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{id: number;params?: RemoveAdminParams}, TContext> => {
 
 const mutationKey = ['removeAdmin'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -3844,10 +4035,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdmin>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdmin>>, {id: number;params?: RemoveAdminParams}> = (props) => {
+          const {id,params} = props ?? {};
 
-          return  removeAdmin(username,requestOptions)
+          return  removeAdmin(id,params,requestOptions)
         }
 
 
@@ -3859,17 +4050,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdmin>>>
 
-    export type RemoveAdminMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin
  */
-export const useRemoveAdmin = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdmin = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdmin>>, TError,{id: number;params?: RemoveAdminParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdmin>>,
         TError,
-        {username: string},
+        {id: number;params?: RemoveAdminParams},
         TContext
       > => {
       return useMutation(getRemoveAdminMutationOptions(options), queryClient);
@@ -3947,20 +4138,37 @@ export const useModifyAdminByUsername = <TError = ErrorType<Unauthorized | Forbi
       return useMutation(getModifyAdminByUsernameMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminByUsernameUrl = (username: string,) => {
+export const getRemoveAdminByUsernameUrl = (username: string,
+    params?: RemoveAdminByUsernameParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/by-username/${username}`
+  return stringifiedParams.length > 0 ? `/api/admin/by-username/${username}?${stringifiedParams}` : `/api/admin/by-username/${username}`
 }
 
 /**
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
+ * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin By Username
  */
-export const removeAdminByUsername = async (username: string, options?: RequestInit): Promise<void> => {
+export const removeAdminByUsername = async (username: string,
+    params?: RemoveAdminByUsernameParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminByUsernameUrl(username),
+  return orvalFetcher<void>(getRemoveAdminByUsernameUrl(username,params),
   {
     ...options,
     method: 'DELETE'
@@ -3973,9 +4181,9 @@ export const removeAdminByUsername = async (username: string, options?: RequestI
 
 
 
-export const getRemoveAdminByUsernameMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext> => {
+export const getRemoveAdminByUsernameMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext> => {
 
 const mutationKey = ['removeAdminByUsername'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -3987,10 +4195,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminByUsername>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminByUsername>>, {username: string;params?: RemoveAdminByUsernameParams}> = (props) => {
+          const {username,params} = props ?? {};
 
-          return  removeAdminByUsername(username,requestOptions)
+          return  removeAdminByUsername(username,params,requestOptions)
         }
 
 
@@ -4002,17 +4210,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminByUsernameMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdminByUsername>>>
 
-    export type RemoveAdminByUsernameMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminByUsernameMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin By Username
  */
-export const useRemoveAdminByUsername = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdminByUsername = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminByUsername>>, TError,{username: string;params?: RemoveAdminByUsernameParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdminByUsername>>,
         TError,
-        {username: string},
+        {username: string;params?: RemoveAdminByUsernameParams},
         TContext
       > => {
       return useMutation(getRemoveAdminByUsernameMutationOptions(options), queryClient);
@@ -4090,20 +4298,37 @@ export const useModifyAdminById = <TError = ErrorType<Unauthorized | Forbidden |
       return useMutation(getModifyAdminByIdMutationOptions(options), queryClient);
     }
 
-export const getRemoveAdminByIdUrl = (adminId: number,) => {
+export const getRemoveAdminByIdUrl = (adminId: number,
+    params?: RemoveAdminByIdParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/by-id/${adminId}`
+  return stringifiedParams.length > 0 ? `/api/admin/by-id/${adminId}?${stringifiedParams}` : `/api/admin/by-id/${adminId}`
 }
 
 /**
+ * Remove an admin.
+ *
+ * - **users_action**: what happens to the admin's users
+ *   - `keep` (default): they stay as they are, without an owner
+ *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
+ *   - `delete`: they are deleted
+ * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
+ * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin By Id
  */
-export const removeAdminById = async (adminId: number, options?: RequestInit): Promise<void> => {
+export const removeAdminById = async (adminId: number,
+    params?: RemoveAdminByIdParams, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveAdminByIdUrl(adminId),
+  return orvalFetcher<void>(getRemoveAdminByIdUrl(adminId,params),
   {
     ...options,
     method: 'DELETE'
@@ -4116,9 +4341,9 @@ export const removeAdminById = async (adminId: number, options?: RequestInit): P
 
 
 
-export const getRemoveAdminByIdMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext> => {
+export const getRemoveAdminByIdMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext> => {
 
 const mutationKey = ['removeAdminById'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -4130,10 +4355,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminById>>, {adminId: number}> = (props) => {
-          const {adminId} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAdminById>>, {adminId: number;params?: RemoveAdminByIdParams}> = (props) => {
+          const {adminId,params} = props ?? {};
 
-          return  removeAdminById(adminId,requestOptions)
+          return  removeAdminById(adminId,params,requestOptions)
         }
 
 
@@ -4145,17 +4370,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RemoveAdminByIdMutationResult = NonNullable<Awaited<ReturnType<typeof removeAdminById>>>
 
-    export type RemoveAdminByIdMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+    export type RemoveAdminByIdMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Remove Admin By Id
  */
-export const useRemoveAdminById = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+export const useRemoveAdminById = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAdminById>>, TError,{adminId: number;params?: RemoveAdminByIdParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAdminById>>,
         TError,
-        {adminId: number},
+        {adminId: number;params?: RemoveAdminByIdParams},
         TContext
       > => {
       return useMutation(getRemoveAdminByIdMutationOptions(options), queryClient);
@@ -4395,7 +4620,7 @@ export function useGetAdminsSimple<TData = Awaited<ReturnType<typeof getAdminsSi
 
 
 
-export const getGetAdminUsageUrl = (username: string,
+export const getGetAdminUsageUrl = (id: number,
     params?: GetAdminUsageParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -4408,17 +4633,17 @@ export const getGetAdminUsageUrl = (username: string,
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/admin/${username}/usage?${stringifiedParams}` : `/api/admin/${username}/usage`
+  return stringifiedParams.length > 0 ? `/api/admin/${id}/usage?${stringifiedParams}` : `/api/admin/${id}/usage`
 }
 
 /**
  * Get admin usage aggregated from user traffic.
  * @summary Get Admin Usage
  */
-export const getAdminUsage = async (username: string,
+export const getAdminUsage = async (id: number,
     params?: GetAdminUsageParams, options?: RequestInit): Promise<UserUsageStatsList> => {
 
-  return orvalFetcher<UserUsageStatsList>(getGetAdminUsageUrl(username,params),
+  return orvalFetcher<UserUsageStatsList>(getGetAdminUsageUrl(id,params),
   {
     ...options,
     method: 'GET'
@@ -4431,31 +4656,31 @@ export const getAdminUsage = async (username: string,
 
 
 
-export const getGetAdminUsageQueryKey = (username: string,
+export const getGetAdminUsageQueryKey = (id: number,
     params?: GetAdminUsageParams,) => {
     return [
-    `/api/admin/${username}/usage`, ...(params ? [params] : [])
+    `/api/admin/${id}/usage`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetAdminUsageQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(username: string,
+export const getGetAdminUsageQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(id: number,
     params?: GetAdminUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetAdminUsageQueryKey(username,params);
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminUsageQueryKey(id,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUsage>>> = ({ signal }) => getAdminUsage(username,params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUsage>>> = ({ signal }) => getAdminUsage(id,params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: username !== null && username !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetAdminUsageQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminUsage>>>
@@ -4463,7 +4688,7 @@ export type GetAdminUsageQueryError = ErrorType<Unauthorized | Forbidden | NotFo
 
 
 export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params: undefined |  GetAdminUsageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getAdminUsage>>,
@@ -4474,7 +4699,7 @@ export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetAdminUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getAdminUsage>>,
@@ -4485,7 +4710,7 @@ export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetAdminUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -4494,12 +4719,12 @@ export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage
  */
 
 export function useGetAdminUsage<TData = Awaited<ReturnType<typeof getAdminUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetAdminUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetAdminUsageQueryOptions(username,params,options)
+  const queryOptions = getGetAdminUsageQueryOptions(id,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -4744,21 +4969,21 @@ export function useGetAdminUsageById<TData = Awaited<ReturnType<typeof getAdminU
 
 
 
-export const getDisableAllActiveUsersUrl = (username: string,) => {
+export const getDisableAllActiveUsersUrl = (id: number,) => {
 
 
 
 
-  return `/api/admin/${username}/users/disable`
+  return `/api/admin/${id}/users/disable`
 }
 
 /**
  * Disable all active users under a specific admin.
  * @summary Disable All Active Users
  */
-export const disableAllActiveUsers = async (username: string, options?: RequestInit): Promise<unknown> => {
+export const disableAllActiveUsers = async (id: number, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getDisableAllActiveUsersUrl(username),
+  return orvalFetcher<unknown>(getDisableAllActiveUsersUrl(id),
   {
     ...options,
     method: 'POST'
@@ -4772,8 +4997,8 @@ export const disableAllActiveUsers = async (username: string, options?: RequestI
 
 
 export const getDisableAllActiveUsersMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['disableAllActiveUsers'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -4785,10 +5010,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disableAllActiveUsers>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof disableAllActiveUsers>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  disableAllActiveUsers(username,requestOptions)
+          return  disableAllActiveUsers(id,requestOptions)
         }
 
 
@@ -4806,11 +5031,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Disable All Active Users
  */
 export const useDisableAllActiveUsers = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof disableAllActiveUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof disableAllActiveUsers>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getDisableAllActiveUsersMutationOptions(options), queryClient);
@@ -4958,21 +5183,21 @@ export const useDisableAllActiveUsersById = <TError = ErrorType<Unauthorized | F
       return useMutation(getDisableAllActiveUsersByIdMutationOptions(options), queryClient);
     }
 
-export const getActivateAllDisabledUsersUrl = (username: string,) => {
+export const getActivateAllDisabledUsersUrl = (id: number,) => {
 
 
 
 
-  return `/api/admin/${username}/users/activate`
+  return `/api/admin/${id}/users/activate`
 }
 
 /**
  * Activate all disabled users under a specific admin.
  * @summary Activate All Disabled Users
  */
-export const activateAllDisabledUsers = async (username: string, options?: RequestInit): Promise<unknown> => {
+export const activateAllDisabledUsers = async (id: number, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getActivateAllDisabledUsersUrl(username),
+  return orvalFetcher<unknown>(getActivateAllDisabledUsersUrl(id),
   {
     ...options,
     method: 'POST'
@@ -4986,8 +5211,8 @@ export const activateAllDisabledUsers = async (username: string, options?: Reque
 
 
 export const getActivateAllDisabledUsersMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['activateAllDisabledUsers'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -4999,10 +5224,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activateAllDisabledUsers>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activateAllDisabledUsers>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  activateAllDisabledUsers(username,requestOptions)
+          return  activateAllDisabledUsers(id,requestOptions)
         }
 
 
@@ -5020,11 +5245,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Activate All Disabled Users
  */
 export const useActivateAllDisabledUsers = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activateAllDisabledUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof activateAllDisabledUsers>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getActivateAllDisabledUsersMutationOptions(options), queryClient);
@@ -5172,21 +5397,21 @@ export const useActivateAllDisabledUsersById = <TError = ErrorType<Unauthorized 
       return useMutation(getActivateAllDisabledUsersByIdMutationOptions(options), queryClient);
     }
 
-export const getRemoveAllUsersUrl = (username: string,) => {
+export const getRemoveAllUsersUrl = (id: number,) => {
 
 
 
 
-  return `/api/admin/${username}/users`
+  return `/api/admin/${id}/users`
 }
 
 /**
  * Remove all users under a specific admin.
  * @summary Remove All Users
  */
-export const removeAllUsers = async (username: string, options?: RequestInit): Promise<unknown> => {
+export const removeAllUsers = async (id: number, options?: RequestInit): Promise<unknown> => {
 
-  return orvalFetcher<unknown>(getRemoveAllUsersUrl(username),
+  return orvalFetcher<unknown>(getRemoveAllUsersUrl(id),
   {
     ...options,
     method: 'DELETE'
@@ -5200,8 +5425,8 @@ export const removeAllUsers = async (username: string, options?: RequestInit): P
 
 
 export const getRemoveAllUsersMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['removeAllUsers'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5213,10 +5438,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAllUsers>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeAllUsers>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  removeAllUsers(username,requestOptions)
+          return  removeAllUsers(id,requestOptions)
         }
 
 
@@ -5234,11 +5459,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Remove All Users
  */
 export const useRemoveAllUsers = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeAllUsers>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeAllUsers>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getRemoveAllUsersMutationOptions(options), queryClient);
@@ -5386,21 +5611,21 @@ export const useRemoveAllUsersById = <TError = ErrorType<Unauthorized | Forbidde
       return useMutation(getRemoveAllUsersByIdMutationOptions(options), queryClient);
     }
 
-export const getResetAdminUsageUrl = (username: string,) => {
+export const getResetAdminUsageUrl = (id: number,) => {
 
 
 
 
-  return `/api/admin/${username}/reset`
+  return `/api/admin/${id}/reset`
 }
 
 /**
  * Resets usage of admin.
  * @summary Reset Admin Usage
  */
-export const resetAdminUsage = async (username: string, options?: RequestInit): Promise<AdminDetails> => {
+export const resetAdminUsage = async (id: number, options?: RequestInit): Promise<AdminDetails> => {
 
-  return orvalFetcher<AdminDetails>(getResetAdminUsageUrl(username),
+  return orvalFetcher<AdminDetails>(getResetAdminUsageUrl(id),
   {
     ...options,
     method: 'POST'
@@ -5414,8 +5639,8 @@ export const resetAdminUsage = async (username: string, options?: RequestInit): 
 
 
 export const getResetAdminUsageMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['resetAdminUsage'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5427,10 +5652,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetAdminUsage>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetAdminUsage>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  resetAdminUsage(username,requestOptions)
+          return  resetAdminUsage(id,requestOptions)
         }
 
 
@@ -5448,11 +5673,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Reset Admin Usage
  */
 export const useResetAdminUsage = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetAdminUsage>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof resetAdminUsage>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getResetAdminUsageMutationOptions(options), queryClient);
@@ -5610,16 +5835,19 @@ export const getBulkDeleteAdminsUrl = () => {
 
 /**
  * Delete selected admins by ID.
+ *
+ * **users_action** and **transfer_to** decide what happens to their users, as for a single admin deletion.
+ * `transfer_to` cannot be one of the deleted admins.
  * @summary Bulk Delete Admins
  */
-export const bulkDeleteAdmins = async (bulkAdminSelection: BulkAdminSelection, options?: RequestInit): Promise<RemoveAdminsResponse> => {
+export const bulkDeleteAdmins = async (bulkAdminRemove: BulkAdminRemove, options?: RequestInit): Promise<RemoveAdminsResponse> => {
 
   return orvalFetcher<RemoveAdminsResponse>(getBulkDeleteAdminsUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkAdminSelection)
+    body: JSON.stringify(bulkAdminRemove)
   }
 );}
 
@@ -5628,8 +5856,8 @@ export const bulkDeleteAdmins = async (bulkAdminSelection: BulkAdminSelection, o
 
 
 export const getBulkDeleteAdminsMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext> => {
 
 const mutationKey = ['bulkDeleteAdmins'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -5641,7 +5869,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteAdmins>>, {data: BodyType<BulkAdminSelection>}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkDeleteAdmins>>, {data: BodyType<BulkAdminRemove>}> = (props) => {
           const {data} = props ?? {};
 
           return  bulkDeleteAdmins(data,requestOptions)
@@ -5655,18 +5883,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type BulkDeleteAdminsMutationResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteAdmins>>>
-    export type BulkDeleteAdminsMutationBody = BodyType<BulkAdminSelection>
+    export type BulkDeleteAdminsMutationBody = BodyType<BulkAdminRemove>
     export type BulkDeleteAdminsMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>
 
     /**
  * @summary Bulk Delete Admins
  */
 export const useBulkDeleteAdmins = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminSelection>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkDeleteAdmins>>, TError,{data: BodyType<BulkAdminRemove>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof bulkDeleteAdmins>>,
         TError,
-        {data: BodyType<BulkAdminSelection>},
+        {data: BodyType<BulkAdminRemove>},
         TContext
       > => {
       return useMutation(getBulkDeleteAdminsMutationOptions(options), queryClient);
@@ -9568,6 +9796,81 @@ export const useScanRealityTarget = <TError = ErrorType<Unauthorized | Forbidden
       return useMutation(getScanRealityTargetMutationOptions(options), queryClient);
     }
 
+export const getGetCoreCertificateFingerprintUrl = () => {
+
+
+
+
+  return `/api/core/certificate-fingerprint`
+}
+
+/**
+ * Hash a PEM string, a panel-local certificate file, or a live TLS server's leaf certificate.
+ *
+ * Provide exactly one source. Live probes support private node addresses and self-signed
+ * certificates. A retrieved fingerprint must be verified independently before trusting it.
+ * @summary Get Core Certificate Fingerprint
+ */
+export const getCoreCertificateFingerprint = async (certificateFingerprintRequest: CertificateFingerprintRequest, options?: RequestInit): Promise<CertificateFingerprintResponse> => {
+
+  return orvalFetcher<CertificateFingerprintResponse>(getGetCoreCertificateFingerprintUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(certificateFingerprintRequest)
+  }
+);}
+
+
+
+
+
+export const getGetCoreCertificateFingerprintMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext> => {
+
+const mutationKey = ['getCoreCertificateFingerprint'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, {data: BodyType<CertificateFingerprintRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  getCoreCertificateFingerprint(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GetCoreCertificateFingerprintMutationResult = NonNullable<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>>
+    export type GetCoreCertificateFingerprintMutationBody = BodyType<CertificateFingerprintRequest>
+    export type GetCoreCertificateFingerprintMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Get Core Certificate Fingerprint
+ */
+export const useGetCoreCertificateFingerprint = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getCoreCertificateFingerprint>>, TError,{data: BodyType<CertificateFingerprintRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof getCoreCertificateFingerprint>>,
+        TError,
+        {data: BodyType<CertificateFingerprintRequest>},
+        TContext
+      > => {
+      return useMutation(getGetCoreCertificateFingerprintMutationOptions(options), queryClient);
+    }
+
 export const getReorderCoreConfigsUrl = () => {
 
 
@@ -11630,6 +11933,78 @@ export const useBulkEnableHosts = <TError = ErrorType<HTTPException | Unauthoriz
       return useMutation(getBulkEnableHostsMutationOptions(options), queryClient);
     }
 
+export const getUpdateHostPrioritiesUrl = () => {
+
+
+
+
+  return `/api/hosts/priorities`
+}
+
+/**
+ * Update host priorities without rewriting host settings.
+ * @summary Update Host Priorities
+ */
+export const updateHostPriorities = async (hostPriorityUpdate: HostPriorityUpdate[], options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getUpdateHostPrioritiesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(hostPriorityUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateHostPrioritiesMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext> => {
+
+const mutationKey = ['updateHostPriorities'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateHostPriorities>>, {data: BodyType<HostPriorityUpdate[]>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateHostPriorities(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateHostPrioritiesMutationResult = NonNullable<Awaited<ReturnType<typeof updateHostPriorities>>>
+    export type UpdateHostPrioritiesMutationBody = BodyType<HostPriorityUpdate[]>
+    export type UpdateHostPrioritiesMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Update Host Priorities
+ */
+export const useUpdateHostPriorities = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateHostPriorities>>, TError,{data: BodyType<HostPriorityUpdate[]>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateHostPriorities>>,
+        TError,
+        {data: BodyType<HostPriorityUpdate[]>},
+        TContext
+      > => {
+      return useMutation(getUpdateHostPrioritiesMutationOptions(options), queryClient);
+    }
+
 export const getGetNodeSettingsUrl = () => {
 
 
@@ -13060,6 +13435,78 @@ export const useResetNodeUsage = <TError = ErrorType<Unauthorized | Forbidden | 
       return useMutation(getResetNodeUsageMutationOptions(options), queryClient);
     }
 
+export const getHardResetNodeUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/hard_reset`
+}
+
+/**
+ * Restart the remote node container and reconnect once it is available.
+ * @summary Hard Reset Node
+ */
+export const hardResetNode = async (nodeId: number, options?: RequestInit): Promise<unknown> => {
+
+  return orvalFetcher<unknown>(getHardResetNodeUrl(nodeId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getHardResetNodeMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext> => {
+
+const mutationKey = ['hardResetNode'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof hardResetNode>>, {nodeId: number}> = (props) => {
+          const {nodeId} = props ?? {};
+
+          return  hardResetNode(nodeId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type HardResetNodeMutationResult = NonNullable<Awaited<ReturnType<typeof hardResetNode>>>
+
+    export type HardResetNodeMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Hard Reset Node
+ */
+export const useHardResetNode = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof hardResetNode>>, TError,{nodeId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof hardResetNode>>,
+        TError,
+        {nodeId: number},
+        TContext
+      > => {
+      return useMutation(getHardResetNodeMutationOptions(options), queryClient);
+    }
+
 export const getReconnectNodeUrl = (nodeId: number,) => {
 
 
@@ -13520,6 +13967,108 @@ export function useRealtimeNodeStats<TData = Awaited<ReturnType<typeof realtimeN
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getRealtimeNodeStatsQueryOptions(nodeId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStreamNodeStatsUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/realtime_stats/stream`
+}
+
+/**
+ * Stream fresh samples with the same permissions as the polling endpoint.
+ * @summary Stream Node Stats
+ */
+export const streamNodeStats = async (nodeId: number, options?: RequestInit): Promise<void> => {
+
+  return orvalFetcher<void>(getStreamNodeStatsUrl(nodeId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getStreamNodeStatsQueryKey = (nodeId: number,) => {
+    return [
+    `/api/node/${nodeId}/realtime_stats/stream`
+    ] as const;
+    }
+
+
+export const getStreamNodeStatsQueryOptions = <TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getStreamNodeStatsQueryKey(nodeId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof streamNodeStats>>> = ({ signal }) => streamNodeStats(nodeId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: nodeId !== null && nodeId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StreamNodeStatsQueryResult = NonNullable<Awaited<ReturnType<typeof streamNodeStats>>>
+export type StreamNodeStatsQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamNodeStats>>,
+          TError,
+          Awaited<ReturnType<typeof streamNodeStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof streamNodeStats>>,
+          TError,
+          Awaited<ReturnType<typeof streamNodeStats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Stream Node Stats
+ */
+
+export function useStreamNodeStats<TData = Awaited<ReturnType<typeof streamNodeStats>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
+ nodeId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNodeStats>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStreamNodeStatsQueryOptions(nodeId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -14680,18 +15229,18 @@ export const useCreateUser = <TError = ErrorType<HTTPException | Unauthorized | 
       return useMutation(getCreateUserMutationOptions(options), queryClient);
     }
 
-export const getModifyUserUrl = (username: string,) => {
+export const getModifyUserUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}`
+  return `/api/user/${id}`
 }
 
 /**
  * Modify an existing user
  *
- * - **username**: Cannot be changed. Used to identify the user.
+ * - **id**: Cannot be changed. Used to identify the user.
  * - **status**: User's new status. Can be 'active', 'disabled', 'on_hold', 'limited', or 'expired'.
  * - **expire**: UTC datetime for new account expiration. Set to `0` for unlimited, `null` for no change.
  * - **data_limit**: New max data usage in bytes (e.g., `1073741824` for 1GB). Set to `0` for unlimited, `null` for no change.
@@ -14706,10 +15255,10 @@ export const getModifyUserUrl = (username: string,) => {
  * Note: Fields set to `null` or omitted will not be modified.
  * @summary Modify User
  */
-export const modifyUser = async (username: string,
+export const modifyUser = async (id: number,
     userModify: UserModify, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getModifyUserUrl(username),
+  return orvalFetcher<UserResponse>(getModifyUserUrl(id),
   {
     ...options,
     method: 'PUT',
@@ -14723,8 +15272,8 @@ export const modifyUser = async (username: string,
 
 
 export const getModifyUserMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{username: string;data: BodyType<UserModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{username: string;data: BodyType<UserModify>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{id: number;data: BodyType<UserModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{id: number;data: BodyType<UserModify>}, TContext> => {
 
 const mutationKey = ['modifyUser'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -14736,10 +15285,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyUser>>, {username: string;data: BodyType<UserModify>}> = (props) => {
-          const {username,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyUser>>, {id: number;data: BodyType<UserModify>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  modifyUser(username,data,requestOptions)
+          return  modifyUser(id,data,requestOptions)
         }
 
 
@@ -14757,31 +15306,31 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Modify User
  */
 export const useModifyUser = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{username: string;data: BodyType<UserModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUser>>, TError,{id: number;data: BodyType<UserModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyUser>>,
         TError,
-        {username: string;data: BodyType<UserModify>},
+        {id: number;data: BodyType<UserModify>},
         TContext
       > => {
       return useMutation(getModifyUserMutationOptions(options), queryClient);
     }
 
-export const getRemoveUserUrl = (username: string,) => {
+export const getRemoveUserUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}`
+  return `/api/user/${id}`
 }
 
 /**
  * Remove a user
  * @summary Remove User
  */
-export const removeUser = async (username: string, options?: RequestInit): Promise<void> => {
+export const removeUser = async (id: number, options?: RequestInit): Promise<void> => {
 
-  return orvalFetcher<void>(getRemoveUserUrl(username),
+  return orvalFetcher<void>(getRemoveUserUrl(id),
   {
     ...options,
     method: 'DELETE'
@@ -14795,8 +15344,8 @@ export const removeUser = async (username: string, options?: RequestInit): Promi
 
 
 export const getRemoveUserMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['removeUser'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -14808,10 +15357,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeUser>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof removeUser>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  removeUser(username,requestOptions)
+          return  removeUser(id,requestOptions)
         }
 
 
@@ -14829,31 +15378,31 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Remove User
  */
 export const useRemoveUser = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof removeUser>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof removeUser>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getRemoveUserMutationOptions(options), queryClient);
     }
 
-export const getGetUserUrl = (username: string,) => {
+export const getGetUserUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}`
+  return `/api/user/${id}`
 }
 
 /**
  * Get user information
  * @summary Get User
  */
-export const getUser = async (username: string, options?: RequestInit): Promise<UserResponse> => {
+export const getUser = async (id: number, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getGetUserUrl(username),
+  return orvalFetcher<UserResponse>(getGetUserUrl(id),
   {
     ...options,
     method: 'GET'
@@ -14866,29 +15415,29 @@ export const getUser = async (username: string, options?: RequestInit): Promise<
 
 
 
-export const getGetUserQueryKey = (username: string,) => {
+export const getGetUserQueryKey = (id: number,) => {
     return [
-    `/api/user/${username}`
+    `/api/user/${id}`
     ] as const;
     }
 
 
-export const getGetUserQueryOptions = <TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getGetUserQueryOptions = <TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetUserQueryKey(username);
+  const queryKey =  queryOptions?.queryKey ?? getGetUserQueryKey(id);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUser>>> = ({ signal }) => getUser(username, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUser>>> = ({ signal }) => getUser(id, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: username !== null && username !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetUserQueryResult = NonNullable<Awaited<ReturnType<typeof getUser>>>
@@ -14896,7 +15445,7 @@ export type GetUserQueryError = ErrorType<Unauthorized | Forbidden | NotFound | 
 
 
 export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> & Pick<
+ id: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUser>>,
           TError,
@@ -14906,7 +15455,7 @@ export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError =
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> & Pick<
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUser>>,
           TError,
@@ -14916,7 +15465,7 @@ export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError =
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
@@ -14924,11 +15473,11 @@ export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError =
  */
 
 export function useGetUser<TData = Awaited<ReturnType<typeof getUser>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUser>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetUserQueryOptions(username,options)
+  const queryOptions = getGetUserQueryOptions(id,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -15429,21 +15978,21 @@ export function useGetUserById<TData = Awaited<ReturnType<typeof getUserById>>, 
 
 
 
-export const getSetUserDisabledUrl = (username: string,) => {
+export const getSetUserDisabledUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}/disabled`
+  return `/api/user/${id}/disabled`
 }
 
 /**
  * @summary Set User Disabled
  */
-export const setUserDisabled = async (username: string,
+export const setUserDisabled = async (id: number,
     userStatusToggle: UserStatusToggle, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getSetUserDisabledUrl(username),
+  return orvalFetcher<UserResponse>(getSetUserDisabledUrl(id),
   {
     ...options,
     method: 'PUT',
@@ -15457,8 +16006,8 @@ export const setUserDisabled = async (username: string,
 
 
 export const getSetUserDisabledMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{username: string;data: BodyType<UserStatusToggle>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{username: string;data: BodyType<UserStatusToggle>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{id: number;data: BodyType<UserStatusToggle>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{id: number;data: BodyType<UserStatusToggle>}, TContext> => {
 
 const mutationKey = ['setUserDisabled'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -15470,10 +16019,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setUserDisabled>>, {username: string;data: BodyType<UserStatusToggle>}> = (props) => {
-          const {username,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setUserDisabled>>, {id: number;data: BodyType<UserStatusToggle>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  setUserDisabled(username,data,requestOptions)
+          return  setUserDisabled(id,data,requestOptions)
         }
 
 
@@ -15491,11 +16040,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Set User Disabled
  */
 export const useSetUserDisabled = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{username: string;data: BodyType<UserStatusToggle>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setUserDisabled>>, TError,{id: number;data: BodyType<UserStatusToggle>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setUserDisabled>>,
         TError,
-        {username: string;data: BodyType<UserStatusToggle>},
+        {id: number;data: BodyType<UserStatusToggle>},
         TContext
       > => {
       return useMutation(getSetUserDisabledMutationOptions(options), queryClient);
@@ -15645,21 +16194,21 @@ export const useSetUserDisabledById = <TError = ErrorType<HTTPException | Unauth
       return useMutation(getSetUserDisabledByIdMutationOptions(options), queryClient);
     }
 
-export const getResetUserDataUsageUrl = (username: string,) => {
+export const getResetUserDataUsageUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}/reset`
+  return `/api/user/${id}/reset`
 }
 
 /**
  * Reset user data usage
  * @summary Reset User Data Usage
  */
-export const resetUserDataUsage = async (username: string, options?: RequestInit): Promise<UserResponse> => {
+export const resetUserDataUsage = async (id: number, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getResetUserDataUsageUrl(username),
+  return orvalFetcher<UserResponse>(getResetUserDataUsageUrl(id),
   {
     ...options,
     method: 'POST'
@@ -15673,8 +16222,8 @@ export const resetUserDataUsage = async (username: string, options?: RequestInit
 
 
 export const getResetUserDataUsageMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['resetUserDataUsage'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -15686,10 +16235,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetUserDataUsage>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resetUserDataUsage>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  resetUserDataUsage(username,requestOptions)
+          return  resetUserDataUsage(id,requestOptions)
         }
 
 
@@ -15707,11 +16256,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Reset User Data Usage
  */
 export const useResetUserDataUsage = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resetUserDataUsage>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof resetUserDataUsage>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getResetUserDataUsageMutationOptions(options), queryClient);
@@ -15859,21 +16408,21 @@ export const useResetUserDataUsageById = <TError = ErrorType<Unauthorized | Forb
       return useMutation(getResetUserDataUsageByIdMutationOptions(options), queryClient);
     }
 
-export const getRevokeUserSubscriptionUrl = (username: string,) => {
+export const getRevokeUserSubscriptionUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}/revoke_sub`
+  return `/api/user/${id}/revoke_sub`
 }
 
 /**
  * Revoke users subscription (Subscription link and proxies)
  * @summary Revoke User Subscription
  */
-export const revokeUserSubscription = async (username: string, options?: RequestInit): Promise<UserResponse> => {
+export const revokeUserSubscription = async (id: number, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getRevokeUserSubscriptionUrl(username),
+  return orvalFetcher<UserResponse>(getRevokeUserSubscriptionUrl(id),
   {
     ...options,
     method: 'POST'
@@ -15887,8 +16436,8 @@ export const revokeUserSubscription = async (username: string, options?: Request
 
 
 export const getRevokeUserSubscriptionMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['revokeUserSubscription'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -15900,10 +16449,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revokeUserSubscription>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revokeUserSubscription>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  revokeUserSubscription(username,requestOptions)
+          return  revokeUserSubscription(id,requestOptions)
         }
 
 
@@ -15921,11 +16470,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Revoke User Subscription
  */
 export const useRevokeUserSubscription = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeUserSubscription>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof revokeUserSubscription>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getRevokeUserSubscriptionMutationOptions(options), queryClient);
@@ -16254,7 +16803,7 @@ export function useGetUsersSubUpdateChart<TData = Awaited<ReturnType<typeof getU
 
 
 
-export const getSetOwnerUrl = (username: string,
+export const getSetOwnerUrl = (id: number,
     params: SetOwnerParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -16267,17 +16816,17 @@ export const getSetOwnerUrl = (username: string,
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/user/${username}/set_owner?${stringifiedParams}` : `/api/user/${username}/set_owner`
+  return stringifiedParams.length > 0 ? `/api/user/${id}/set_owner?${stringifiedParams}` : `/api/user/${id}/set_owner`
 }
 
 /**
  * Set a new owner (admin) for a user.
  * @summary Set Owner
  */
-export const setOwner = async (username: string,
+export const setOwner = async (id: number,
     params: SetOwnerParams, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getSetOwnerUrl(username,params),
+  return orvalFetcher<UserResponse>(getSetOwnerUrl(id,params),
   {
     ...options,
     method: 'PUT'
@@ -16291,8 +16840,8 @@ export const setOwner = async (username: string,
 
 
 export const getSetOwnerMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{username: string;params: SetOwnerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{username: string;params: SetOwnerParams}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{id: number;params: SetOwnerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{id: number;params: SetOwnerParams}, TContext> => {
 
 const mutationKey = ['setOwner'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -16304,10 +16853,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setOwner>>, {username: string;params: SetOwnerParams}> = (props) => {
-          const {username,params} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setOwner>>, {id: number;params: SetOwnerParams}> = (props) => {
+          const {id,params} = props ?? {};
 
-          return  setOwner(username,params,requestOptions)
+          return  setOwner(id,params,requestOptions)
         }
 
 
@@ -16325,11 +16874,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Set Owner
  */
 export const useSetOwner = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{username: string;params: SetOwnerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOwner>>, TError,{id: number;params: SetOwnerParams}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof setOwner>>,
         TError,
-        {username: string;params: SetOwnerParams},
+        {id: number;params: SetOwnerParams},
         TContext
       > => {
       return useMutation(getSetOwnerMutationOptions(options), queryClient);
@@ -16495,21 +17044,21 @@ export const useSetOwnerById = <TError = ErrorType<Unauthorized | Forbidden | HT
       return useMutation(getSetOwnerByIdMutationOptions(options), queryClient);
     }
 
-export const getActiveNextPlanUrl = (username: string,) => {
+export const getActiveNextPlanUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/${username}/active_next`
+  return `/api/user/${id}/active_next`
 }
 
 /**
  * Reset user by next plan
  * @summary Active Next Plan
  */
-export const activeNextPlan = async (username: string, options?: RequestInit): Promise<UserResponse> => {
+export const activeNextPlan = async (id: number, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getActiveNextPlanUrl(username),
+  return orvalFetcher<UserResponse>(getActiveNextPlanUrl(id),
   {
     ...options,
     method: 'POST'
@@ -16523,8 +17072,8 @@ export const activeNextPlan = async (username: string, options?: RequestInit): P
 
 
 export const getActiveNextPlanMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{username: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{id: number}, TContext> => {
 
 const mutationKey = ['activeNextPlan'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -16536,10 +17085,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activeNextPlan>>, {username: string}> = (props) => {
-          const {username} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof activeNextPlan>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
 
-          return  activeNextPlan(username,requestOptions)
+          return  activeNextPlan(id,requestOptions)
         }
 
 
@@ -16557,11 +17106,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Active Next Plan
  */
 export const useActiveNextPlan = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{username: string}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof activeNextPlan>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof activeNextPlan>>,
         TError,
-        {username: string},
+        {id: number},
         TContext
       > => {
       return useMutation(getActiveNextPlanMutationOptions(options), queryClient);
@@ -16819,7 +17368,7 @@ export function useGetUserSubscriptionById<TData = Awaited<ReturnType<typeof get
 
 
 
-export const getGetUserSubUpdateListUrl = (username: string,
+export const getGetUserSubUpdateListUrl = (id: number,
     params?: GetUserSubUpdateListParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -16832,17 +17381,17 @@ export const getGetUserSubUpdateListUrl = (username: string,
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/user/${username}/sub_update?${stringifiedParams}` : `/api/user/${username}/sub_update`
+  return stringifiedParams.length > 0 ? `/api/user/${id}/sub_update?${stringifiedParams}` : `/api/user/${id}/sub_update`
 }
 
 /**
  * Get user subscription agent list
  * @summary Get User Sub Update List
  */
-export const getUserSubUpdateList = async (username: string,
+export const getUserSubUpdateList = async (id: number,
     params?: GetUserSubUpdateListParams, options?: RequestInit): Promise<UserSubscriptionUpdateList> => {
 
-  return orvalFetcher<UserSubscriptionUpdateList>(getGetUserSubUpdateListUrl(username,params),
+  return orvalFetcher<UserSubscriptionUpdateList>(getGetUserSubUpdateListUrl(id,params),
   {
     ...options,
     method: 'GET'
@@ -16855,31 +17404,31 @@ export const getUserSubUpdateList = async (username: string,
 
 
 
-export const getGetUserSubUpdateListQueryKey = (username: string,
+export const getGetUserSubUpdateListQueryKey = (id: number,
     params?: GetUserSubUpdateListParams,) => {
     return [
-    `/api/user/${username}/sub_update`, ...(params ? [params] : [])
+    `/api/user/${id}/sub_update`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetUserSubUpdateListQueryOptions = <TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(username: string,
+export const getGetUserSubUpdateListQueryOptions = <TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(id: number,
     params?: GetUserSubUpdateListParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetUserSubUpdateListQueryKey(username,params);
+  const queryKey =  queryOptions?.queryKey ?? getGetUserSubUpdateListQueryKey(id,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserSubUpdateList>>> = ({ signal }) => getUserSubUpdateList(username,params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserSubUpdateList>>> = ({ signal }) => getUserSubUpdateList(id,params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: username !== null && username !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetUserSubUpdateListQueryResult = NonNullable<Awaited<ReturnType<typeof getUserSubUpdateList>>>
@@ -16887,7 +17436,7 @@ export type GetUserSubUpdateListQueryError = ErrorType<Unauthorized | Forbidden 
 
 
 export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params: undefined |  GetUserSubUpdateListParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserSubUpdateList>>,
@@ -16898,7 +17447,7 @@ export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUse
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserSubUpdateListParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserSubUpdateList>>,
@@ -16909,7 +17458,7 @@ export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUse
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserSubUpdateListParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -16918,12 +17467,12 @@ export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUse
  */
 
 export function useGetUserSubUpdateList<TData = Awaited<ReturnType<typeof getUserSubUpdateList>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserSubUpdateListParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserSubUpdateList>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetUserSubUpdateListQueryOptions(username,params,options)
+  const queryOptions = getGetUserSubUpdateListQueryOptions(id,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -17402,7 +17951,7 @@ export function useGetUsersSimple<TData = Awaited<ReturnType<typeof getUsersSimp
 
 
 
-export const getGetUserUsageUrl = (username: string,
+export const getGetUserUsageUrl = (id: number,
     params?: GetUserUsageParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -17415,17 +17964,17 @@ export const getGetUserUsageUrl = (username: string,
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/user/${username}/usage?${stringifiedParams}` : `/api/user/${username}/usage`
+  return stringifiedParams.length > 0 ? `/api/user/${id}/usage?${stringifiedParams}` : `/api/user/${id}/usage`
 }
 
 /**
  * Get users usage
  * @summary Get User Usage
  */
-export const getUserUsage = async (username: string,
+export const getUserUsage = async (id: number,
     params?: GetUserUsageParams, options?: RequestInit): Promise<UserUsageStatsList> => {
 
-  return orvalFetcher<UserUsageStatsList>(getGetUserUsageUrl(username,params),
+  return orvalFetcher<UserUsageStatsList>(getGetUserUsageUrl(id,params),
   {
     ...options,
     method: 'GET'
@@ -17438,31 +17987,31 @@ export const getUserUsage = async (username: string,
 
 
 
-export const getGetUserUsageQueryKey = (username: string,
+export const getGetUserUsageQueryKey = (id: number,
     params?: GetUserUsageParams,) => {
     return [
-    `/api/user/${username}/usage`, ...(params ? [params] : [])
+    `/api/user/${id}/usage`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetUserUsageQueryOptions = <TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(username: string,
+export const getGetUserUsageQueryOptions = <TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(id: number,
     params?: GetUserUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetUserUsageQueryKey(username,params);
+  const queryKey =  queryOptions?.queryKey ?? getGetUserUsageQueryKey(id,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserUsage>>> = ({ signal }) => getUserUsage(username,params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUserUsage>>> = ({ signal }) => getUserUsage(id,params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: username !== null && username !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
 export type GetUserUsageQueryResult = NonNullable<Awaited<ReturnType<typeof getUserUsage>>>
@@ -17470,7 +18019,7 @@ export type GetUserUsageQueryError = ErrorType<Unauthorized | Forbidden | NotFou
 
 
 export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params: undefined |  GetUserUsageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserUsage>>,
@@ -17481,7 +18030,7 @@ export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getUserUsage>>,
@@ -17492,7 +18041,7 @@ export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -17501,12 +18050,12 @@ export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>
  */
 
 export function useGetUserUsage<TData = Awaited<ReturnType<typeof getUserUsage>>, TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>>(
- username: string,
+ id: number,
     params?: GetUserUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUserUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetUserUsageQueryOptions(username,params,options)
+  const queryOptions = getGetUserUsageQueryOptions(id,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -18128,11 +18677,12 @@ export const getGetExpiredUsersUrl = (params?: GetExpiredUsersParams,) => {
 /**
  * Get cleanup-target users in the specified scope.
  *
- * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+ * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
  * - **expired_after** / **expired_before** UTC datetime (optional)
  * - For `expired`: filters by expiration date.
  * - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
  * - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+ * - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
  * @summary Get Expired Users
  */
 export const getExpiredUsers = async (params?: GetExpiredUsersParams, options?: RequestInit): Promise<string[]> => {
@@ -18243,11 +18793,12 @@ export const getDeleteExpiredUsersUrl = (params?: DeleteExpiredUsersParams,) => 
 /**
  * Delete cleanup-target users in the specified scope.
  *
- * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+ * - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
  * - **expired_after** / **expired_before** UTC datetime (optional)
  * - For `expired`: filters by expiration date.
  * - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
  * - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+ * - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
  * - **dry_run**: if true, returns users that would be deleted without deleting them.
  * @summary Delete Expired Users
  */
@@ -18743,6 +19294,80 @@ export const useBulkSetOwner = <TError = ErrorType<HTTPException | Unauthorized 
       return useMutation(getBulkSetOwnerMutationOptions(options), queryClient);
     }
 
+export const getMoveOwnerlessUsersUrl = () => {
+
+
+
+
+  return `/api/users/ownerless/set_owner`
+}
+
+/**
+ * Move every user without an admin to an admin, for example users left behind by a deleted admin.
+ *
+ * `GET /api/users?no_admin=true` lists them. **disable_users** also needs `users.update` on all users.
+ * @summary Move Ownerless Users
+ */
+export const moveOwnerlessUsers = async (moveOwnerlessUsers: MoveOwnerlessUsers, options?: RequestInit): Promise<MovedUsersResponse> => {
+
+  return orvalFetcher<MovedUsersResponse>(getMoveOwnerlessUsersUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(moveOwnerlessUsers)
+  }
+);}
+
+
+
+
+
+export const getMoveOwnerlessUsersMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext> => {
+
+const mutationKey = ['moveOwnerlessUsers'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof moveOwnerlessUsers>>, {data: BodyType<MoveOwnerlessUsers>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  moveOwnerlessUsers(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MoveOwnerlessUsersMutationResult = NonNullable<Awaited<ReturnType<typeof moveOwnerlessUsers>>>
+    export type MoveOwnerlessUsersMutationBody = BodyType<MoveOwnerlessUsers>
+    export type MoveOwnerlessUsersMutationError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>
+
+    /**
+ * @summary Move Ownerless Users
+ */
+export const useMoveOwnerlessUsers = <TError = ErrorType<Unauthorized | Forbidden | NotFound | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof moveOwnerlessUsers>>, TError,{data: BodyType<MoveOwnerlessUsers>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof moveOwnerlessUsers>>,
+        TError,
+        {data: BodyType<MoveOwnerlessUsers>},
+        TContext
+      > => {
+      return useMutation(getMoveOwnerlessUsersMutationOptions(options), queryClient);
+    }
+
 export const getCreateUserFromTemplateUrl = () => {
 
 
@@ -18964,21 +19589,21 @@ export const useBulkApplyTemplateToUsers = <TError = ErrorType<HTTPException | U
       return useMutation(getBulkApplyTemplateToUsersMutationOptions(options), queryClient);
     }
 
-export const getModifyUserWithTemplateUrl = (username: string,) => {
+export const getModifyUserWithTemplateUrl = (id: number,) => {
 
 
 
 
-  return `/api/user/from_template/${username}`
+  return `/api/user/from_template/${id}`
 }
 
 /**
  * @summary Modify User With Template
  */
-export const modifyUserWithTemplate = async (username: string,
+export const modifyUserWithTemplate = async (id: number,
     modifyUserByTemplate: ModifyUserByTemplate, options?: RequestInit): Promise<UserResponse> => {
 
-  return orvalFetcher<UserResponse>(getModifyUserWithTemplateUrl(username),
+  return orvalFetcher<UserResponse>(getModifyUserWithTemplateUrl(id),
   {
     ...options,
     method: 'PUT',
@@ -18992,8 +19617,8 @@ export const modifyUserWithTemplate = async (username: string,
 
 
 export const getModifyUserWithTemplateMutationOptions = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{username: string;data: BodyType<ModifyUserByTemplate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{username: string;data: BodyType<ModifyUserByTemplate>}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{id: number;data: BodyType<ModifyUserByTemplate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{id: number;data: BodyType<ModifyUserByTemplate>}, TContext> => {
 
 const mutationKey = ['modifyUserWithTemplate'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -19005,10 +19630,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyUserWithTemplate>>, {username: string;data: BodyType<ModifyUserByTemplate>}> = (props) => {
-          const {username,data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof modifyUserWithTemplate>>, {id: number;data: BodyType<ModifyUserByTemplate>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  modifyUserWithTemplate(username,data,requestOptions)
+          return  modifyUserWithTemplate(id,data,requestOptions)
         }
 
 
@@ -19026,11 +19651,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Modify User With Template
  */
 export const useModifyUserWithTemplate = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{username: string;data: BodyType<ModifyUserByTemplate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyUserWithTemplate>>, TError,{id: number;data: BodyType<ModifyUserByTemplate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyUserWithTemplate>>,
         TError,
-        {username: string;data: BodyType<ModifyUserByTemplate>},
+        {id: number;data: BodyType<ModifyUserByTemplate>},
         TContext
       > => {
       return useMutation(getModifyUserWithTemplateMutationOptions(options), queryClient);
@@ -19338,77 +19963,6 @@ export const useBulkModifyUsersDatalimit = <TError = ErrorType<Unauthorized | HT
         TContext
       > => {
       return useMutation(getBulkModifyUsersDatalimitMutationOptions(options), queryClient);
-    }
-
-export const getBulkModifyUsersProxySettingsUrl = () => {
-
-
-
-
-  return `/api/users/bulk/proxy_settings`
-}
-
-/**
- * @summary Bulk modify users proxy settings
- */
-export const bulkModifyUsersProxySettings = async (bulkUsersProxy: BulkUsersProxy, options?: RequestInit): Promise<unknown> => {
-
-  return orvalFetcher<unknown>(getBulkModifyUsersProxySettingsUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(bulkUsersProxy)
-  }
-);}
-
-
-
-
-
-export const getBulkModifyUsersProxySettingsMutationOptions = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
-): UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext> => {
-
-const mutationKey = ['bulkModifyUsersProxySettings'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, {data: BodyType<BulkUsersProxy>}> = (props) => {
-          const {data} = props ?? {};
-
-          return  bulkModifyUsersProxySettings(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BulkModifyUsersProxySettingsMutationResult = NonNullable<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>>
-    export type BulkModifyUsersProxySettingsMutationBody = BodyType<BulkUsersProxy>
-    export type BulkModifyUsersProxySettingsMutationError = ErrorType<Unauthorized | HTTPValidationError>
-
-    /**
- * @summary Bulk modify users proxy settings
- */
-export const useBulkModifyUsersProxySettings = <TError = ErrorType<Unauthorized | HTTPValidationError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>, TError,{data: BodyType<BulkUsersProxy>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof bulkModifyUsersProxySettings>>,
-        TError,
-        {data: BodyType<BulkUsersProxy>},
-        TContext
-      > => {
-      return useMutation(getBulkModifyUsersProxySettingsMutationOptions(options), queryClient);
     }
 
 export const getUserSubscriptionUrl = (token: string,) => {
@@ -21177,7 +21731,7 @@ export const getListPasskeysQueryKey = () => {
     }
 
 
-export const getListPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getListPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -21196,10 +21750,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListPasskeysQueryResult = NonNullable<Awaited<ReturnType<typeof listPasskeys>>>
-export type ListPasskeysQueryError = ErrorType<unknown>
+export type ListPasskeysQueryError = ErrorType<Unauthorized | Forbidden>
 
 
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPasskeys>>,
@@ -21209,7 +21763,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listPasskeys>>,
@@ -21219,7 +21773,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -21227,7 +21781,7 @@ export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>
  * @summary List Passkeys
  */
 
-export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<unknown>>(
+export function useListPasskeys<TData = Awaited<ReturnType<typeof listPasskeys>>, TError = ErrorType<Unauthorized | Forbidden>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -21278,7 +21832,7 @@ export const getListAdminPasskeysQueryKey = (adminId: number,) => {
     }
 
 
-export const getListAdminPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
+export const getListAdminPasskeysQueryOptions = <TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -21297,10 +21851,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListAdminPasskeysQueryResult = NonNullable<Awaited<ReturnType<typeof listAdminPasskeys>>>
-export type ListAdminPasskeysQueryError = ErrorType<HTTPValidationError>
+export type ListAdminPasskeysQueryError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
 
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAdminPasskeys>>,
@@ -21310,7 +21864,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAdminPasskeys>>,
@@ -21320,7 +21874,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
       >, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -21328,7 +21882,7 @@ export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdmin
  * @summary List Admin Passkeys
  */
 
-export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<HTTPValidationError>>(
+export function useListAdminPasskeys<TData = Awaited<ReturnType<typeof listAdminPasskeys>>, TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>>(
  adminId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAdminPasskeys>>, TError, TData>>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -21374,7 +21928,7 @@ export const deleteAdminPasskey = async (adminId: number,
 
 
 
-export const getDeleteAdminPasskeyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getDeleteAdminPasskeyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext> => {
 
@@ -21403,12 +21957,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeleteAdminPasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAdminPasskey>>>
 
-    export type DeleteAdminPasskeyMutationError = ErrorType<HTTPValidationError>
+    export type DeleteAdminPasskeyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Delete Admin Passkey
  */
-export const useDeleteAdminPasskey = <TError = ErrorType<HTTPValidationError>,
+export const useDeleteAdminPasskey = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAdminPasskey>>, TError,{adminId: number;passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deleteAdminPasskey>>,
@@ -21445,7 +21999,7 @@ export const deletePasskey = async (passkeyId: number, options?: RequestInit): P
 
 
 
-export const getDeletePasskeyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getDeletePasskeyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext> => {
 
@@ -21474,12 +22028,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type DeletePasskeyMutationResult = NonNullable<Awaited<ReturnType<typeof deletePasskey>>>
 
-    export type DeletePasskeyMutationError = ErrorType<HTTPValidationError>
+    export type DeletePasskeyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Delete Passkey
  */
-export const useDeletePasskey = <TError = ErrorType<HTTPValidationError>,
+export const useDeletePasskey = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePasskey>>, TError,{passkeyId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof deletePasskey>>,
@@ -21516,7 +22070,7 @@ export const passkeyLoginOptions = async (passkeyOptionsRequest: PasskeyOptionsR
 
 
 
-export const getPasskeyLoginOptionsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyLoginOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext> => {
 
@@ -21545,12 +22099,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyLoginOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyLoginOptions>>>
     export type PasskeyLoginOptionsMutationBody = BodyType<PasskeyOptionsRequest>
-    export type PasskeyLoginOptionsMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyLoginOptionsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Login Options
  */
-export const usePasskeyLoginOptions = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyLoginOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginOptions>>, TError,{data: BodyType<PasskeyOptionsRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyLoginOptions>>,
@@ -21587,7 +22141,7 @@ export const passkeyLoginVerify = async (passkeyAuthenticationRequest: PasskeyAu
 
 
 
-export const getPasskeyLoginVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyLoginVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext> => {
 
@@ -21616,12 +22170,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyLoginVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyLoginVerify>>>
     export type PasskeyLoginVerifyMutationBody = BodyType<PasskeyAuthenticationRequest>
-    export type PasskeyLoginVerifyMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyLoginVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Login Verify
  */
-export const usePasskeyLoginVerify = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyLoginVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyLoginVerify>>, TError,{data: BodyType<PasskeyAuthenticationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyLoginVerify>>,
@@ -21658,7 +22212,7 @@ export const passkeyRegisterOptions = async ( options?: RequestInit): Promise<un
 
 
 
-export const getPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<unknown>,
+export const getPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext> => {
 
@@ -21687,12 +22241,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyRegisterOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyRegisterOptions>>>
 
-    export type PasskeyRegisterOptionsMutationError = ErrorType<unknown>
+    export type PasskeyRegisterOptionsMutationError = ErrorType<Unauthorized | Forbidden>
 
     /**
  * @summary Passkey Register Options
  */
-export const usePasskeyRegisterOptions = <TError = ErrorType<unknown>,
+export const usePasskeyRegisterOptions = <TError = ErrorType<Unauthorized | Forbidden>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterOptions>>, TError,void, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyRegisterOptions>>,
@@ -21729,7 +22283,7 @@ export const passkeyRegisterVerify = async (passkeyRegistrationRequest: PasskeyR
 
 
 
-export const getPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext> => {
 
@@ -21758,12 +22312,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PasskeyRegisterVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof passkeyRegisterVerify>>>
     export type PasskeyRegisterVerifyMutationBody = BodyType<PasskeyRegistrationRequest>
-    export type PasskeyRegisterVerifyMutationError = ErrorType<HTTPValidationError>
+    export type PasskeyRegisterVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Passkey Register Verify
  */
-export const usePasskeyRegisterVerify = <TError = ErrorType<HTTPValidationError>,
+export const usePasskeyRegisterVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof passkeyRegisterVerify>>, TError,{data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof passkeyRegisterVerify>>,
@@ -21800,7 +22354,7 @@ export const adminPasskeyRegisterOptions = async (adminId: number, options?: Req
 
 
 
-export const getAdminPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getAdminPasskeyRegisterOptionsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext> => {
 
@@ -21829,12 +22383,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type AdminPasskeyRegisterOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>>
 
-    export type AdminPasskeyRegisterOptionsMutationError = ErrorType<HTTPValidationError>
+    export type AdminPasskeyRegisterOptionsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Admin Passkey Register Options
  */
-export const useAdminPasskeyRegisterOptions = <TError = ErrorType<HTTPValidationError>,
+export const useAdminPasskeyRegisterOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>, TError,{adminId: number}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof adminPasskeyRegisterOptions>>,
@@ -21872,7 +22426,7 @@ export const adminPasskeyRegisterVerify = async (adminId: number,
 
 
 
-export const getAdminPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<HTTPValidationError>,
+export const getAdminPasskeyRegisterVerifyMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext> => {
 
@@ -21901,12 +22455,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type AdminPasskeyRegisterVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>>
     export type AdminPasskeyRegisterVerifyMutationBody = BodyType<PasskeyRegistrationRequest>
-    export type AdminPasskeyRegisterVerifyMutationError = ErrorType<HTTPValidationError>
+    export type AdminPasskeyRegisterVerifyMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
 
     /**
  * @summary Admin Passkey Register Verify
  */
-export const useAdminPasskeyRegisterVerify = <TError = ErrorType<HTTPValidationError>,
+export const useAdminPasskeyRegisterVerify = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>, TError,{adminId: number;data: BodyType<PasskeyRegistrationRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof adminPasskeyRegisterVerify>>,

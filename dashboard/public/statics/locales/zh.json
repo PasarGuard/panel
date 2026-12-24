@@ -217,8 +217,8 @@
         "node": "节点",
         "user": "用户",
         "userTemplate": "模板",
-        "daysLeft": "到期时间",
-        "percentageReached": "使用限制"
+        "daysLeft": "到期提醒",
+        "percentageReached": "用量提醒"
       },
       "subPermissions": {
         "create": "创建",
@@ -261,6 +261,12 @@
         "description": "覆盖特定通知事件的默认目标。留空以继承全局配置。",
         "hint": "留空以恢复此事件的主要通知设置。"
       },
+      "reminders": {
+        "expiryDescription": "当活跃用户剩余此天数时，在 Telegram 和 Discord 发送摘要。Webhook 使用单独的列表。",
+        "usageDescription": "当活跃用户达到此用量时，在 Telegram 和 Discord 发送摘要。Webhook 使用单独的列表。",
+        "days": "天",
+        "remove": "移除"
+      },
       "usageLimitWarnings": {
         "thresholds": "预警阈值",
         "description": "当管理员数据用量达到这些百分比时发送限制预警。",
@@ -300,6 +306,8 @@
         "disableSubTemplateDescription": "禁用后，浏览器请求将返回 API 响应而不是 HTML 订阅页面",
         "randomizeOrder": "随机化订阅顺序",
         "randomizeOrderDescription": "每次请求订阅时，随机打乱配置顺序",
+        "externalLinks": "外部链接",
+        "externalLinksDescription": "分享链接（vmess、vless、trojan、ss），每行一个，添加到每个订阅的主机之后。链接格式按原样包含；Xray JSON、sing-box 和 Clash 包含由链接生成的配置。某格式不支持的链接不会加入该格式。",
         "clientsLimit": "每位用户保留的更新数",
         "clientsLimitDescription": "每位用户保留多少条最近的订阅更新（客户端应用）。0 或更小表示全部保留"
       },
@@ -618,6 +626,22 @@
         "save": "保存精度设置",
         "firstRun": "首次开启：如果面板已有大量流量历史，合并旧数据可能需要数小时到数天。它每小时只运行几分钟，因此面板保持流畅；在处理到之前，旧图表保持当前精度。"
       },
+      "ownerless": {
+        "title": "无管理员的用户",
+        "description": "因管理员被删除而遗留的用户，或由旧版本面板创建的用户。任何管理员的限制都不适用于他们。",
+        "none": "所有用户都有管理员。",
+        "count": "无管理员的用户：{{count}}",
+        "show": "查看用户",
+        "moveDescription": "此后他们将遵循该管理员的规则。其已使用的流量不会计入该管理员的用量。",
+        "moveButton": "转移用户",
+        "deleteButton": "删除用户",
+        "confirmMove": "全部 {{count}} 个无管理员的用户将归 {{admin}} 所有。",
+        "confirmMoveDisable": "全部 {{count}} 个无管理员的用户将归 {{admin}} 所有并被禁用。",
+        "confirmDelete": "全部 {{count}} 个无管理员的用户将被删除。此操作无法撤销。",
+        "moveSuccess": "已转移给 {{admin}} 的用户：{{count}}",
+        "deleteSuccess": "已删除的用户：{{count}}",
+        "failed": "无法更改用户"
+      },
       "expiredUsers": {
         "title": "按状态删除账户",
         "description": "删除符合特定状态的账户，可选按日期过滤",
@@ -762,10 +786,6 @@
       "saveSuccess": "常规设置保存成功",
       "saveFailed": "常规设置保存失败",
       "cancelSuccess": "更改已取消，原始设置已恢复",
-      "defaultMethod": {
-        "title": "默认 Shadowsocks 加密方式",
-        "description": "为新 Shadowsocks 用户自动填写加密方式"
-      },
       "onHoldTimeoutAction": {
         "title": "暂缓超时后的操作",
         "description": "选择用户的暂缓（on-hold）超时到期后应执行的操作",
@@ -863,6 +883,17 @@
     "editAdmin": "编辑管理员",
     "profileSection": "资料与联系方式",
     "deleteAdmin": "删除管理员",
+    "deleteUsers": {
+      "question": "该管理员拥有 {{count}} 个用户。如何处理这些用户？",
+      "bulkQuestion": "所选管理员共拥有 {{count}} 个用户。如何处理这些用户？",
+      "move": "转移给管理员",
+      "moveDescription": "用户将归所选管理员所有，其已用流量会计入该管理员的用量。",
+      "selectTarget": "选择管理员",
+      "alsoDisable": "同时禁用这些用户",
+      "delete": "删除用户",
+      "deleteDescription": "用户及其数据将被永久删除。",
+      "deleteConfirm": "我了解 {{count}} 个用户将被永久删除。"
+    },
     "username": "用户名",
     "password": "密码",
     "dataLimit": "管理员数据限制",
@@ -1273,7 +1304,6 @@
     "hwidLimitHint": "留空 = 使用默认策略。0 = 无限制并免除 HWID 校验，即使已强制要求 HWID 请求头。",
     "expire": "过期时间",
     "onHoldTimeout": "挂起超时",
-    "method": "方法",
     "flow": "流程",
     "groups": "分组",
     "userDataLimitStrategy": "数据限制重置策略",
@@ -1613,7 +1643,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "复制噪声"
     },
-    "fragmentNoiseDeprecated": "`noise` 和 `fragment` 将在新版本中移除 — 请改用 `finalMask`。",
     "finalmask": {
       "title": "FinalMask 设置",
       "enable": "启用 FinalMask",
@@ -1654,7 +1683,9 @@
       "serverDomainsPlaceholder": "例如 t.example.com 或 t.example.com:txt",
       "clientResolvers": "客户端解析器",
       "clientResolversPlaceholder": "例如 t.example.com+udp://8.8.8.8:53",
-      "xdnsDomainsHint": "JSON 对象数组，例如 [{\"names\":[\"t.example.com\"]}]。可选：lenLimit、labelLimit、types、edns0。",
+      "turnServers": "TURN 服务器",
+      "xmcPaddings": "XMC 填充计划",
+      "xdnsDomainsHint": "JSON 对象数组，例如 [{\"names\":[\"t.example.com\"]}]。可选：lenLimit、labelLimit、types、edns0、alphabet。",
       "xdnsResolversHint": "JSON 对象数组，例如 [{\"addrs\":[\"https://dns.example/dns-query\"],\"tlsConfig\":{}}]。可选：worker、quicConfig。HTTP/3 使用 tlsConfig.alpn=[\"h3\"]。",
       "xdnsExtraPoll": "Extra Poll（0–3）",
       "xdnsInvalidArray": "请输入 JSON 对象数组",
@@ -1756,6 +1787,10 @@
     "padding": "启用填充",
     "enabled": "启用",
     "concurrency": "并发",
+    "maxInnerConns": "TCP 连接上限",
+    "xudpMaxInnerConns": "XUDP 连接上限",
+    "maxReuseTimes": "TCP 复用上限",
+    "xudpMaxReuseTimes": "XUDP 复用上限",
     "xudpConcurrency": "XUDP 并发",
     "xudpProxy443": "XUDP 代理 443",
     "selectXudpProxy443": "选择 XUDP 代理 443",
@@ -1926,6 +1961,21 @@
       "reserved": "Reserved（例如 0,0,0）",
       "dns": "DNS 服务器",
       "dnsHint": "留空使用系统 DNS"
+    },
+    "mtproto": {
+      "hint": "订阅页面和仪表盘会为 MTProto 主机显示 Telegram 代理链接；客户端应用永远不会收到该链接。",
+      "linkType": "链接类型",
+      "linkTypeHelp": "这里只决定用户从此主机获得哪些链接。所有类型都使用同一个用户密钥，因此只有核心的模式开关才能真正关闭某种类型。",
+      "linkTypes": {
+        "auto": "自动",
+        "tls": "Fake TLS",
+        "secure": "Secure",
+        "classic": "经典",
+        "web": "WEB"
+      },
+      "fakeTlsDomain": "Fake TLS 域名",
+      "fakeTlsDomainHelp": "必须是核心的 Fake TLS 域名之一。留空则使用核心的主域名。",
+      "webAddressHelp": "每个地址都必须是核心的 WEB vhost 域名之一。WEB 链接始终使用 443 端口，因此会忽略端口设置。"
     }
   },
   "inbound": "入站",
@@ -1987,6 +2037,8 @@
   "subscriptionModal.fetchError": "获取配置失败",
   "subscriptionModal.noConfigs": "未找到配置",
   "subscriptionModal.unknownConfig": "未知配置",
+  "subscriptionModal.telegramProxy": "Telegram 代理",
+  "subscriptionModal.telegramWebProxy": "Telegram WEB 代理",
   "subscriptionModal.qrFormat": "二维码格式",
   "subscriptionModal.qrFormatConfig": "配置",
   "configActions.copyConfig": "复制配置",
@@ -2137,6 +2189,12 @@
   "userDialog.proxySettings.wireguardPublicKey": "WireGuard 公钥",
   "userDialog.proxySettings.generateWireGuardKeyPair": "WireGuard 密钥对",
   "userDialog.proxySettings.wireguardGenerated": "WireGuard 密钥对已生成",
+  "userDialog.proxySettings.mtprotoSecret": "MTProto 密钥",
+  "userDialog.proxySettings.mtprotoSecretPlaceholder": "32 个十六进制字符，留空则保留当前密钥",
+  "userDialog.proxySettings.mtprotoSecretPlaceholderNew": "32 个十六进制字符，留空则自动生成",
+  "userDialog.proxySettings.generateMtprotoSecret": "生成 MTProto 密钥",
+  "userDialog.proxySettings.mtprotoGenerated": "MTProto 密钥已生成",
+  "userDialog.proxySettings.mtprotoSecretInvalid": "必须是 32 个十六进制字符",
   "userDialog.proxySettings.desc": "为此用户配置协议专属设置。",
   "userDialog.expireDate": "过期日期",
   "userDialog.selectedGroups": "已选择 {{count}} 个分组",
@@ -2276,6 +2334,11 @@
   },
   "name": "名称",
   "nodeModal": {
+    "hardReset": "硬重置",
+    "hardResetPrompt": "确定硬重置节点“{{name}}”吗？这将重启节点容器并暂时中断连接。",
+    "hardResetting": "正在重启节点...",
+    "hardResetSuccess": "节点重启成功。正在重新连接...",
+    "hardResetFailed": "重启节点失败：{{message}}",
     "title": "添加节点",
     "description": "添加新节点到您的网络",
     "name": "节点名称",
@@ -2296,6 +2359,15 @@
     "seconds": "秒",
     "certificate": "证书",
     "certificatePlaceholder": "输入证书",
+    "generateApiKey": "生成 API 密钥",
+    "verification": "证书验证",
+    "verificationTrusted": "受信任的证书",
+    "verificationFingerprint": "SHA-256 指纹",
+    "verificationPem": "旧版 PEM 证书",
+    "legacyPemWarning": "PEM 验证已弃用，请使用 SHA-256。",
+    "fetchFingerprint": "从节点获取 SHA256",
+    "fingerprintHelp": "粘贴或获取证书的 SHA-256 指纹。节点的两个端口必须使用同一证书。",
+    "systemTrust": "使用系统信任的证书颁发机构进行验证。",
     "status": {
       "connected": "已连接",
       "error": "错误",
@@ -2634,9 +2706,16 @@
     "shadowsocksPasswordGenerationFailed": "密码生成失败",
     "discardChangesTitle": "放弃更改？",
     "discardChangesDescription": "如果关闭此编辑器，未保存的内核配置更改将会丢失。",
-    "scanRealityTarget": "扫描目标"
+    "scanRealityTarget": "扫描目标",
+    "mtprotoHint": "MTProto (telemt) 核心。保存前请将 censorship.tls_domain 设置为真实域名：之后再更改会使所有已分享的 ee 链接失效。请为每个 MTProto 核心设置独立的 inbound_tag。"
   },
   "coreEditor": {
+    "certificateFingerprint": {
+      "calculate": "计算 SHA256",
+      "failed": "无法获取证书指纹。",
+      "pathUnavailable": "面板服务器无法读取此证书路径。请将 PEM 粘贴到 TLS 证书字段中，或手动输入指纹。",
+      "missingSource": "请为入站配置 TLS 证书，或为出站配置服务器地址和端口。"
+    },
     "nameRequired": "名称为必填项",
     "fixValidation": "保存前请修复校验错误",
     "validationErrors": "校验错误",
@@ -2676,8 +2755,11 @@
       "portListPlaceholder": "例如 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "突发连接观测",
+      "log": "日志",
       "label": "分区",
       "api": "API",
+      "geodata": "地理数据",
       "inbounds": "入站",
       "outbounds": "出站",
       "routing": "路由",
@@ -2685,18 +2767,206 @@
       "dns": "DNS",
       "bindings": "绑定",
       "advanced": "高级",
-      "interface": "接口"
+      "interface": "接口",
+      "mtproto": "MTProto 代理"
+    },
+    "burstObservatory": {
+      "enable": "启用突发连接观测",
+      "destinationHint": "返回 HTTP 204 的探测 URL。",
+      "connectivityHint": "可选的本地网络连通性检查，仅在目标探测失败时执行。"
+    },
+    "log": {
+      "configure": "配置日志",
+      "access": "访问日志路径",
+      "error": "错误日志路径",
+      "pathHint": "输入文件路径，或输入 none 禁用该日志。留空时输出到标准输出。",
+      "level": "日志级别",
+      "defaultLevel": "默认（warning）",
+      "maskAddress": "IP 地址掩码",
+      "maskAddressHint": "使用 quarter、half、full 或自定义掩码（例如 /16+/32）。留空时显示完整地址。",
+      "dnsLog": "记录 DNS 查询"
     },
     "sectionDesc": {
+      "burstObservatory": "配置出站代理的可用性探测",
+      "log": "配置 Xray 的访问、错误和 DNS 日志",
       "wgInterface": "WireGuard 接口与密钥",
       "api": "Xray gRPC API 服务",
+      "geodata": "安排 Xray 下载和重新加载地理数据的时间",
       "advanced": "JSON 编辑与诊断工具",
       "inbounds": "入站监听与协议配置",
       "outbounds": "出站连接与上游路由",
       "routing": "路由规则与流量策略",
       "balancers": "负载均衡与调度策略",
       "dns": "DNS 解析与解析器",
-      "bindings": "入站标签回退与排除"
+      "bindings": "入站标签回退与排除",
+      "mtproto": "此核心的 telemt 设置。用户、控制 API 和指标由节点管理。"
+    },
+    "mtproto": {
+      "inboundTag": "入站标签",
+      "inboundTagHint": "在所有核心中必须唯一。主机和组会引用它。",
+      "port": "端口",
+      "tlsDomain": "TLS 域名",
+      "tlsDomainHint": "Fake TLS 所伪装的网站。之后再更改会使所有已分享的 ee 链接失效。",
+      "modes": "模式",
+      "modeTls": "Fake TLS（ee，推荐）",
+      "modeSecure": "安全（dd）",
+      "modeClassic": "经典",
+      "tlsDomains": "额外的 Fake TLS 域名",
+      "tlsDomainsHint": "可选。除上面的 TLS 域名外，Fake TLS 客户端还可以使用的其他站点。",
+      "tlsDomainsAdd": "添加域名",
+      "remove": "移除",
+      "webEnable": "WEB 模式",
+      "webHint": "WEB 通过 HTTPS 传输 MTProto。服务器上需要一个 HTTPS 前端（Caddy 或 nginx）来持有证书并转发到 WEB 监听器。",
+      "webOneServer": "WEB 设置只适用于一台服务器；如果有多个 MTProto 节点，请为每个节点使用一个核心。",
+      "webGuide": "如何设置 WEB",
+      "webListenerPort": "WEB 监听端口",
+      "webListenerPortHint": "前端转发到的本地端口，必须与 MTProto 端口不同。",
+      "webVhosts": "域名",
+      "webVhostAdd": "添加域名",
+      "webHost": "域名",
+      "webBasePath": "路径（可选）",
+      "webPublicAddr": "公网地址",
+      "webPublicAddrHint": "服务器的公网 IP 和 443 端口。",
+      "webDecoyUpstream": "诱饵站点 URL",
+      "webDecoyUpstreamHint": "其他访问者看到的是这个站点。其地址必须是回环或私有 IP。",
+      "webSecretMode": "密钥模式",
+      "webSecretModeDd": "dd（推荐）",
+      "webSecretModePlain": "普通",
+      "adTagTemplateHint": "输入 32 位标签或自定义变量，例如 {AD_TAG}。每位管理员的值必须解析为 32 位十六进制标签。用户标签优先。",
+      "adTagTemplateInvalid": "请输入 32 位十六进制字符或大写自定义变量，例如 {AD_TAG}。",
+      "settingsGroups": { "connection": "连接", "traffic": "流量与身份", "limits": "用户限制" },
+      "advancedHint": "配置有效时，JSON 更改会更新表单。",
+      "diffInvalid": "请先修复 JSON，然后比较配置。",
+      "diffNew": "与初始配置比较",
+      "diffHint": "绿色和红色行分别表示添加和删除。",
+      "webSetupWarning": "WEB 模式需要公共域名和 HTTPS 反向代理。",
+      "webDomainExample": "示例：将 proxy.example.com 指向您的服务器，配置 TLS 证书，并将 HTTPS 流量转发到 WEB 监听器。请将示例域名替换为您自己的域名。",
+      "switchKindTitle": "更改核心类型？",
+      "switchKindDescription": "MTProto 配置更改将被丢弃，核心名称会保留。",
+      "switchKindConfirm": "丢弃更改并切换类型",
+      "disableWebTitle": "关闭 WEB 模式？",
+      "disableWebDescription": "这会从草稿中移除 WEB 配置和监听器。重新启用时将使用新的默认设置。",
+      "disableWebConfirm": "移除 WEB 设置",
+      "invalidJsonReadOnly": "JSON 无效。请在高级设置中修复后再编辑表单。",
+      "sniActions": { "drop": "丢弃", "mask": "伪装", "accept": "接受", "reject_handshake": "拒绝握手" },
+      "config": "配置（JSON）",
+      "invalidJson": "配置不是有效的 JSON。",
+      "issue": {
+        "inboundTag": "入站标签不能为空，也不能包含 , 或 <=>。",
+        "port": "端口必须为 1 至 65535 之间的整数。",
+        "modes": "请至少启用一种模式。",
+        "tlsDomain": "Fake TLS 需要 TLS 域名：只填写域名本身，不能使用模板中的占位符。",
+        "listenerPort": "每个 MTProxy 监听器的端口必须与服务器端口一致。",
+        "tlsDomains": "每个额外的 TLS 域名都必须是纯域名，不能是模板占位符。",
+        "webListener": "WEB 需要 web.enabled 以及一个 transport 为 \"web\" 的监听器，它位于回环或私有 IP 上，并使用与服务器端口不同的独立端口。",
+        "webBasePath": "每个域名路径必须为空，或最多 128 个字符，由以 \"/\" 分隔的若干部分组成，只能包含英文字母、数字、\"-\" 和 \"_\"，每部分以字母或数字开头，开头和结尾不能有 \"/\"（例如 tg 或 my-app/web）。",
+        "webVhost": "WEB 至少需要一个域名，每个都要有域名和位于回环或私有 IP 上的诱饵站点 URL。"
+      },
+      "otherIssues": "保存前请在 JSON 中修正以下问题：",
+      "tabHasIssues": "有问题",
+      "fixSettings": "保存前请修正标出的设置。",
+      "addEntry": "添加",
+      "listeners": "监听地址",
+      "listenersEmpty": "请删除或填写空地址。",
+      "tab": {
+        "proxy": "代理",
+        "settings": "设置",
+        "upstreams": "上游"
+      },
+      "sectionDesc": {
+        "settings": "此核心所有用户的 telemt 设置。其余设置在 JSON 中。",
+        "upstreams": "节点连接 Telegram 的方式"
+      },
+      "settingIssue": {
+        "type": "此值类型错误，请在 JSON 中修正。",
+        "range": "必须是 {{min}} 到 {{max}} 之间的整数。",
+        "option": "不是允许的值，请从列表中选择。",
+        "pattern": "必须是 32 个十六进制字符。"
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "使用中间代理",
+          "ad_tag": "广告标签"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "伪装非代理流量",
+          "unknown_sni_action": "未知 SNI 的处理方式"
+        },
+        "server": {
+          "proxy_protocol": "接受 PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "每用户最大连接数",
+          "user_max_unique_ips_global_each": "每用户最大 IP 数"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "来自 @MTProxybot 的 32 个十六进制字符"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "不限制",
+          "user_max_unique_ips_global_each": "不限制"
+        }
+      },
+      "upstreams": {
+        "empty": "没有上游：节点直接连接 Telegram。",
+        "type": "类型",
+        "types": {
+          "direct": "直连",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "启用",
+        "address": "地址（host:port）",
+        "userId": "用户 ID（可选）",
+        "username": "用户名（可选）",
+        "password": "密码（可选）",
+        "url": "Shadowsocks URL",
+        "weight": "权重",
+        "add": "添加上游",
+        "issue": {
+          "list": "upstreams 必须是对象列表，请在 JSON 中修正。",
+          "type": "请选择类型：direct、socks4、socks5 或 shadowsocks。",
+          "address": "SOCKS 需要 host:port 格式的地址。",
+          "url": "Shadowsocks 需要以 ss:// 开头的 URL。",
+          "weight": "权重必须是 0 到 65535 之间的整数。"
+        }
+      }
+    },
+    "geodata": {
+      "configure": "配置地理数据",
+      "cron": "重新加载计划",
+      "cronHint": "使用 Xray 节点所在时区的五字段 cron 表达式。留空可禁用定时重新加载。",
+      "cronMode": {
+        "disabled": "已禁用",
+        "daily": "每天",
+        "weekly": "每周",
+        "hours": "每 N 小时",
+        "custom": "自定义（cron）"
+      },
+      "cronDay": "星期几",
+      "cronTime": "时间",
+      "cronHour": "小时",
+      "cronMinute": "分钟",
+      "cronEveryHours_other": "每 {{count}} 小时",
+      "cronServerTime": "服务器时间",
+      "cronInvalid": "请输入有效的 Xray cron 计划。",
+      "cronFrequentWarning": "运行频率高于每小时一次。重新加载地理数据会占用内存，在低内存设备上请谨慎使用。",
+      "outbound": "下载出站标签",
+      "outboundHint": "留空时使用 Xray 路由。",
+      "noOutbound": "无出站标签",
+      "assets": "下载文件",
+      "assetsHint": "使用 .dat 或 .dat.gz 文件的 HTTPS 网址。目标文件必须已存在于 Xray 资源目录中。如果未添加下载文件，Xray 将重新加载现有文件。",
+      "addAsset": "添加自定义文件",
+      "addPreset": "添加地区文件",
+      "url": "下载网址",
+      "file": "目标文件",
+      "removeAsset": "移除第 {{number}} 个文件"
     },
     "api": {
       "title": "API 服务",
@@ -2736,6 +3006,7 @@
       "flow": "流 (Flow)",
       "sendThrough": "发送经过",
       "sendThroughLabel": "发送经过（本地 IP）",
+      "sendThroughHint": "支持 IPv4、IPv6、IPv6 CIDR、origin 或 srcip。留空时使用默认值（0.0.0.0）。",
       "serverAddress": "地址",
       "uuid": "UUID",
       "encryption": "加密",
@@ -3218,6 +3489,8 @@
         "h2ParamsInvalid": "HTTP/2 参数必须是有效的 JSON 对象。"
       },
       "sniffing": {
+        "domainsExcluded": "排除的域名",
+        "ipsExcluded": "排除的 IP",
         "section": "流量嗅探",
         "enabled": "启用",
         "destOverride": "目标覆盖",
@@ -3248,6 +3521,8 @@
       "finishCurrentDescription": "请先加入列表，或关闭对话框并丢弃草稿，再开始另一个入站。"
     },
     "outbound": {
+      "reverseSection": "反向代理",
+      "reverseTag": "反向代理入站标签",
       "add": "添加出站",
       "addToList": "添加到列表",
       "dialogTitleAdd": "添加出站",
@@ -3287,7 +3562,8 @@
         "addNoise": "添加噪声",
         "removeNoise": "删除噪声",
         "fragmentNoiseDeprecated": "`noise` 和 `fragment` 将在新版本中移除 — 请改用 `finalMask`。",
-        "finalRulesTitle": "最终规则 (finalRules)",
+        "finalRulesTitle": "防火墙",
+        "reply": "响应",
         "finalRulesHint": "在 Freedom 最终出站阶段匹配。IP：每行一个 CIDR 或 geoip 标签。",
         "addRule": "添加规则",
         "removeRule": "删除规则"
@@ -3422,6 +3698,7 @@
         "transportLayerHint": "同时代理传输层流"
       },
       "validation": {
+        "reverseTagRequired": "请输入反向代理的入站标签。",
         "tagRequired": "请为此出站输入标签。",
         "addressRequired": "服务器地址为必填项。",
         "portInvalid": "请输入有效端口（1–65535）。",
@@ -3706,7 +3983,15 @@
     "editError": "更新用户 «{{name}}» 失败",
     "createError": "创建用户 «{{name}}» 失败",
     "selectStatus": "选择状态",
-    "selectedTemplates": "已选择 {{count}} 个模板"
+    "selectedTemplates": "已选择 {{count}} 个模板",
+    "proxySettings.mtprotoAdTag": "MTProto 广告标签",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 个十六进制字符，留空使用核心的广告标签",
+    "proxySettings.mtprotoAdTagInvalid": "必须为空或 32 个十六进制字符",
+    "proxySettings.mtprotoMaxTcpConns": "MTProto 最大连接数",
+    "proxySettings.mtprotoMaxUniqueIps": "MTProto 最大 IP 数",
+    "proxySettings.mtprotoLimitPlaceholder": "核心默认值",
+    "proxySettings.mtprotoLimitInvalid": "必须是 0 到 4294967295 之间的整数",
+    "proxySettings.mtprotoLimitsHint": "留空则使用 MTProto 核心的设置。限制在每个节点上分别生效。"
   },
   "userSettings": {
     "subscriptionUrlCopied": "订阅链接已复制到剪贴板"
@@ -3747,6 +4032,10 @@
   "statistics.coreStats": "核心统计",
   "statistics.coreTrafficDistribution": "核心流量分布",
   "statistics.coreStatsDescription": "此时间段内每个核心的详细流量统计。点击图表中的柱状图查看更多详情。",
+  "statistics.outboundStats": "出站统计",
+  "statistics.outboundTrafficDistribution": "出站流量分布",
+  "statistics.outboundStatsDescription": "此时间段内每个出站标签的详细流量统计。点击图表中的柱状图查看更多详情。",
+  "statistics.outboundNodeSplitError": "无法加载按节点的拆分",
   "statistics.adminStats": "管理员统计",
   "statistics.adminTrafficDistribution": "管理员流量分布",
   "statistics.adminStatsDescription": "此时间段内每个管理员的详细流量统计。点击图表中的柱状图查看更多详情。",
@@ -3786,6 +4075,8 @@
   "statistics.waitingForDataDescription": "实时统计数据将在数据流开始后显示在这里。",
   "statistics.noDataInRange": "所选范围内无数据",
   "statistics.noDataInRangeDescription": "在所选时间段内未找到流量数据。请尝试选择不同的日期范围。",
+  "statistics.perNodeBreakdownUnavailable": "无法按节点细分",
+  "statistics.perNodeBreakdownUnavailableDescription": "使用量 API 在此范围内仅返回合计值，因此该流量无法归属到各个节点。上方显示的合计值是实测值。",
   "statistics.selectNodeToView": "选择一个节点以查看详细统计信息",
   "statistics.userStatisticsDescription": "用户账户状态和活动概览",
   "errors.connectionFailed": "连接失败。请检查您的网络并重试。",
@@ -3824,6 +4115,11 @@
     "endDate": "结束日期"
   },
   "usersTable": {
+    "ownerless": {
+      "message": "无管理员的用户：{{count}}。任何管理员的限制都不适用于他们，建议将其转移给管理员。",
+      "show": "查看用户",
+      "manage": "转移或删除"
+    },
     "usageChart": "用量图表",
     "noUsageData": "此期间没有可用数据。",
     "tryDifferentRange": "请尝试其他时间范围。",
@@ -3890,7 +4186,6 @@
     "createUsers": "创建用户",
     "createUsersDesc": "从模板一次性创建多个用户",
     "groups": "用户组",
-    "proxySettings": "代理设置",
     "preview": "预览",
     "previewing": "正在预览…",
     "previewTitle": "预览",
@@ -3898,9 +4193,6 @@
     "previewToastWithInbounds": "将影响 {{count}} 个 · {{inbounds}} 个入站（试运行）",
     "previewNoCount": "试运行已完成。",
     "applySuccessWithInbounds": "已更新 {{count}} · {{inbounds}} 个入站",
-    "proxySettingsDesc": "配置要应用的代理设置",
-    "applyToProxyDesc": "选择要应用代理设置的分组、用户或管理员",
-    "flowMethod": "流: {{flow}} | 方法: {{method}}",
     "expireDate": "到期日期",
     "expiredFilterAfter": "到期时间不早于",
     "expiredFilterAfterPlaceholder": "选择日期",
@@ -3921,7 +4213,6 @@
     "confirmApplyDataLimitDescription": "您确定要将数据限制 {{dataLimit}} GB 应用到 {{totalTargets}} 个目标吗？此操作将更新所有选定用户组、用户和管理员的数据限制。",
     "insertDataLimitPlaceholder": "输入数据限制",
     "flowLabel": "流",
-    "methodLabel": "方法",
     "selectedCount": "{{count}} 已选择",
     "configureSettings": "配置设置",
     "configureSettingsDesc": "为您的批量操作设置参数",
@@ -3991,12 +4282,6 @@
     "confirmApplyExpireDescription": "您确定要将到期日期设置为 {{expireDate}} 用于 {{totalTargets}} 个目标吗？此操作将修改所有选定用户和管理员的到期日期。",
     "insertExpireDatePlaceholder": "输入到期日期",
     "selectFlowPlaceholder": "选择 flow",
-    "selectMethodPlaceholder": "选择 method",
-    "proxySettingsRequired": "请至少选择一个代理设置（Flow 或 Method）。",
-    "applyProxySettings": "应用代理设置",
-    "applyProxyDescription": "将选定的代理设置应用到选定的用户组、用户和管理员。",
-    "confirmApplyProxyTitle": "确认应用代理设置",
-    "confirmApplyProxyDescription": "您确定要将代理设置应用到 {{totalTargets}} 个目标吗？此操作将更新所有选定用户组、用户和管理员的代理设置。",
     "noTargetsSelected": "请至少选择一个目标。",
     "groupsDescShort": "选择要应用的分组",
     "groupsCount": "{{count}} 分组",
@@ -4129,6 +4414,8 @@
     "onlineDescription": "显示当前在线窗口内活跃的用户。",
     "noExpire": "仅显示无到期日期的用户",
     "noExpireDescription": "只显示账户没有到期日期的用户。",
+    "noAdmin": "仅显示无管理员的用户",
+    "noAdminDescription": "显示不属于任何管理员的用户。",
     "noGroup": "仅显示无分组的用户",
     "noGroupDescription": "显示未加入任何分组的用户。",
     "byAdmin": "管理员",

@@ -1,70 +1,53 @@
 from html import escape
 
 from app.models.node import NodeNotification, NodeResponse
-from app.models.settings import NotificationSettings
-from app.notification.client import send_telegram_message
-from app.notification.helpers import get_telegram_channel
-from app.settings import notification_settings
 from app.utils.helpers import escape_tg_html
 from app.utils.system import readable_size
 
 from . import messages
+from .utils import send_notification
 
 ENTITY = "node"
 
 
-async def create_node(node: NodeResponse, by: str):
+async def _send_node_change(node: NodeResponse, by: str, template: str):
     name, address, by = escape_tg_html((node.name, node.address, by))
-    data = messages.CREATE_NODE.format(id=node.id, name=name, address=address, port=node.port, by=by)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    data = template.format(id=node.id, name=name, address=address, port=node.port, by=by)
+    await send_notification(ENTITY, data)
+
+
+async def create_node(node: NodeResponse, by: str):
+    await _send_node_change(node, by, messages.CREATE_NODE)
 
 
 async def modify_node(node: NodeResponse, by: str):
-    name, address, by = escape_tg_html((node.name, node.address, by))
-    data = messages.MODIFY_NODE.format(id=node.id, name=name, address=address, port=node.port, by=by)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await _send_node_change(node, by, messages.MODIFY_NODE)
 
 
 async def remove_node(node: NodeResponse, by: str):
     name, by = escape_tg_html((node.name, by))
     data = messages.REMOVE_NODE.format(id=node.id, name=name, by=by)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
+
+
+async def _send_node_connection(node: NodeNotification, template: str):
+    name, node_version, core_version = escape_tg_html((node.name, str(node.node_version), str(node.core_version)))
+    data = template.format(name=name, node_version=node_version, core_version=core_version, id=node.id)
+    await send_notification(ENTITY, data)
 
 
 async def connect_node(node: NodeNotification):
-    name, node_version, core_version = escape_tg_html((node.name, str(node.node_version), str(node.core_version)))
-    data = messages.CONNECT_NODE.format(name=name, node_version=node_version, core_version=core_version, id=node.id)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await _send_node_connection(node, messages.CONNECT_NODE)
 
 
 async def recovered_node(node: NodeNotification):
-    name, node_version, core_version = escape_tg_html((node.name, str(node.node_version), str(node.core_version)))
-    data = messages.RECOVERED_NODE.format(name=name, node_version=node_version, core_version=core_version, id=node.id)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await _send_node_connection(node, messages.RECOVERED_NODE)
 
 
 async def error_node(node: NodeNotification):
     name, message = escape_tg_html((node.name, node.message))
     data = messages.ERROR_NODE.format(name=name, error=message, id=node.id)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
 
 
 async def limited_node(node: NodeNotification, data_limit: int, used_traffic: int):
@@ -74,10 +57,7 @@ async def limited_node(node: NodeNotification, data_limit: int, used_traffic: in
         used_traffic=readable_size(used_traffic),
         id=node.id,
     )
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
 
 
 async def reset_node_usage(node: NodeResponse, by: str, uplink: int, downlink: int):
@@ -89,7 +69,4 @@ async def reset_node_usage(node: NodeResponse, by: str, uplink: int, downlink: i
         id=node.id,
         by=by_escaped,
     )
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)

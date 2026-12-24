@@ -43,6 +43,28 @@ from app.utils.logger import get_logger
 from config import runtime_settings
 from role import Role
 
+logger = get_logger("host-manager")
+
+
+def _mtproto_unserved_reason(
+    link_type: str, inbound_config: dict, link_domains: list[str], addresses: list[str]
+) -> str:
+    """Why the core no longer serves an MTProto host's link type ("" when it does); saving refuses these."""
+    if link_type == "web":
+        vhosts = {str(vhost.get("host") or "").strip().lower() for vhost in inbound_config.get("web_vhosts") or []}
+        if not any(address.strip().lower() in vhosts for address in addresses):
+            return "no WEB vhost of the core matches its address"
+        return ""
+    if not inbound_config.get("native", True):
+        return "the core has no native listener"
+    if link_type == "auto":
+        return ""
+    if not (inbound_config.get("modes") or {}).get(link_type):
+        return f'mode "{link_type}" is off in the core'
+    if link_type == "tls" and not link_domains:
+        return "none of its SNI values is a fake TLS domain of the core"
+    return ""
+
 
 def _string_list(value) -> list[str]:
     if value is None:
@@ -85,7 +107,17 @@ def _client_finalmask(finalmask):
         if not isinstance(layers, list):
             continue
         kept = [layer for layer in layers if not _is_server_only_finalmask_layer(layer)]
-        if len(kept) == len(layers):
+        # Server authorization and login data must never be copied into a client subscription.
+        changed = len(kept) != len(layers)
+        for i, layer in enumerate(kept):
+            if not isinstance(layer, dict) or layer.get("type") != "xmc":
+                continue
+            settings = layer.get("settings")
+            if isinstance(settings, dict) and isinstance(settings.get("yggdrasil"), dict):
+                client = {"api": settings["yggdrasil"].get("api")}
+                kept[i] = {**layer, "settings": {**settings, "yggdrasil": client}}
+                changed = True
+        if not changed:
             continue
         if result is None:
             result = dict(finalmask)
@@ -116,6 +148,12 @@ def _normalize_finalmask_link(final_mask_settings: FinalMask | dict | str | None
             fms = dump_final_mask_for_xray(fms)
 
     if isinstance(fms, dict):
+        # Empty paddings explicitly disables the XMC preset, unlike an absent list.
+        for layer in fms.get("tcp") or []:
+            if isinstance(layer, dict) and layer.get("type") == "xmc":
+                settings = layer.get("settings")
+                if isinstance(settings, dict) and settings.get("paddings") == []:
+                    settings["noPadding"] = True
         fms = normalize_and_remove_none_values(fms)
 
     if fms:
@@ -208,9 +246,41 @@ async def _prepare_subscription_inbound_data(
             wireguard_reserved=reserved,
             wireguard_dns=dns,
             fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-            noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
             finalmask=final_mask_settings,
             finalmask_link=finalmask_link,
+            priority=host.priority,
+            status=list(host.status) if host.status else None,
+            subscription_templates=host.subscription_templates.model_dump(exclude_none=True)
+            if host.subscription_templates
+            else None,
+        )
+
+    if protocol == "mtproto":
+        listen_port = inbound_config.get("listen_port") or inbound_config.get("port")
+        link_type = ts.mtproto_settings.link_type if ts and ts.mtproto_settings else "auto"
+        tls_domain = str(inbound_config.get("tls_domain") or "")
+        # A host SNI the core no longer serves as a fake TLS domain would give a dead link
+        core_domains = {domain.lower() for domain in inbound_config.get("tls_domains") or []}
+        link_domains = _string_list(host.sni) if host.sni else [tls_domain]
+        link_domains = [domain for domain in link_domains if domain and domain.lower() in core_domains]
+        if reason := _mtproto_unserved_reason(link_type, inbound_config, link_domains, _string_list(host.address)):
+            logger.warning(f'MTProto host "{host.id}" gives no link: {reason}')
+        return SubscriptionInboundData(
+            remark=host.remark,
+            inbound_tag=host.inbound_tag,
+            protocol=protocol,
+            address=list(host.address) if host.address else ["{SERVER_IP}"],
+            port=[host.port] if host.port else [listen_port],
+            network="tcp",
+            tls_config=TLSConfig(),
+            transport_config=TCPTransportConfig(path="", host=[]),
+            mux_settings=None,
+            mtproto_modes=dict(inbound_config.get("modes") or {}),
+            mtproto_tls_domain=tls_domain,
+            mtproto_link_type=link_type,
+            mtproto_link_domains=link_domains,
+            mtproto_native=bool(inbound_config.get("native", True)),
+            mtproto_web_vhosts=list(inbound_config.get("web_vhosts") or []),
             priority=host.priority,
             status=list(host.status) if host.status else None,
             subscription_templates=host.subscription_templates.model_dump(exclude_none=True)
@@ -471,7 +541,9 @@ async def _prepare_subscription_inbound_data(
             hole_timeout_ms=inbound_config.get("xdrive_hole_timeout_ms"),
             template=inbound_config.get("xdrive_template"),
             s3=inbound_config.get("xdrive_s3"),
-            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True) if xs and xs.xmux else inbound_config.get("xdrive_xmux"),
+            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True)
+            if xs and xs.xmux
+            else inbound_config.get("xdrive_xmux"),
         )
     elif network in ("ws", "websocket", "httpupgrade"):
         ws = ts.websocket_settings if ts else None
@@ -539,7 +611,6 @@ async def _prepare_subscription_inbound_data(
         random_user_agent=host.random_user_agent,
         use_sni_as_host=host.use_sni_as_host,
         fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-        noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
         finalmask=final_mask_settings,
         finalmask_link=finalmask_link,
         priority=host.priority,
@@ -557,7 +628,12 @@ class HostManager:
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
-    STATE_CACHE_KEY = "state_v6"
+    # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
+    # v9: rebuild prepared hosts with the default method for classic Shadowsocks.
+    # v10: rebuild prepared hosts for legacy Shadowsocks inbounds.
+    # v11: rebuild prepared hosts with native multiplex and client-only FinalMask projection.
+    STATE_CACHE_KEY = "state_v11"
+    LEGACY_STATE_CACHE_KEYS = ("state_v8", "state_v9", "state_v10")
     KV_BUCKET_NAME = "host_manager_state"
 
     def __init__(self):
@@ -591,11 +667,15 @@ class HostManager:
         }
         state_bytes = json.dumps(serializable_state).encode("utf-8")
         try:
+            # Keep evidence of rollback writes until the replacement snapshot is stored.
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
+            # Force older versions to load current hosts from the database on rollback.
+            for key in self.LEGACY_STATE_CACHE_KEYS:
+                await self._kv.delete(key)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
 
-    async def _load_state_from_cache(self) -> bool:
+    async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
             return False
 
@@ -603,6 +683,18 @@ class HostManager:
             entry = await self._kv.get(self.STATE_CACHE_KEY)
             if not entry or not entry.value:
                 return False
+
+            if check_legacy:
+                # JetStream revisions are ordered across keys in the same bucket.
+                for key in self.LEGACY_STATE_CACHE_KEYS:
+                    try:
+                        legacy_entry = await self._kv.get(key)
+                    except Exception as exc:
+                        if is_kv_miss(exc):
+                            continue
+                        raise
+                    if legacy_entry and (legacy_entry.revision or 0) > (entry.revision or 0):
+                        return False
 
             value = entry.value
             # Deserialize state using JSON
@@ -671,7 +763,7 @@ class HostManager:
         if self._nats_enabled:
             self._nc, self._js, self._kv = await setup_nats_kv(self.KV_BUCKET_NAME)
 
-        if await self._load_state_from_cache():
+        if await self._load_state_from_cache(check_legacy=True):
             return
 
         db_hosts = await get_hosts(db)
@@ -746,7 +838,9 @@ class HostManager:
                     self._hosts[host_id] = host_data
             await self._reset_cache()
 
-    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+    async def _prepare_host_updates(
+        self, db: AsyncSession, hosts: list[BaseHost]
+    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
         serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
@@ -760,7 +854,11 @@ class HostManager:
                 prepared_hosts.append(result)
             else:
                 hosts_to_remove.append(host.id)
+        return prepared_hosts, hosts_to_remove
 
+    async def _apply_host_updates(
+        self, prepared_hosts: list[tuple[int, SubscriptionInboundData]], hosts_to_remove: list[int]
+    ):
         await self._add_prepared_hosts_local(prepared_hosts)
 
         async with self._lock:
@@ -769,20 +867,12 @@ class HostManager:
 
         await self._persist_state()
 
-    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
-        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
-        inbounds_list = await core_manager.get_inbounds()
-        await upsert_inbounds(db, inbounds_list)
-        await db.commit()
+    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
 
-        prepared_hosts = []
-        hosts_to_remove = []
-        for host in serialized_hosts:
-            result = await self._prepare_host_entry(db, host, inbounds_list)
-            if result:
-                prepared_hosts.append(result)
-            else:
-                hosts_to_remove.append(host.id)
+    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
 
         # Publish messages - all workers will process via listener
         for host_id, host_data in prepared_hosts:
@@ -793,13 +883,7 @@ class HostManager:
             await self._publish({"action": "remove", "host_id": host_id})
 
         # Keep local state in sync immediately, while still broadcasting via NATS.
-        await self._add_prepared_hosts_local(prepared_hosts)
-        async with self._lock:
-            for host_id in hosts_to_remove:
-                self._hosts.pop(host_id, None)
-
-        # Persist state to NATS KV
-        await self._persist_state()
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
         await self._reset_cache()
 
     async def remove_host(self, id: int):
@@ -814,14 +898,6 @@ class HostManager:
     async def _remove_host_nats(self, id: int):
         await self._publish({"action": "remove", "host_id": id})
         await self._remove_host_local(id)
-
-    async def get_host(self, id: int) -> dict | None:
-        async with self._lock:
-            host_data = self._hosts.get(id)
-            if host_data is None:
-                return None
-            # Convert model to dict for API compatibility
-            return host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data
 
     @cached(ttl=10)
     async def get_hosts(self) -> dict[int, SubscriptionInboundData]:
