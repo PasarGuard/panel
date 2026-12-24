@@ -118,7 +118,7 @@ const AGENT_BASE = '/api/agent'
 
 const getJson = <T>(url: string) => orvalFetcher<T>(url, { method: 'GET' })
 
-const sendJson = <T>(url: string, method: 'PUT' | 'POST', body?: unknown) =>
+const sendJson = <T>(url: string, method: 'PUT' | 'POST' | 'PATCH' | 'DELETE', body?: unknown) =>
   orvalFetcher<T>(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -238,3 +238,221 @@ export function apiKeyForPatch(editedKey: string, originalKey: string | null): s
   if (originalKey && value === originalKey) return undefined
   return value
 }
+
+// ---------------------------------------------------------------------------
+// Knowledge base
+// ---------------------------------------------------------------------------
+
+export type KnowledgeSourceKind = 'curated' | 'builtin_docs' | 'openapi' | 'panel_snapshot' | 'remote_url'
+
+export interface KnowledgeSource {
+  id: number
+  name: string
+  kind: string
+  url: string | null
+  language: string
+  enabled: boolean
+  priority: number
+  builtin: boolean
+  last_sync_at: string | null
+  last_sync_status: string | null
+  last_sync_error: string | null
+  last_sync_documents: number
+  documents: number
+}
+
+export interface KnowledgeSourceCreate {
+  name: string
+  kind: KnowledgeSourceKind
+  url?: string | null
+  language: string
+  enabled: boolean
+  priority: number
+}
+
+export interface KnowledgeSourceModify {
+  name?: string
+  url?: string | null
+  language?: string
+  enabled?: boolean
+  priority?: number
+}
+
+export interface KnowledgeDocument {
+  id: number
+  source_id: number
+  doc_key: string
+  title: string
+  kind: string
+  language: string
+  tokens: number
+  updated_at: string
+}
+
+export interface KnowledgeHit {
+  doc_key: string
+  title: string
+  source: string
+  score: number
+  snippet: string
+}
+
+export interface KnowledgeSearchResult {
+  query: string
+  hits: KnowledgeHit[]
+  took_ms: number
+}
+
+export interface KnowledgeSyncItem {
+  source: string
+  status: string
+  documents: number
+  removed: number
+  error: string | null
+}
+
+export interface KnowledgeSyncResult {
+  triggered_by: string
+  documents: number
+  sources: KnowledgeSyncItem[]
+}
+
+export const knowledgeKeys = {
+  sources: ['agent', 'knowledge', 'sources'] as const,
+  documents: ['agent', 'knowledge', 'documents'] as const,
+  search: (query: string) => ['agent', 'knowledge', 'search', query] as const,
+}
+
+export const getKnowledgeSources = () => getJson<KnowledgeSource[]>(`${AGENT_BASE}/knowledge/sources`)
+export const createKnowledgeSource = (payload: KnowledgeSourceCreate) => sendJson<KnowledgeSource>(`${AGENT_BASE}/knowledge/sources`, 'POST', payload)
+export const modifyKnowledgeSource = (id: number, payload: KnowledgeSourceModify) => sendJson<KnowledgeSource>(`${AGENT_BASE}/knowledge/sources/${id}`, 'PATCH', payload)
+export const deleteKnowledgeSource = (id: number) => orvalFetcher<void>(`${AGENT_BASE}/knowledge/sources/${id}`, { method: 'DELETE' })
+export const syncKnowledge = () => sendJson<KnowledgeSyncResult>(`${AGENT_BASE}/knowledge/sync`, 'POST')
+export const searchKnowledge = (query: string) => getJson<KnowledgeSearchResult>(`${AGENT_BASE}/knowledge/search?q=${encodeURIComponent(query)}`)
+export const getKnowledgeDocuments = (limit = 50, offset = 0) => getJson<KnowledgeDocument[]>(`${AGENT_BASE}/knowledge/documents?limit=${limit}&offset=${offset}`)
+
+export const useKnowledgeSources = (enabled = true) =>
+  useQuery({
+    queryKey: knowledgeKeys.sources,
+    queryFn: getKnowledgeSources,
+    enabled,
+  })
+
+export const useKnowledgeDocuments = (enabled = true) =>
+  useQuery({
+    queryKey: knowledgeKeys.documents,
+    queryFn: () => getKnowledgeDocuments(),
+    enabled,
+  })
+
+export const useKnowledgeSearch = (query: string) =>
+  useQuery({
+    queryKey: knowledgeKeys.search(query),
+    queryFn: () => searchKnowledge(query),
+    enabled: query.trim().length >= 2,
+    retry: false,
+    staleTime: 60_000,
+  })
+
+const invalidateKnowledge = (queryClient: ReturnType<typeof useQueryClient>) => {
+  queryClient.invalidateQueries({ queryKey: knowledgeKeys.sources })
+  queryClient.invalidateQueries({ queryKey: knowledgeKeys.documents })
+  queryClient.invalidateQueries({ queryKey: agentKeys.status })
+}
+
+export const useCreateKnowledgeSource = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: createKnowledgeSource,
+    onSuccess: () => {
+      invalidateKnowledge(queryClient)
+      toast.success(i18n.t('agent.toast.sourceCreated'))
+    },
+    onError: error => toast.error(getErrorMessage(error)),
+  })
+}
+
+export const useModifyKnowledgeSource = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: KnowledgeSourceModify }) => modifyKnowledgeSource(id, payload),
+    onSuccess: () => {
+      invalidateKnowledge(queryClient)
+      toast.success(i18n.t('agent.toast.sourceUpdated'))
+    },
+    onError: error => toast.error(getErrorMessage(error)),
+  })
+}
+
+export const useDeleteKnowledgeSource = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: deleteKnowledgeSource,
+    onSuccess: () => {
+      invalidateKnowledge(queryClient)
+      toast.success(i18n.t('agent.toast.sourceDeleted'))
+    },
+    onError: error => toast.error(getErrorMessage(error)),
+  })
+}
+
+export const useSyncKnowledge = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: syncKnowledge,
+    onSuccess: result => {
+      invalidateKnowledge(queryClient)
+      queryClient.invalidateQueries({ queryKey: agentKeys.instructions })
+      toast.success(i18n.t('agent.toast.synced', { documents: result.documents, sources: result.sources.length }))
+    },
+    onError: error => toast.error(getErrorMessage(error)),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+
+export interface PendingAction {
+  id: number
+  tool: string
+  summary: string
+  arguments: Record<string, unknown>
+}
+
+export interface AgentAction {
+  id: number
+  tool: string
+  status: string
+  summary: string
+  arguments: Record<string, unknown>
+  error: string | null
+  created_at: string
+  executed_at: string | null
+}
+
+export interface AgentChatResponse {
+  session_key: string
+  reply: string
+  intent: string
+  provider: string
+  citations: KnowledgeHit[]
+  pending_action: PendingAction | null
+  executed: AgentAction[]
+  suggestions: string[]
+}
+
+export interface AgentChatPayload {
+  text: string
+  session_key?: string | null
+  locale?: string
+  confirm_action_id?: number | null
+}
+
+export const sendAgentMessage = (payload: AgentChatPayload) => sendJson<AgentChatResponse>(`${AGENT_BASE}/chat`, 'POST', payload)
+
+export const useAgentChat = () =>
+  useMutation({
+    mutationFn: sendAgentMessage,
+    onError: error => toast.error(getErrorMessage(error)),
+  })

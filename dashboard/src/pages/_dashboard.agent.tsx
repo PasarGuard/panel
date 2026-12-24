@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { Bot, RefreshCw, Sparkles, Wrench } from 'lucide-react'
+import { BookOpen, Bot, MessageSquare, RefreshCw, Sparkles, Wrench } from 'lucide-react'
 import PageHeader from '@/components/layout/page-header'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -12,6 +12,8 @@ import { useAgentInstructions, useAgentSettings, useAgentStatus, useAgentTools }
 import { AgentStatusOverview } from '@/features/agent/components/agent-status-overview'
 import { AgentSettingsForm } from '@/features/agent/components/agent-settings-form'
 import { AgentPrinciplesEditor } from '@/features/agent/components/agent-principles-editor'
+import { AgentKnowledgeTab } from '@/features/agent/components/agent-knowledge-tab'
+import { AgentChatTab } from '@/features/agent/components/agent-chat-tab'
 
 function ToolsTab() {
   const { t } = useTranslation()
@@ -62,6 +64,7 @@ export default function AgentPage() {
   const { t } = useTranslation()
   const { admin } = useAdmin()
   const canUpdate = hasPermission(admin, 'agent', 'configure')
+  const canChat = hasPermission(admin, 'agent', 'chat')
 
   const statusQuery = useAgentStatus()
   const settingsQuery = useAgentSettings()
@@ -100,13 +103,22 @@ export default function AgentPage() {
         <AgentStatusOverview status={statusQuery.data} isLoading={statusQuery.isLoading} />
 
         <Tabs defaultValue="settings" className="w-full">
-          <TabsList className="mb-3">
+          <TabsList className="mb-3 h-auto flex-wrap">
             <TabsTrigger value="settings" className="gap-1.5">
               <Sparkles className="h-3.5 w-3.5" />
               {t('agent.tabs.settings')}
             </TabsTrigger>
             <TabsTrigger value="principles" className="gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
               {t('agent.tabs.principles')}
+            </TabsTrigger>
+            <TabsTrigger value="knowledge" className="gap-1.5">
+              <BookOpen className="h-3.5 w-3.5" />
+              {t('agent.tabs.knowledge')}
+            </TabsTrigger>
+            <TabsTrigger value="chat" className="gap-1.5">
+              <MessageSquare className="h-3.5 w-3.5" />
+              {t('agent.tabs.chat')}
             </TabsTrigger>
             <TabsTrigger value="tools" className="gap-1.5">
               <Wrench className="h-3.5 w-3.5" />
@@ -120,6 +132,10 @@ export default function AgentPage() {
           <TabsContent value="principles">
             <AgentPrinciplesEditor instructions={instructionsQuery.data} isLoading={instructionsQuery.isLoading} canUpdate={canUpdate} />
           </TabsContent>
+          <TabsContent value="knowledge">
+            <AgentKnowledgeTab canUpdate={canUpdate} />
+          </TabsContent>
+          <TabsContent value="chat">{canChat ? <AgentChatTab canChat={canChat} /> : <p className="text-muted-foreground text-xs">{t('agent.chat.noPermission')}</p>}</TabsContent>
           <TabsContent value="tools">
             <ToolsTab />
           </TabsContent>
