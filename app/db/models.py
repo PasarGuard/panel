@@ -839,7 +839,7 @@ class NotificationReminder(Base, CreatedAtUTCMixin):
     __tablename__ = "notification_reminders"
     __table_args__ = (
         # "Already sent?" checks and the ON DELETE CASCADE from users filter by these columns.
-        Index("ix_notification_reminders_user_id_type_threshold", "user_id", "type", "threshold"),
+        Index("ix_notification_reminders_user_id_type_threshold", "user_id", "type", "threshold", "for_chat"),
     )
     user_id: Mapped[int] = fk_id_column("users.id", ondelete="CASCADE")
     user: Mapped[User] = relationship(back_populates="notification_reminders", init=False)
