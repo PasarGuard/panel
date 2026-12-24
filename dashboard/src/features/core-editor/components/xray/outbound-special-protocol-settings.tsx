@@ -46,7 +46,17 @@ function commitSettings(ob: Outbound, nextSettings: Record<string, unknown>, pat
 const FREEDOM_DOMAIN_STRATEGIES = ['AsIs', 'UseIP', 'UseIPv6v4', 'UseIPv6', 'UseIPv4v6', 'UseIPv4', 'ForceIP', 'ForceIPv6v4', 'ForceIPv6', 'ForceIPv4v6', 'ForceIPv4'] as const
 
 type NoiseRow = { type: string; packet: string; delay: string }
-type FinalRuleRow = { action: 'allow' | 'block'; network: string; port: string; ipText: string; blockDelay: string }
+type FinalRuleRow = {
+  action: 'allow' | 'block'
+  network: string
+  port: string
+  ipText: string
+  blockDelay: string
+  logLevel?: string
+  reply?: string
+  customResponseData?: string
+  extra?: Record<string, unknown>
+}
 
 function parseNoiseRows(settings: Record<string, unknown>): NoiseRow[] {
   const raw = settings.noises
@@ -63,22 +73,30 @@ function parseNoiseRows(settings: Record<string, unknown>): NoiseRow[] {
 }
 
 function parseFinalRuleRows(settings: Record<string, unknown>): FinalRuleRow[] {
-  const raw = settings.finalRules
+  const raw = settings.firewall ?? settings.finalRules
   if (!Array.isArray(raw) || raw.length === 0) return []
   return raw.map((item): FinalRuleRow => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return { action: 'block', network: '', port: '', ipText: '', blockDelay: '' }
     }
     const o = item as Record<string, unknown>
+    const reply = (o.reply ?? {}) as Record<string, unknown>
+    const extra = { ...o }
+    for (const key of ['action', 'network', 'port', 'ip', 'delay', 'blockDelay', 'logLevel', 'reply']) delete extra[key]
     const ip = o.ip
     let ipText = ''
+    if (typeof ip === 'string') ipText = ip
     if (Array.isArray(ip)) ipText = ip.map(x => String(x)).join('\n')
     return {
       action: o.action === 'allow' ? 'allow' : 'block',
       network: typeof o.network === 'string' ? o.network : Array.isArray(o.network) ? o.network.join(',') : '',
       port: o.port != null ? String(o.port) : '',
       ipText,
-      blockDelay: o.blockDelay != null ? String(o.blockDelay) : '',
+      blockDelay: String(o.delay ?? o.blockDelay ?? ''),
+      extra,
+      logLevel: String(o.logLevel ?? ''),
+      reply: String(reply.type ?? ''),
+      customResponseData: String(reply.customResponseData ?? ''),
     }
   })
 }
@@ -112,10 +130,10 @@ function pruneFreedomSettings(s: Record<string, unknown>): Record<string, unknow
 
   if (Array.isArray(out.noises) && out.noises.length === 0) delete out.noises
 
-  if (Array.isArray(out.finalRules)) {
-    const cleaned = (out.finalRules as unknown[]).filter(r => r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).length > 0)
-    if (cleaned.length === 0) delete out.finalRules
-    else out.finalRules = cleaned
+  if (Array.isArray(out.firewall)) {
+    const cleaned = (out.firewall as unknown[]).filter(r => r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).length > 0)
+    if (cleaned.length === 0) delete out.firewall
+    else out.firewall = cleaned
   }
 
   if (out.redirect !== undefined && String(out.redirect).trim() === '') delete out.redirect
@@ -138,7 +156,6 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
   const domainStrategy = (typeof s.domainStrategy === 'string' && s.domainStrategy ? s.domainStrategy : 'AsIs') as (typeof FREEDOM_DOMAIN_STRATEGIES)[number]
   const redirect = typeof s.redirect === 'string' ? s.redirect : ''
   const userLevel = s.userLevel !== undefined && s.userLevel !== null ? String(s.userLevel) : ''
-  const proxyProtocol = s.proxyProtocol === 1 || s.proxyProtocol === 2 ? String(s.proxyProtocol) : '0'
 
   const frag = (s.fragment && typeof s.fragment === 'object' && !Array.isArray(s.fragment) ? s.fragment : {}) as Record<string, unknown>
   const fragPackets = String(frag.packets ?? '')
@@ -172,33 +189,33 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
       })
       .filter(Boolean) as Record<string, unknown>[]
 
-    const finalRules = rr
-      .map(row => {
-        const o: Record<string, unknown> = { action: row.action }
-        const net = row.network.trim()
-        if (net)
-          o.network = net.includes(',')
-            ? net
-                .split(',')
-                .map(x => x.trim())
-                .filter(Boolean)
-            : net
-        if (row.port.trim()) o.port = row.port.trim()
-        const ips = buildIpArray(row.ipText)
-        if (ips) o.ip = ips
-        if (row.blockDelay.trim()) o.blockDelay = row.blockDelay.trim()
-        return o
-      })
-      .filter(o => {
-        if (o.action === 'allow') return true
-        return !!(o.network || o.port || (Array.isArray(o.ip) && o.ip.length > 0) || o.blockDelay)
-      })
+    const firewall = rr.map(row => {
+      const o: Record<string, unknown> = { ...row.extra, action: row.action }
+      const net = row.network.trim()
+      if (net)
+        o.network = net.includes(',')
+          ? net
+              .split(',')
+              .map(x => x.trim())
+              .filter(Boolean)
+          : net
+      if (row.port.trim()) o.port = row.port.trim()
+      const ips = buildIpArray(row.ipText)
+      if (ips) o.ip = ips
+      if (row.action === 'block') {
+        if (row.blockDelay.trim()) o.delay = row.blockDelay.trim()
+        if (row.logLevel) o.logLevel = row.logLevel
+        if (row.reply) o.reply = { type: row.reply, ...(row.reply === 'custom' ? { customResponseData: row.customResponseData ?? '' } : {}) }
+      }
+      return o
+    })
 
     const next = { ...base }
     if (noises.length > 0) next.noises = noises
     else delete next.noises
-    if (finalRules.length > 0) next.finalRules = finalRules
-    else delete next.finalRules
+    delete next.finalRules
+    if (firewall.length > 0) next.firewall = firewall
+    else delete next.firewall
     commitFreedom(next)
   }
 
@@ -247,30 +264,6 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                   {ds}
                 </SelectItem>
               ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex w-full min-w-0 flex-col gap-2">
-          <Label className="text-xs font-medium">{t('coreEditor.outbound.freedom.proxyProtocol', { defaultValue: 'PROXY protocol' })}</Label>
-          <Select
-            dir="ltr"
-            value={proxyProtocol}
-            onValueChange={v => {
-              const cur = readSettings(ob)
-              const next = { ...cur }
-              if (v === '0') delete next.proxyProtocol
-              else next.proxyProtocol = Number(v)
-              commitFreedom(next)
-            }}
-          >
-            <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent dir="ltr">
-              <SelectItem value="0">{t('coreEditor.outbound.freedom.proxyProtocolOff', { defaultValue: 'Off (0)' })}</SelectItem>
-              <SelectItem value="1">v1</SelectItem>
-              <SelectItem value="2">v2</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -496,7 +489,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
           <AccordionTrigger>
             <div className="flex flex-wrap items-center gap-2">
               <ListOrdered className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
-              <span>{t('coreEditor.outbound.freedom.finalRulesTitle', { defaultValue: 'Final rules' })}</span>
+              <span>{t('coreEditor.outbound.freedom.finalRulesTitle', { defaultValue: 'Firewall' })}</span>
             </div>
           </AccordionTrigger>
           <AccordionContent className="space-y-4 px-2 pb-4">
@@ -582,6 +575,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                       dir="ltr"
                       className="h-10 w-full min-w-0 text-xs"
                       placeholder="30 or 30-90"
+                      disabled={row.action !== 'block'}
                       value={row.blockDelay}
                       onChange={e => {
                         const v = e.target.value
@@ -593,6 +587,47 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
                   </div>
                 </div>
 
+                {row.action === 'block' && (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {(['logLevel', 'reply'] as const).map(key => (
+                      <label key={key} className="grid gap-1 text-xs">
+                        {key === 'reply' ? t('coreEditor.outbound.freedom.reply') : 'logLevel'}
+                        <Select
+                          value={row[key] || '__default'}
+                          onValueChange={value => {
+                            const rr = ruleRows.map((item, j) => (i === j ? { ...item, [key]: value === '__default' ? '' : value } : item))
+                            setRuleRows(rr)
+                            syncNoisesAndRules(noiseRows, rr)
+                          }}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__default">{t('default', { defaultValue: 'Default' })}</SelectItem>
+                            {(key === 'reply' ? ['none', 'http', 'custom'] : ['none', 'debug', 'info', 'warning', 'error']).map(v => (
+                              <SelectItem key={v} value={v}>
+                                {v}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </label>
+                    ))}
+                    {row.reply === 'custom' && (
+                      <Input
+                        dir="ltr"
+                        placeholder="customResponseData (Base64)"
+                        value={row.customResponseData ?? ''}
+                        onChange={e => {
+                          const rr = ruleRows.map((item, j) => (i === j ? { ...item, customResponseData: e.target.value } : item))
+                          setRuleRows(rr)
+                          syncNoisesAndRules(noiseRows, rr)
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
                 <div className="mt-3 flex flex-col gap-1.5">
                   <Label className="text-muted-foreground text-xs font-medium">{t('coreEditor.outbound.freedom.ruleIpList', { defaultValue: 'IP / CIDR / geoip' })}</Label>
                   <Textarea
@@ -618,6 +653,7 @@ function OutboundFreedomSettings({ ob, patchOutbound, t }: { ob: Outbound; patch
               onClick={() => {
                 const rr = [...ruleRows, { action: 'block' as const, network: '', port: '', ipText: '', blockDelay: '' }]
                 setRuleRows(rr)
+                syncNoisesAndRules(noiseRows, rr)
               }}
             >
               <Plus className="h-4 w-4" />

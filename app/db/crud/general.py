@@ -1,10 +1,12 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import String, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, String, case, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import FromClause
 
-from app.db.models import JWT, System
-from app.models.stats import Period
+from app.db.base import begin_immediate_if_sqlite
+from app.db.models import JWT, NodeUserUsage, System
+from app.models.stats import Period, UserUsageStat, UserUsageStatsList
 
 MYSQL_FORMATS = {
     Period.minute: "%Y-%m-%d %H:%i:00",
@@ -341,3 +343,90 @@ async def get_jwt_secret_key(db: AsyncSession) -> str:
         str: JWT secret key.
     """
     return (await db.execute(select(JWT))).scalar_one_or_none().secret_key
+
+
+async def fetch_simple_list(
+    db: AsyncSession,
+    stmt: Select,
+    *,
+    all_rows: bool,
+    offset: int | None,
+    limit: int | None,
+    strip_count_order: bool = False,
+):
+    count_query = stmt.order_by(None) if strip_count_order else stmt
+    total = (await db.execute(select(func.count()).select_from(count_query.subquery()))).scalar_one()
+
+    if all_rows:
+        stmt = stmt.limit(10000)
+    else:
+        if offset is not None:
+            stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
+
+    return (await db.execute(stmt)).all(), total
+
+
+async def reorder_rows(db: AsyncSession, model, ordered_ids: list[int]) -> bool:
+    """Assign the selected rows' existing sort positions in the requested order."""
+    await begin_immediate_if_sqlite(db)
+    selected = model.id.in_(ordered_ids)
+    locked_ids = (
+        (await db.execute(select(model.id).where(selected).order_by(model.id.asc()).with_for_update())).scalars().all()
+    )
+    if len(locked_ids) != len(ordered_ids):
+        return False
+
+    current_sort_orders = (
+        (await db.execute(select(model.sort_order).where(selected).order_by(model.sort_order.asc(), model.id.asc())))
+        .scalars()
+        .all()
+    )
+    ordering = dict(zip(ordered_ids, current_sort_orders, strict=True))
+    await db.execute(update(model).where(selected).values(sort_order=case(ordering, value=model.id)))
+    await db.commit()
+    return True
+
+
+async def get_scoped_user_usage(
+    db: AsyncSession,
+    start: datetime,
+    end: datetime,
+    period: Period,
+    node_id: int | None,
+    group_by_node: bool,
+    *,
+    source: FromClause,
+    scope_filter: ColumnElement[bool] | None,
+) -> UserUsageStatsList:
+    trunc_expr = _build_trunc_expression(db, period, NodeUserUsage.created_at, start=start)
+    columns = [trunc_expr.label("period_start")]
+    buckets = [trunc_expr]
+    if group_by_node:
+        columns.append(func.coalesce(NodeUserUsage.node_id, 0).label("node_id"))
+        buckets.append(NodeUserUsage.node_id)
+    columns.append(func.sum(NodeUserUsage.used_traffic).label("total_traffic"))
+
+    stmt = select(*columns).select_from(source)
+    if scope_filter is not None:
+        stmt = stmt.where(scope_filter)
+
+    stmt = stmt.where(
+        NodeUserUsage.created_at >= get_complete_period_start_for_filter(start, period),
+        NodeUserUsage.created_at < to_utc_for_filter(end),
+    )
+    if node_id is not None:
+        stmt = stmt.where(NodeUserUsage.node_id == node_id)
+
+    result = await db.execute(stmt.group_by(*buckets).order_by(trunc_expr))
+    stats = {}
+    fallback_node_id = node_id if node_id is not None else -1
+    dialect = db.bind.dialect.name
+    for row in result.mappings():
+        row_dict = dict(row)
+        bucket_node_id = row_dict.pop("node_id", fallback_node_id)
+        attach_timezone_to_period_start(row_dict, start.tzinfo, dialect)
+        stats.setdefault(bucket_node_id, []).append(UserUsageStat(**row_dict))
+
+    return UserUsageStatsList(period=period, start=start, end=end, stats=stats)
