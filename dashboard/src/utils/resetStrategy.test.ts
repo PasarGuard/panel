@@ -19,3 +19,7 @@ test('an admin who may not change the strategy leaves a saved one untouched', ()
 test('an admin who may not use strategies creates without one', () => {
   assert.equal(resetStrategyForSubmit('month', { allowed: false, editing: false, hasDataLimit: true }), 'no_reset')
 })
+
+test('an admin who may not change the strategy still clears it with the data limit', () => {
+  assert.equal(resetStrategyForSubmit('month', { allowed: false, editing: true, hasDataLimit: false }), 'no_reset')
+})
