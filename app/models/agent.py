@@ -398,7 +398,7 @@ class SmartProfilesResponse(BaseModel):
 
 class SharedSubSourceCreate(BaseModel):
     name: str = Field(max_length=128)
-    url: str = Field(max_length=1024)
+    url: str = Field(max_length=512)
     provider: str = Field(default="public", max_length=64)
     enabled: bool = True
     interval_minutes: int = Field(default=360, ge=5, le=43_200)
@@ -411,7 +411,7 @@ class SharedSubSourceCreate(BaseModel):
 
 class SharedSubSourceModify(BaseModel):
     name: str | None = Field(default=None, max_length=128)
-    url: str | None = Field(default=None, max_length=1024)
+    url: str | None = Field(default=None, max_length=512)
     enabled: bool | None = None
     interval_minutes: int | None = Field(default=None, ge=5, le=43_200)
 

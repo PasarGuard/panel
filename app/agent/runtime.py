@@ -135,6 +135,13 @@ class AgentRuntime:
         conversation = (
             await db.execute(select(AgentConversation).where(AgentConversation.session_key == key))
         ).scalar_one_or_none()
+        if conversation is not None and not self._owns_conversation(conversation, actor):
+            # Session keys are guessable ("api:admin:<username>"): never hand someone else's
+            # transcript (or its pending action) to the caller. Give them their own conversation.
+            key = f"{self.default_session_key(actor, channel)}:{secrets.token_hex(4)}"
+            conversation = (
+                await db.execute(select(AgentConversation).where(AgentConversation.session_key == key))
+            ).scalar_one_or_none()
         if conversation is None:
             conversation = AgentConversation(
                 session_key=key,
@@ -149,6 +156,15 @@ class AgentRuntime:
             db.add(conversation)
             await db.flush()
         return conversation
+
+    @staticmethod
+    def _owns_conversation(conversation: AgentConversation, actor: AgentActor) -> bool:
+        """A conversation belongs to the identity that opened it."""
+        if actor.admin_id is not None and conversation.admin_id == actor.admin_id:
+            return True
+        if actor.user_id is not None and conversation.user_id == actor.user_id:
+            return True
+        return actor.telegram_id is not None and conversation.telegram_id == actor.telegram_id
 
     @staticmethod
     def default_session_key(actor: AgentActor, channel: str) -> str:
@@ -319,7 +335,14 @@ class AgentRuntime:
     def _confirmation_decision(text: str, confirm_action_id: int | None, pending: dict[str, Any] | None) -> str | None:
         normalized = text.strip().lower()
         if confirm_action_id is not None:
-            return "confirm"
+            # A stale button (an older proposal) must never confirm whatever happens to be pending now.
+            pending_id = (pending or {}).get("id")
+            if pending_id is None:
+                return None
+            try:
+                return "confirm" if int(confirm_action_id) == int(pending_id) else None
+            except TypeError, ValueError:
+                return None
         if pending is None:
             return None
         words = {word for word in re.split(r"[\s.,!?]+", normalized) if word}

@@ -123,9 +123,19 @@ async def resolve_landing_token(db: AsyncSession, token: str | None, *, locale: 
     payload = await get_subscription_payload(token)
     if not payload:
         return None
-    user = (
-        await db.execute(select(User).where(User.username == payload.get("username")).limit(1))
-    ).scalar_one_or_none()
+    # Current tokens (v2/v3) carry the user id; only the legacy JWT tokens carry a username.
+    user = None
+    payload_user_id = payload.get("user_id")
+    if payload_user_id is not None:
+        try:
+            user_id = int(payload_user_id)
+        except TypeError, ValueError:
+            return None
+        user = (await db.execute(select(User).where(User.id == user_id).limit(1))).scalar_one_or_none()
+    if user is None and payload.get("username"):
+        user = (
+            await db.execute(select(User).where(User.username == payload["username"]).limit(1))
+        ).scalar_one_or_none()
     if user is None:
         return None
     if user.sub_revoked_at is not None and payload.get("created_at"):

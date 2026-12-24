@@ -290,7 +290,8 @@ def upgrade() -> None:
         "shared_sub_sources",
         sa.Column("id", BIGINT(), autoincrement=True, nullable=False),
         sa.Column("name", sa.String(length=128), nullable=False),
-        sa.Column("url", sa.String(length=1024), nullable=False),
+        # Unique + 512 chars keeps the index under MySQL/InnoDB's 3072-byte limit with utf8mb4.
+        sa.Column("url", sa.String(length=512), nullable=False),
         sa.Column("provider", sa.String(length=64), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("builtin", sa.Boolean(), nullable=False),

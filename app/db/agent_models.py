@@ -222,7 +222,8 @@ class SharedSubSource(Base, CreatedAtUTCMixin):
     __table_args__ = (UniqueConstraint("url", name="uq_shared_sub_sources_url"),)
 
     name: Mapped[str] = mapped_column(String(128))
-    url: Mapped[str] = mapped_column(String(1024))
+    # 512 chars keeps the unique index under MySQL/InnoDB's 3072-byte limit (utf8mb4 = 4 bytes/char).
+    url: Mapped[str] = mapped_column(String(512))
     provider: Mapped[str] = mapped_column(String(64), default="public")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     builtin: Mapped[bool] = mapped_column(Boolean, default=False)

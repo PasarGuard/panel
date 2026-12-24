@@ -306,12 +306,23 @@ def _client_snippet(recipe: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _has_profile_token(db: AsyncSession, token: str | None) -> bool:
+    """Whether ``token`` is a profile token this panel already issued."""
+    if not token:
+        return False
+    row = (
+        await db.execute(select(SmartConnectionProfile.id).where(SmartConnectionProfile.session_token == token))
+    ).scalar_one_or_none()
+    return row is not None
+
+
 async def _resolve_profile(
     db: AsyncSession,
     payload: SmartTestPayload,
     actor: AgentActor | None,
     *,
     channel: str,
+    token_actor: AgentActor | None = None,
 ) -> SmartConnectionProfile:
     profile: SmartConnectionProfile | None = None
     if payload.token:
@@ -320,10 +331,8 @@ async def _resolve_profile(
                 select(SmartConnectionProfile).where(SmartConnectionProfile.session_token == payload.token)
             )
         ).scalar_one_or_none()
-        if profile is None:
-            token_actor = await access.resolve_landing_token(db, payload.token)
-            if token_actor is not None:
-                actor = actor or token_actor
+        if profile is None and token_actor is not None:
+            actor = actor or token_actor
     if profile is None and actor is not None:
         query = select(SmartConnectionProfile)
         if actor.user_id is not None:
@@ -398,12 +407,19 @@ async def submit_test(
         settings = agent.smart_connection
     if not settings.enabled:
         raise SmartConnectionError("Smart connection is disabled", status_code=403)
-    if settings.require_token and actor is None and not payload.token:
-        raise SmartConnectionError("A subscription token is required", status_code=401)
+    token_actor = await access.resolve_landing_token(db, payload.token) if payload.token else None
+    if (
+        settings.require_token
+        and actor is None
+        and token_actor is None
+        and not await _has_profile_token(db, payload.token)
+    ):
+        # A non-empty string is not a token: it has to resolve to a panel user or an issued profile.
+        raise SmartConnectionError("A valid subscription token is required", status_code=401)
     if not payload.probes and not payload.network.isp and not payload.network.operator:
         raise SmartConnectionError("Send at least one probe or a network name", status_code=400)
 
-    profile = await _resolve_profile(db, payload, actor, channel=channel)
+    profile = await _resolve_profile(db, payload, actor, channel=channel, token_actor=token_actor)
     if len(payload.probes) > 24:
         raise SmartConnectionError("Too many probes", status_code=400)
 
