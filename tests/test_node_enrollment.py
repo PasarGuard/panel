@@ -215,6 +215,15 @@ async def test_installer_http_and_paste_after_dialog_reopen(tmp_path, monkeypatc
         pasted = await client.post(path + "/import", json=manual)
         assert pasted.status_code == 200, pasted.text
         assert (await client.get(endpoint)).json()["node_id"] == pasted.json()["node_id"]
+        assert (await client.get(endpoint)).json()["message"] is None
+        async with session() as db:
+            from app.db.models import Node, NodeStatus
+
+            node = await db.get(Node, pasted.json()["node_id"])
+            node.status, node.message = NodeStatus.error, "Request timed out"
+            await db.commit()
+        failed = (await client.get(endpoint)).json()
+        assert (failed["status"], failed["message"]) == ("error", "Request timed out")
         assert (await client.post(path + "/import", json=manual)).json()["node_id"] == pasted.json()["node_id"]
         activated.assert_awaited_once()
         settings.update(name="west", address=CASES[1][0], connection_type="rest")
@@ -398,6 +407,44 @@ async def test_expired_invitations_do_not_block_or_duplicate_an_endpoint(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_lost_command_is_replaced_for_the_same_admin_only(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.db.models import Base, CoreConfig, NodeEnrollment
+    from app.models.admin import AdminDetails
+    from app.models.node_enrollment import Invitation
+    from app.operation import OperatorType
+    from app.operation.node_enrollment import EnrollmentOperation
+
+    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "lost.db"))
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    operation = EnrollmentOperation(OperatorType.API)
+    monkeypatch.setattr(operation, "get_validated_core_config", AsyncMock())
+    admin, other = AdminDetails(id=7, username="first"), AdminDetails(id=8, username="second")
+    request = Invitation(name="eu", core_config_id=1, address="203.0.113.10", panel_url="https://panel.example")
+
+    async with sessions() as db:
+        db.add(CoreConfig(name="core", config={}))
+        await db.commit()
+        lost = await operation.issue(db, request, admin)
+        with pytest.raises(HTTPException) as conflict:
+            await operation.issue(db, request, other)
+        assert conflict.value.status_code == 409
+
+        new = await operation.issue(db, request, admin)
+
+        assert new.id != lost.id and new.command != lost.command
+        assert list(await db.scalars(select(NodeEnrollment.id))) == [new.id]
+    await engine.dispose()
+
+
 @pytest.mark.parametrize("code", [409, -1])
 async def test_recovered_start_keeps_the_maintenance_warning(monkeypatch, code):
     from types import SimpleNamespace

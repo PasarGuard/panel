@@ -109,6 +109,7 @@ class EnrollmentState(BaseModel):
     expires: int
     node_id: int | None
     status: str | None
+    message: str | None = Field(None, description="Why the panel could not connect to the registered node")
 
 
 class ImportConnection(Setup):

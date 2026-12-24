@@ -27,8 +27,8 @@ from app.utils.crypto import hash_api_key, verify_api_key
 from config import auth_settings, runtime_settings
 
 # Content-addressed pg-node.sh from PasarGuard/scripts. Release scripts before panel.
-INSTALLER_BLOB = "726563e561ecea3b814dfa27a2b80e8b9cff70cc"
-INSTALLER_SHA256 = "225609c83324e1d29c135e638b95ef2392f6664d6527c5e8bd714097ecccf961"
+INSTALLER_BLOB = "2c4c93a4b15c1a69a7c7a9702ab83cceea512217"
+INSTALLER_SHA256 = "cea3bd83e74185021e11f0419fb21b1e6ef6ea5a7eff6716dd32c83081eb8922"
 
 
 def install_command(settings: Invitation, invitation_id: str, secret: str, progress: str) -> str:
@@ -84,6 +84,16 @@ class EnrollmentOperation(NodeOperation):
             )
         ):
             await self.raise_error("Node name or endpoint already in use", 409, db)
+        # The command is shown only once. An admin who lost it, e.g. by closing the dialog, gets a new one, which
+        # replaces the unfinished installation; another admin's stays.
+        await db.execute(
+            delete(NodeEnrollment).where(
+                NodeEnrollment.reservation == reservation,
+                NodeEnrollment.node_id.is_(None),
+                NodeEnrollment.admin_id == admin.id,
+                NodeEnrollment.username == admin.username,
+            )
+        )
         secret = "pg_join_" + secrets.token_urlsafe(32)
         progress = "pg_status_" + secrets.token_urlsafe(32)
         row = NodeEnrollment(
@@ -113,9 +123,17 @@ class EnrollmentOperation(NodeOperation):
 
     async def state(self, db, invitation_id, admin):
         row = await self._owned(db, invitation_id, admin)
-        status = await db.scalar(select(Node.status).where(Node.id == row.node_id)) if row.node_id else None
+        status = message = None
+        if row.node_id:
+            node = (await db.execute(select(Node.status, Node.message).where(Node.id == row.node_id))).one_or_none()
+            status, message = node or (None, None)
         return EnrollmentState(
-            stage=row.stage, updated=row.updated, expires=row.expires, node_id=row.node_id, status=status
+            stage=row.stage,
+            updated=row.updated,
+            expires=row.expires,
+            node_id=row.node_id,
+            status=status,
+            message=message or None,
         )
 
     async def cancel(self, db, invitation_id, admin):

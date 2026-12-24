@@ -2412,7 +2412,7 @@
     "starting": "Starting services",
     "verifying": "Registered, checking connection",
     "online": "Online",
-    "failed": "Registered, connection failed",
+    "failed": "Registered, not connected yet. The panel keeps trying.",
     "expired": "Command expired. Paste the string or regenerate.",
     "updated": "Last report at {{time}}",
     "missing": "Status unavailable. Check the server terminal.",

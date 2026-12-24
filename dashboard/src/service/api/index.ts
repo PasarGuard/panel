@@ -1733,6 +1733,8 @@ export interface EnrollmentState {
   expires: number;
   node_id: number | null;
   status: string | null;
+  /** Why the panel could not connect to the registered node */
+  message?: string | null;
 }
 
 export interface Forbidden {

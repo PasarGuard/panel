@@ -197,6 +197,11 @@ export function NodeInstallation({ cores, manual, done }: Props) {
             </div>
             {base && state && <span className="text-muted-foreground text-xs">{t('enrollment.updated', { time: new Date(state.updated * 1000).toLocaleTimeString() })}</span>}
             {isError && <p role="alert">{t('enrollment.missing')}</p>}
+            {stage === 'failed' && state?.message && (
+              <p role="alert" dir="ltr" className="bg-muted rounded-md p-3 text-xs break-words">
+                {state.message}
+              </p>
+            )}
             {!state?.node_id && (
               <>
                 {stage !== 'expired' && (
