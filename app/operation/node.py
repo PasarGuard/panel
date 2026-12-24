@@ -31,7 +31,7 @@ from app.db.crud.node import (
     reset_node_usage,
     update_node_status,
 )
-from app.db.crud.user import get_user_by_id, get_user_count_metric_stats
+from app.db.crud.user import get_user_count_metric_stats
 from app.db.models import Node, NodeStatus
 from app.models.admin import AdminDetails
 from app.models.core import CoreType
@@ -1390,18 +1390,15 @@ class NodeOperation(BaseOperation):
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
+    # The routes have already loaded the user and checked access, so the three lookups below only need the id.
     async def _get_user_online_stats_local(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
         node = await node_manager.get_node(node_id)
 
         if node is None:
             await self.raise_error(message="Node not found", code=404)
 
         try:
-            stats = await node.get_user_online_stats(email=f"{db_user.id}")
+            stats = await node.get_user_online_stats(email=f"{user_id}")
         except NodeAPIError as e:
             await self.raise_error(message=e.detail, code=e.code)
 
@@ -1417,11 +1414,7 @@ class NodeOperation(BaseOperation):
             await self.handle_rpc_error(exc)
 
     async def _get_user_ip_list_local(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
-        email = f"{db_user.id}"
+        email = f"{user_id}"
         ips = await self._get_node_user_ip_list_safe(node_id, email)
 
         if ips is None:
@@ -1437,12 +1430,8 @@ class NodeOperation(BaseOperation):
             await self.handle_rpc_error(exc)
 
     async def _get_user_ip_list_all_local(self, db: AsyncSession, user_id: int) -> UserIPListAll:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
         nodes = await node_manager.get_healthy_nodes()
-        email = f"{db_user.id}"
+        email = f"{user_id}"
 
         ip_list_tasks = {id: asyncio.create_task(self._get_node_user_ip_list_safe(id, email)) for id, _ in nodes}
 
