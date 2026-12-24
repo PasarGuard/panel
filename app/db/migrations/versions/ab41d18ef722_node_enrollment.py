@@ -6,7 +6,7 @@ from alembic import op
 from app.db.compiles_types import SqliteCompatibleBigInteger
 
 revision = "ab41d18ef722"
-down_revision = "47b25ecf931d"
+down_revision = "e4b8a1c6d2f7"
 branch_labels = None
 depends_on = None
 
