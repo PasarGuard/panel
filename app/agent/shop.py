@@ -134,6 +134,21 @@ async def ensure_wallet(
     return wallet
 
 
+def checkout_telegram_id(actor: AgentActor, requested: int | None) -> int | None:
+    """The wallet of a checkout always belongs to the authenticated identity.
+
+    ``telegram_id`` in a payload is only ever a confirmation of the caller's own id; accepting an
+    arbitrary one would let any signed-in customer spend (or top up) someone else's wallet.
+    """
+    if requested is None:
+        return actor.telegram_id
+    if actor.telegram_id is None:
+        raise ShopError("A Telegram id cannot be chosen for this session", status_code=403)
+    if int(requested) != int(actor.telegram_id):
+        raise ShopError("This Telegram account does not belong to you", status_code=403)
+    return int(actor.telegram_id)
+
+
 def wallet_view(wallet: ShopWallet) -> WalletResponse:
     available = int(wallet.balance) - int(wallet.held)
     return WalletResponse(
@@ -454,7 +469,9 @@ async def submit_topup(
         raise ShopError("Shop is disabled", status_code=403)
     if payload.amount < settings.min_topup or payload.amount > settings.max_topup:
         raise ShopError(f"Topup amount must be between {settings.min_topup} and {settings.max_topup}", status_code=400)
-    wallet = await ensure_wallet(db, actor, settings=settings, telegram_id=payload.telegram_id)
+    wallet = await ensure_wallet(
+        db, actor, settings=settings, telegram_id=checkout_telegram_id(actor, payload.telegram_id)
+    )
     if wallet.blocked:
         raise ShopError("This wallet is blocked", status_code=403)
 
@@ -656,19 +673,24 @@ async def create_order(
     if not settings.enable:
         raise ShopError("Shop is disabled", status_code=403)
 
+    plan = (await db.execute(select(ShopPlan).where(ShopPlan.id == payload.plan_id))).scalar_one_or_none()
+    if plan is None or not plan.enabled:
+        raise ShopError("Plan not found", status_code=404)
+
+    wallet = await ensure_wallet(
+        db, actor, settings=settings, telegram_id=checkout_telegram_id(actor, payload.telegram_id)
+    )
+
     if payload.idempotency_key:
         existing = (
             await db.execute(select(ShopOrder).where(ShopOrder.idempotency_key == payload.idempotency_key))
         ).scalar_one_or_none()
         if existing is not None:
-            wallet = (await db.execute(select(ShopWallet).where(ShopWallet.id == existing.wallet_id))).scalar_one()
+            # Replaying someone else's key must not reveal their order or their balance.
+            if existing.wallet_id != wallet.id:
+                raise ShopError("This idempotency key belongs to another wallet", status_code=409)
             return await _order_response(db, existing), wallet_view(wallet)
 
-    plan = (await db.execute(select(ShopPlan).where(ShopPlan.id == payload.plan_id))).scalar_one_or_none()
-    if plan is None or not plan.enabled:
-        raise ShopError("Plan not found", status_code=404)
-
-    wallet = await ensure_wallet(db, actor, settings=settings, telegram_id=payload.telegram_id)
     if wallet.blocked:
         raise ShopError("This wallet is blocked", status_code=403)
     if TIER_ORDER.get(wallet.tier, 0) < TIER_ORDER.get(plan.min_tier, 0):
@@ -884,15 +906,19 @@ async def refund_order(db: AsyncSession, reviewer: AgentActor, order_no: str, re
     if order.status not in (OrderStatus.FULFILLED.value, OrderStatus.PAID.value):
         raise ShopError("Only paid orders can be refunded", status_code=409)
     wallet = (await db.execute(select(ShopWallet).where(ShopWallet.id == order.wallet_id))).scalar_one()
-    await credit_wallet(
-        db,
-        wallet,
-        int(order.final_amount),
-        kind=WalletTransactionKind.REFUND,
-        reference=order.order_no,
-        description=reason or "order refunded",
-        created_by=reviewer.username or "system",
-    )
+    if order.status == OrderStatus.PAID.value:
+        # Nothing was charged yet: the money is only reserved, so refunding means releasing it.
+        await release_funds(db, wallet, int(order.final_amount), reason=reason or "order refunded")
+    else:
+        await credit_wallet(
+            db,
+            wallet,
+            int(order.final_amount),
+            kind=WalletTransactionKind.REFUND,
+            reference=order.order_no,
+            description=reason or "order refunded",
+            created_by=reviewer.username or "system",
+        )
     order.status = OrderStatus.REFUNDED.value
     order.review_reason = reason or order.review_reason
     await record_signal(

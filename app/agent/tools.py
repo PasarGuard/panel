@@ -8,6 +8,7 @@ commands, raw SQL, or arbitrary URLs.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -304,12 +305,14 @@ async def _create_user(ctx: ToolContext, args: CreateUserArgs) -> dict[str, Any]
     if admin is None:
         raise ToolDenied("Only admins can create users")
     operation = UserOperation(OperatorType.SYSTEM)
+    # ``expire`` is an absolute Unix timestamp, not a duration.
+    expire = int(datetime.now(UTC).timestamp()) + args.expire_days * 86400 if args.expire_days is not None else None
     user = await operation.create_user(
         ctx.db,
         UserCreate(
             username=args.username,
             data_limit=_gb_to_bytes(args.data_limit_gb),
-            expire=args.expire_days * 86400 if args.expire_days is not None else None,
+            expire=expire,
             hwid_limit=args.hwid_limit,
             group_ids=args.group_ids or [],
         ),
@@ -484,7 +487,12 @@ def is_available(tool: Tool, actor: AgentActor, settings: AgentSettings) -> bool
     if TIER_ORDER.get(actor.tier.value, 0) < TIER_ORDER.get(tool.min_tier.value, 0):
         return False
     # RBAC only applies to admins; customers are limited by their tier (and never reach admin tools).
-    return tool.permission is None or not actor.is_admin or actor.can(*tool.permission)
+    if not actor.is_admin:
+        return True
+    # Chatting is not executing: a write tool needs agent.execute on top of its own permission.
+    if tool.write and not actor.can("agent", "execute"):
+        return False
+    return tool.permission is None or actor.can(*tool.permission)
 
 
 def available_tools(actor: AgentActor, settings: AgentSettings) -> list[Tool]:
