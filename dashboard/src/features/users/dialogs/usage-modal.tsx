@@ -37,6 +37,7 @@ import {
   USAGE_RECORD_BUCKET_MINUTES,
 } from '@/utils/chart-period-utils'
 import { getChartBrushWindow, getChartRenderFlags } from '@/utils/chart-performance'
+import { getUsageTrend } from '@/utils/usageTrend'
 
 interface UsageModalProps {
   open: boolean
@@ -320,7 +321,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
   }, [backendPeriod, queryRange.startDate, queryRange.endDate, selectedNodeId, canReadAllUserUsage])
 
   // Only fetch when modal is open
-  const { data, isLoading } = useGetUserUsageById(userId, userUsageParams, { query: { enabled: open && !!userId } })
+  const { data, dataUpdatedAt, isLoading } = useGetUserUsageById(userId, userUsageParams, { query: { enabled: open && !!userId } })
 
   const labelRangeHint = useMemo(
     () => ({
@@ -475,10 +476,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
     return processedChartData.reduce((sum, dataPoint) => sum + getTotalUsage(dataPoint), 0)
   }, [processedChartData, selectedNodeId, canReadAllUserUsage])
 
-  // Calculate trend (simple: compare last and previous usage)
   const trend = useMemo(() => {
-    if (!processedChartData || processedChartData.length < 2) return null
-
     const getTotalUsage = (dataPoint: UsageChartDataPoint) => {
       if (selectedNodeId === undefined && canReadAllUserUsage) {
         // All nodes selected - sum all node usages
@@ -491,12 +489,13 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
       }
     }
 
-    const last = getTotalUsage(processedChartData[processedChartData.length - 1])
-    const prev = getTotalUsage(processedChartData[processedChartData.length - 2])
-    if (prev === 0) return null
-    const percent = ((last - prev) / prev) * 100
-    return percent
-  }, [processedChartData, selectedNodeId, canReadAllUserUsage])
+    return getUsageTrend(
+      processedChartData.map(point => ({ periodStart: String(point._period_start), usage: getTotalUsage(point) })),
+      backendPeriod,
+      queryRange.startDate,
+      dataUpdatedAt,
+    )
+  }, [processedChartData, selectedNodeId, canReadAllUserUsage, backendPeriod, queryRange.startDate, dataUpdatedAt])
 
   const seriesCount = allNodesSelected ? Math.max(nodeList.length, 1) : 1
   const xAxisInterval = useMemo(
