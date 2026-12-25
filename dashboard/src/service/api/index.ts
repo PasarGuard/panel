@@ -1876,6 +1876,44 @@ export interface HostPriorityUpdate {
   priority: number;
 }
 
+export type HostResponseHttpHeaders = {[key: string]: string} | null;
+
+export type HostResponseFinalMaskSettings = { [key: string]: unknown } | null;
+
+export interface HostResponse {
+  id?: number | null;
+  remark: string;
+  address?: string[];
+  inbound_tag?: string | null;
+  port?: number | null;
+  sni?: string[] | null;
+  host?: string[] | null;
+  path?: string | null;
+  security?: ProxyHostSecurity;
+  alpn?: ProxyHostALPN[] | null;
+  fingerprint?: ProxyHostFingerprint;
+  allowinsecure?: boolean | null;
+  is_disabled?: boolean;
+  http_headers?: HostResponseHttpHeaders;
+  transport_settings?: TransportSettings | null;
+  mux_settings?: MuxSettingsOutput | null;
+  fragment_settings?: FragmentSettings | null;
+  random_user_agent?: boolean;
+  use_sni_as_host?: boolean;
+  vless_route?: string | null;
+  priority: number;
+  status?: UserStatus[] | null;
+  ech?: ECHSettings | null;
+  pinned_peer_cert_sha256?: string | null;
+  verify_peer_cert_by_name?: string[] | null;
+  wireguard_overrides?: WireGuardHostOverrides | null;
+  subscription_templates?: SubscriptionTemplates | null;
+  final_mask_settings?: HostResponseFinalMaskSettings;
+  cipher_suites?: string | null;
+  /** Stored fields that are not valid. They are shown empty, and the host is not served until it is saved again. */
+  invalid_settings?: string[];
+}
+
 export interface HysteriaSettings {
   /** @minLength 1 */
   auth?: string;
@@ -11245,9 +11283,9 @@ export const getGetHostUrl = (hostId: number,) => {
  * get host by **id**
  * @summary Get Host
  */
-export const getHost = async (hostId: number, options?: RequestInit): Promise<BaseHost> => {
+export const getHost = async (hostId: number, options?: RequestInit): Promise<HostResponse> => {
 
-  return orvalFetcher<BaseHost>(getGetHostUrl(hostId),
+  return orvalFetcher<HostResponse>(getGetHostUrl(hostId),
   {
     ...options,
     method: 'GET'
@@ -11509,9 +11547,9 @@ export const getGetHostsUrl = (params?: GetHostsParams,) => {
  * Get proxy hosts.
  * @summary Get Hosts
  */
-export const getHosts = async (params?: GetHostsParams, options?: RequestInit): Promise<BaseHost[]> => {
+export const getHosts = async (params?: GetHostsParams, options?: RequestInit): Promise<HostResponse[]> => {
 
-  return orvalFetcher<BaseHost[]>(getGetHostsUrl(params),
+  return orvalFetcher<HostResponse[]>(getGetHostsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -11611,9 +11649,9 @@ export const getModifyHostsUrl = () => {
  * Modify proxy hosts and update the configuration.
  * @summary Modify Hosts
  */
-export const modifyHosts = async (createHost: CreateHost[], options?: RequestInit): Promise<BaseHost[]> => {
+export const modifyHosts = async (createHost: CreateHost[], options?: RequestInit): Promise<HostResponse[]> => {
 
-  return orvalFetcher<BaseHost[]>(getModifyHostsUrl(),
+  return orvalFetcher<HostResponse[]>(getModifyHostsUrl(),
   {
     ...options,
     method: 'PUT',

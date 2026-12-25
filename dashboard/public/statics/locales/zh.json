@@ -1460,6 +1460,9 @@
     "useChrome": "使用 Chrome"
   },
   "hostsDialog": {
+    "invalidSettings": "该主机未提供，存储的设置无效：{{fields}}。请编辑主机以替换它们。",
+    "invalidSettingsEdit": "以下存储的设置无效，在此显示为空：{{fields}}。保存后，存储的值将被您看到的内容永久替换。",
+    "invalidSettingsCopy": "无法复制此主机，其存储的设置无效：{{fields}}。请先编辑它。",
     "addHost": "添加主机",
     "selectInbound": "选择入站",
     "selectStatus": "选择状态",

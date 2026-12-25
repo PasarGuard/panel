@@ -8,6 +8,7 @@ from app.models.host import (
     BulkHostSelection,
     CreateHost,
     HostPriorityUpdate,
+    HostResponse,
     RemoveHostsResponse,
 )
 from app.operation import OperatorType
@@ -21,17 +22,17 @@ host_operator = HostOperation(operator_type=OperatorType.API)
 router = APIRouter(tags=["Host"], prefix="/api/host", responses={401: responses._401, 403: responses._403})
 
 
-@router.get("/{host_id}", response_model=BaseHost)
+@router.get("/{host_id}", response_model=HostResponse)
 async def get_host(
     host_id: int, db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("hosts", "read"))
 ):
     """
     get host by **id**
     """
-    return await host_operator.get_validated_host(db=db, host_id=host_id)
+    return await host_operator.get_host(db=db, host_id=host_id)
 
 
-@router.get("s", response_model=list[BaseHost])
+@router.get("s", response_model=list[HostResponse])
 async def get_hosts(
     query=Depends(get_host_list_query),
     db: AsyncSession = Depends(get_db),
@@ -89,7 +90,7 @@ async def remove_host(
     return {}
 
 
-@router.put("s", response_model=list[BaseHost])
+@router.put("s", response_model=list[HostResponse])
 async def modify_hosts(
     modified_hosts: list[CreateHost],
     db: AsyncSession = Depends(get_db),

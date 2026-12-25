@@ -7,6 +7,7 @@ from aiocache import cached
 from nats.js.client import JetStreamContext
 from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +19,7 @@ from app.db.models import ProxyHost, ProxyHostSecurity
 from app.models.host import (
     BaseHost,
     FinalMask,
+    HostResponse,
     TransportSettings,
     WireGuardHostOverrides,
     dump_final_mask_for_xray,
@@ -623,6 +625,14 @@ async def _prepare_subscription_inbound_data(
     )
 
 
+def _describe(exc: Exception) -> str:
+    """Error for the log; a validation error names its fields but not the rejected values."""
+    if isinstance(exc, ValidationError):
+        fields = {".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)}
+        return f"invalid {', '.join(sorted(fields))}"
+    return repr(exc)
+
+
 class HostManager:
     # Workers load this snapshot of prepared hosts at startup and after messages. Bump the key when a release changes
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
@@ -799,7 +809,7 @@ class HostManager:
             inbounds_list = await core_manager.get_inbounds()
             hosts = {}
             for host in db_hosts:
-                result = await self._prepare_host_entry(db, BaseHost.model_validate(host), inbounds_list)
+                result = await self._prepare_host_entry(db, HostResponse.from_stored(host), inbounds_list)
                 if result:
                     hosts[result[0]] = result[1]
         return hosts
@@ -864,6 +874,10 @@ class HostManager:
     ) -> tuple[int, SubscriptionInboundData] | None:
         if host.is_disabled or (host.inbound_tag not in inbounds_list):
             return None
+        if invalid := getattr(host, "invalid_settings", None):
+            # Without them the host would be served with settings nobody chose
+            self._logger.error(f'Skipping host "{host.id}", its stored settings are invalid: {", ".join(invalid)}')
+            return None
 
         # Handle downstream for xhttp. A disabled host can still supply download settings,
         # although it is not served as a standalone host. Without an existing, served download host,
@@ -884,11 +898,13 @@ class HostManager:
                 )
             else:
                 try:
-                    downstream_base = BaseHost.model_validate(downstream)
+                    downstream_base = HostResponse.from_stored(downstream)
+                    if downstream_base.invalid_settings:
+                        raise ValueError(f"invalid stored settings {', '.join(downstream_base.invalid_settings)}")
                     downstream_data = await _prepare_subscription_inbound_data(downstream_base)
                 except Exception as exc:
                     self._logger.warning(
-                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {exc!r}'
+                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {_describe(exc)}'
                     )
 
         try:
@@ -897,7 +913,9 @@ class HostManager:
             )
         except Exception as exc:
             # One broken host must not abort a full refresh or the startup rebuild
-            self._logger.error(f'Skipping host "{host.id}", its subscription settings cannot be prepared: {exc!r}')
+            self._logger.error(
+                f'Skipping host "{host.id}", its subscription settings cannot be prepared: {_describe(exc)}'
+            )
             return None
 
         # Return subscription data directly
@@ -939,7 +957,7 @@ class HostManager:
     async def _prepare_host_updates(
         self, db: AsyncSession, hosts: list[BaseHost]
     ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
-        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
+        serialized_hosts = [HostResponse.from_stored(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
         await db.commit()
