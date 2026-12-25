@@ -309,7 +309,7 @@ async def modify_expiry(event: CallbackQuery, callback_data: UserPanel.Callback,
     await add_to_messages_to_delete(state, msg)
 
 
-@router.message(forms.ModifyUser.new_expiry)
+@router.message(HasPermission("users", "update"), forms.ModifyUser.new_expiry)
 async def modify_expiry_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
     await delete_messages(event, state, message_ids=[event.message_id])
     try:
@@ -355,7 +355,7 @@ async def modify_data_limit(event: CallbackQuery, callback_data: UserPanel.Callb
     await add_to_messages_to_delete(state, msg)
 
 
-@router.message(forms.ModifyUser.new_data_limit)
+@router.message(HasPermission("users", "update"), forms.ModifyUser.new_data_limit)
 async def modify_data_limit_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
     await delete_messages(event, state, message_ids=[event.message_id])
     try:
@@ -395,7 +395,7 @@ async def modify_note(event: CallbackQuery, callback_data: UserPanel.Callback, s
     await add_to_messages_to_delete(state, msg)
 
 
-@router.message(forms.ModifyUser.new_note)
+@router.message(HasPermission("users", "update"), forms.ModifyUser.new_note)
 async def modify_note_done(event: Message, state: FSMContext, db: AsyncSession, admin: AdminDetails):
     await delete_messages(event, state, message_ids=[event.message_id])
     note = event.text
@@ -547,8 +547,8 @@ async def create_user_from_template_username(
     await state.update_data(template_id=callback_data.template_id, messages_to_delete=[msg.message_id])
 
 
-@router.message(forms.CreateUserFromTemplate.username)
-@router.callback_query(RandomUsername.Callback.filter(F.with_template))
+@router.message(HasPermission("users", "create"), forms.CreateUserFromTemplate.username)
+@router.callback_query(HasPermission("users", "create"), RandomUsername.Callback.filter(F.with_template))
 async def create_user_from_template_choose(
     event: Message | CallbackQuery, state: FSMContext, db: AsyncSession, admin: AdminDetails
 ):

@@ -46,7 +46,7 @@ class AdminPanel(InlineKeyboardBuilder):
         can_read_users = _has_permission(admin, "users", "read")
         can_create_users = _has_permission(admin, "users", "create")
         # bulk_actions requires scope=all on users.update
-        can_bulk = is_scope_all(admin, "users", "update") if admin else False
+        can_bulk = _has_permission(admin, "users", "update") and is_scope_all(admin, "users", "update")
 
         if can_read_nodes:
             self.button(text=Texts.sync_users, callback_data=self.Callback(action=AdminPanelAction.sync_users))
