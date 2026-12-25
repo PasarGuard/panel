@@ -448,6 +448,35 @@ def test_hwid_endpoints_only_reach_users_the_admin_can_see(scoped_actor, method,
 
 
 @pytest.mark.parametrize(
+    ("permissions", "visible"),
+    [
+        pytest.param({"admins": {"read": True, "reset_usage": True}}, False, id="no-update"),
+        pytest.param({"admins": {"read": True, "reset_usage": True, "update": True}}, True, id="manager"),
+    ],
+)
+def test_discord_webhooks_are_shown_only_to_admins_who_can_edit_them(access_token, scoped_actor, permissions, visible):
+    """A webhook URL is a credential: whoever has it can post to the channel."""
+    webhook = "https://discord.com/api/webhooks/1/example"
+    context = scoped_actor(permissions)
+    other = scoped_actor({})["actor"]
+    for admin in (other, context["actor"]):
+        response = client.put(
+            f"/api/admin/by-id/{admin['id']}", headers=auth_headers(access_token), json={"discord_webhook": webhook}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+
+    listed = client.get("/api/admins", headers=auth_headers(context["token"]))
+    reset = client.post(f"/api/admin/by-id/{other['id']}/reset", headers=auth_headers(context["token"]))
+
+    assert listed.status_code == status.HTTP_200_OK, listed.text
+    shown = {admin["username"]: admin["discord_webhook"] for admin in listed.json()["admins"]}
+    assert shown[context["actor"]["username"]] == webhook  # its own
+    assert shown[other["username"]] == (webhook if visible else None)
+    assert reset.status_code == status.HTTP_200_OK, reset.text
+    assert reset.json()["discord_webhook"] == (webhook if visible else None)
+
+
+@pytest.mark.parametrize(
     ("permissions", "sees_counts"),
     [
         pytest.param({"users": {"read": SCOPE_ALL}}, False, id="without-hwids-read"),

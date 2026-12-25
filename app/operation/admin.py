@@ -68,6 +68,17 @@ logger = get_logger("admin-operation")
 _CUSTOM_KEY_SELF_MODIFY_DENIED = "An API key with custom permissions cannot modify its own admin"
 
 
+def _hide_webhook(details: AdminDetails, viewer: AdminDetails) -> AdminDetails:
+    """A Discord webhook URL is a credential: without `admins.update` an admin may only read their own."""
+    if details.id == viewer.id:
+        return details
+    try:
+        enforce_permission(viewer, "admins", "update")
+    except PermissionDenied:
+        return details.model_copy(update={"discord_webhook": None})
+    return details
+
+
 def _set_limits(limits: RoleLimits | None) -> dict:
     """The limits that are actually set; no overrides and all-null overrides are the same."""
     return limits.model_dump(exclude_none=True) if limits is not None else {}
@@ -381,6 +392,7 @@ class AdminOperation(BaseOperation):
             compact=True,
             include_owner=admin.is_owner,
         )
+        admins = [_hide_webhook(listed, admin) for listed in admins]
         return AdminsResponse(admins=admins, total=total, active=active, disabled=disabled, limited=limited)
 
     async def get_admins_simple(
@@ -503,7 +515,7 @@ class AdminOperation(BaseOperation):
         logger.info(f'Admin "{db_admin.username}" usage has been reset by admin "{admin.username}"')
         reseted_admin_details = build_admin_details(db_admin, include_loaded_metrics=True)
         asyncio.create_task(notification.admin_usage_reset(reseted_admin_details, admin.username))
-        return reseted_admin_details
+        return _hide_webhook(reseted_admin_details, admin)
 
     async def reset_admin_usage_by_id(self, db: AsyncSession, admin_id: int, admin: AdminDetails) -> AdminDetails:
         db_admin = await self.get_validated_admin_by_id(db, admin_id)
