@@ -624,7 +624,7 @@ async def _prepare_subscription_inbound_data(
 
 
 class HostManager:
-    # setup() trusts a stored snapshot of prepared hosts over the DB. Bump the key when a release changes
+    # Workers load this snapshot of prepared hosts at startup and after messages. Bump the key when a release changes
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
     # v3: the inbound finalmask no longer carries server-only "filter" layers ("state_v2" is taken by PR #1020).
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
@@ -841,6 +841,11 @@ class HostManager:
             self._nc, self._js, self._kv = await setup_nats_kv(self.KV_BUCKET_NAME)
 
         if await self._load_state_from_cache(check_legacy=True):
+            # The snapshot outlives a restart, also one after the database was restored or edited
+            try:
+                await self.resync_from_db()
+            except SnapshotNotWritten as exc:
+                self._logger.warning(f"Hosts were loaded from the database, but not written to NATS KV: {exc}")
             return
 
         db_hosts = await get_hosts(db)

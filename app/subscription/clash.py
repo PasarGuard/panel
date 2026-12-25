@@ -265,6 +265,11 @@ class ClashConfiguration(BaseSubscription):
             return host[0]
         return ""
 
+    @staticmethod
+    def _mihomo_reality_opts(public_key: str, short_id: str | None) -> dict:
+        # Mihomo strips the hybrid key share by default, independently of mldsa65Verify.
+        return {"public-key": public_key, "short-id": short_id or "", "support-x25519mlkem768": True}
+
     def _mihomo_download_settings(self, download_settings: SubscriptionInboundData | dict | None) -> dict | None:
         if isinstance(download_settings, SubscriptionInboundData):
             return self._mihomo_download_settings_from_inbound(download_settings)
@@ -306,10 +311,7 @@ class ClashConfiguration(BaseSubscription):
             "skip-cert-verify": tls_settings.get("allowInsecure"),
             "servername": tls_settings.get("serverName"),
             "client-fingerprint": self._mihomo_client_fingerprint(tls_settings.get("fingerprint")),
-            "reality-opts": {
-                "public-key": tls_settings.get("publicKey"),
-                "short-id": tls_settings.get("shortId") or "",
-            }
+            "reality-opts": self._mihomo_reality_opts(tls_settings["publicKey"], tls_settings.get("shortId"))
             if security == "reality" and tls_settings.get("publicKey")
             else None,
         }
@@ -384,11 +386,7 @@ class ClashConfiguration(BaseSubscription):
             node["client-fingerprint"] = self._mihomo_client_fingerprint(tls_config.fingerprint)
 
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 
@@ -710,11 +708,7 @@ class ClashMetaConfiguration(ClashConfiguration):
 
         # Add Reality opts
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 

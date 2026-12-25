@@ -199,16 +199,16 @@ class NodeWorkerService(BaseRpcService):
         node_id = data.get("node_id")
         if not node_id:
             return
-        # Refresh from KV before connecting to avoid stale core cache races.
-        await core_manager._reload_from_cache()
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
             await self._node_operator.connect_single_node(db, node_id, force_start=bool(data.get("force_start")))
 
     async def _connect_nodes_bulk(self, data: dict):
         node_ids = data.get("node_ids")
         core_id = data.get("core_id")
-        # Refresh from KV before bulk reconnect to avoid stale core cache races.
-        await core_manager._reload_from_cache()
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
             if node_ids:
                 nodes, _ = await get_nodes(db, query=NodeListQuery(ids=node_ids), load_usage_logs=False)
@@ -240,8 +240,8 @@ class NodeWorkerService(BaseRpcService):
         flush_users = data.get("flush_users", False)
         if not node_id:
             raise RuntimeError("node_id is required")
-        # Refresh from KV before syncing to avoid stale core/inbound cache races.
-        await core_manager._reload_from_cache()
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
             # Not returned: the API reads the node itself, its key has no business on NATS
             await self._node_operator.sync_node_users(db, node_id=node_id, flush_users=flush_users)
