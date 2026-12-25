@@ -23,6 +23,7 @@ import {
 } from '@/service/api'
 import { formatBytes, formGigabytesToBytes } from '@/utils/formatByte'
 import { queryClient } from '@/utils/query-client.ts'
+import { resetStrategyForSubmit } from '@/utils/resetStrategy'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import React, { useEffect, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
@@ -196,7 +197,7 @@ export default function UserTemplateModal({ isDialogOpen, onOpenChange, form, ed
         group_ids: values.groups, // map groups to group_ids
         status,
         on_hold_timeout: status === UserStatusCreate.on_hold ? values.on_hold_timeout : undefined,
-        data_limit_reset_strategy: canUseResetStrategy && hasDataLimit ? values.data_limit_reset_strategy : DataLimitResetStrategy.no_reset,
+        data_limit_reset_strategy: resetStrategyForSubmit(values.data_limit_reset_strategy, { allowed: canUseResetStrategy, editing: editingUserTemplate, hasDataLimit }),
         reset_usages: values.reset_usages,
       }
 
