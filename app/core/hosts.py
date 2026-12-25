@@ -5,6 +5,7 @@ from copy import deepcopy
 import nats
 from aiocache import cached
 from nats.js.client import JetStreamContext
+from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +37,7 @@ from app.nats import is_multi_worker, is_nats_enabled
 from app.nats.client import setup_nats_kv
 from app.nats.kv_cas import is_kv_miss
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from app.subscription.base import normalize_and_remove_none_values
 from app.subscription.config_cache import clear_sub_config_cache
 from app.utils.logger import get_logger
@@ -635,9 +636,12 @@ class HostManager:
     STATE_CACHE_KEY = "state_v11"
     LEGACY_STATE_CACHE_KEYS = ("state_v8", "state_v9", "state_v10")
     KV_BUCKET_NAME = "host_manager_state"
+    RESYNC_ATTEMPTS = 3
 
     def __init__(self):
         self._hosts = {}
+        # Bumped on every change of _hosts, so a rebuild can tell a change landed while it read the database
+        self._generation = 0
         self._lock = Lock()
         self._nats_enabled = is_nats_enabled()
         self._multi_worker = is_multi_worker()
@@ -656,16 +660,19 @@ class HostManager:
         async with self._lock:
             return dict(self._hosts)
 
-    async def _persist_state(self):
-        if not self._kv:
-            return
-        state = await self._snapshot_state()
+    @staticmethod
+    def _serialize_state(state: dict) -> bytes:
         # Serialize state to JSON using Pydantic model_dump
         serializable_state = {
             str(host_id): (host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data)
             for host_id, host_data in state.items()
         }
-        state_bytes = json.dumps(serializable_state).encode("utf-8")
+        return json.dumps(serializable_state).encode("utf-8")
+
+    async def _persist_state(self):
+        if not self._kv:
+            return
+        state_bytes = self._serialize_state(await self._snapshot_state())
         try:
             # Keep evidence of rollback writes until the replacement snapshot is stored.
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
@@ -674,6 +681,33 @@ class HostManager:
                 await self._kv.delete(key)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
+
+    async def _state_revision(self) -> int | None:
+        """Revision of the KV snapshot (0 when there is none); None without KV or when it cannot be read."""
+        if not self._kv:
+            return None
+        try:
+            entry = await self._kv.get(self.STATE_CACHE_KEY)
+            return entry.revision or 0
+        except Exception as exc:
+            if is_kv_miss(exc):
+                return 0
+            self._logger.warning(f"Failed to read host state revision from NATS KV: {exc}")
+            return None
+
+    async def _persist_state_if_unchanged(self, state: dict, revision: int) -> bool:
+        """Write the snapshot only if nobody wrote one after ``revision`` was read."""
+        try:
+            if revision == 0:
+                await self._kv.create(self.STATE_CACHE_KEY, self._serialize_state(state))
+            else:
+                await self._kv.update(self.STATE_CACHE_KEY, self._serialize_state(state), last=revision)
+            return True
+        except KeyWrongLastSequenceError as exc:
+            self._logger.debug(f"Host state snapshot changed meanwhile, not overwriting it: {exc!r}")
+            return False
+        except Exception as exc:
+            raise SnapshotNotWritten("host snapshot") from exc
 
     async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
@@ -719,6 +753,7 @@ class HostManager:
 
             async with self._lock:
                 self._hosts = converted_state
+                self._generation += 1
             await self._reset_cache()
             return True
         except Exception as exc:
@@ -755,9 +790,48 @@ class HostManager:
         """Publish host update message via global router."""
         await router.publish(MessageTopic.HOST, message)
 
+    async def _read_hosts_from_db(self) -> dict:
+        async with GetDB() as db:
+            db_hosts = await get_hosts(db)
+            inbounds_list = await core_manager.get_inbounds()
+            hosts = {}
+            for host in db_hosts:
+                result = await self._prepare_host_entry(db, BaseHost.model_validate(host), inbounds_list)
+                if result:
+                    hosts[result[0]] = result[1]
+        return hosts
+
+    async def resync_from_db(self):
+        """Replace every host with the database state, without broadcasting it."""
+        for attempt in range(self.RESYNC_ATTEMPTS):
+            # Both are taken before the database is read: a change committed after the read shows up
+            # as a newer generation (made on this worker) or a newer KV revision (made on any worker)
+            revision = await self._state_revision()
+            generation = self._generation
+            hosts = await self._read_hosts_from_db()
+
+            async with self._lock:
+                raced = self._generation != generation
+                # The last attempt applies the read anyway: the change it may miss comes back as a message
+                if not raced or attempt == self.RESYNC_ATTEMPTS - 1:
+                    self._hosts = hosts
+                    await self._reset_cache()
+            if raced:
+                continue
+            # A snapshot write made during the outage may be lost too; a starting worker loads it.
+            # Not written over a newer snapshot, which may hold a change this read missed.
+            if revision is None:
+                if self._kv:
+                    raise SnapshotNotWritten("host snapshot revision is unreadable")
+                return
+            if await self._persist_state_if_unchanged(hosts, revision):
+                return
+        raise SnapshotNotWritten("hosts kept changing while they were reloaded")
+
     async def setup(self, db: AsyncSession):
         # Register handler with global router
         router.register_handler(MessageTopic.HOST, self._handle_host_message)
+        router.register_resync_handler(MessageTopic.HOST, self.resync_from_db)
 
         # Initialize NATS if enabled
         if self._nats_enabled:
@@ -836,6 +910,7 @@ class HostManager:
                     self._hosts[host_id] = SubscriptionInboundData.model_validate(host_data)
                 else:
                     self._hosts[host_id] = host_data
+            self._generation += 1
             await self._reset_cache()
 
     async def _prepare_host_updates(
@@ -864,6 +939,7 @@ class HostManager:
         async with self._lock:
             for host_id in hosts_to_remove:
                 self._hosts.pop(host_id, None)
+            self._generation += 1
 
         await self._persist_state()
 
@@ -892,6 +968,7 @@ class HostManager:
     async def _remove_host_local(self, id: int):
         async with self._lock:
             self._hosts.pop(id, None)
+            self._generation += 1
             await self._reset_cache()
         await self._persist_state()
 
