@@ -958,6 +958,7 @@ class HostManager:
             for host_id in hosts_to_remove:
                 self._hosts.pop(host_id, None)
             self._generation += 1
+            await self._reset_cache()
 
         await self._persist_state()
 

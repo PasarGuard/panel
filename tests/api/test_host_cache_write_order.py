@@ -82,12 +82,14 @@ def test_bulk_enable_overtaken_by_a_single_host_change(access_token, monkeypatch
         resume.set()
         await asyncio.wait_for(asyncio.gather(bulk, single), 10)
 
+        # Before the messages come back, which would repair a wrong order here
+        own = dict(host_manager._hosts)
         other_worker = HostManager()
         for message in published:
             # Every worker gets the messages in the order of the server, the sender too
             await other_worker._handle_host_message(message)
             await host_manager._handle_host_message(message)
-        return other_worker
+        return own, other_worker._hosts
 
     # A lock that was waited for belongs to its event loop
     monkeypatch.setattr(host_manager, "_write_lock", asyncio.Lock(), raising=False)
@@ -96,9 +98,9 @@ def test_bulk_enable_overtaken_by_a_single_host_change(access_token, monkeypatch
         monkeypatch.setattr(host_manager, "_add_hosts_impl", host_manager._add_hosts_nats)
         monkeypatch.setattr(host_manager, "_remove_host_impl", host_manager._remove_host_nats)
     try:
-        other_worker = asyncio.run(scenario())
-        for worker in (host_manager, other_worker) if nats else (host_manager,):
-            served = {host_id: worker._hosts[host_id].address for host_id in host_ids if host_id in worker._hosts}
+        own, other_hosts = asyncio.run(scenario())
+        for hosts in (own, host_manager._hosts, other_hosts) if nats else (own,):
+            served = {host_id: hosts[host_id].address for host_id in host_ids if host_id in hosts}
             expected = {other["id"]: ["other.example.com"]}
             if change == "edit":
                 expected[changed["id"]] = ["new.example.com"]
