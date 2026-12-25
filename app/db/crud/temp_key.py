@@ -66,11 +66,3 @@ async def consume_temp_key(db: AsyncSession, key: str, action: str, ip: str) -> 
     if expires_at is not None and expires_at <= now:
         raise TempKeyConsumeError("key expired")
     raise TempKeyConsumeError("invalid key")
-
-
-async def mark_temp_key_used(db: AsyncSession, key: TempKey, action: str, ip: str) -> None:
-    """Backward-compatible helper for code paths that already own a locked TempKey instance."""
-    key.action = action
-    key.used_at = datetime.now(UTC)
-    key.used_by_ip = ip
-    await db.commit()

@@ -2,11 +2,20 @@ import base64
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from enum import Enum
+from random import choice
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
 
-from app.models.subscription import SubscriptionInboundData
+from app.models.subscription import SubscriptionInboundData, XHTTPTransportConfig
+
+from .share_links import SHARE_LINK_ERRORS, parse_share_link
+
+SHADOWSOCKS_IETF_METHODS = {
+    "chacha20-poly1305": "chacha20-ietf-poly1305",
+    "xchacha20-poly1305": "xchacha20-ietf-poly1305",
+}
 
 
 def normalize_and_remove_none_values(data: dict) -> dict:
@@ -83,6 +92,92 @@ class BaseSubscription:
 
         del user_agent_data, grpc_user_agent_data
 
+    @staticmethod
+    def _select_port(port: int | str | list[int]) -> int:
+        """Select a random port if multiple are provided"""
+        if isinstance(port, list):
+            return choice(port) if port else 0
+        if isinstance(port, str):
+            ports = port.split(",")
+            return int(choice(ports))
+        return port
+
+    @staticmethod
+    def _parse_wireguard_reserved(reserved: str | None) -> list[int] | None:
+        """Parse WireGuard reserved bytes from common persisted string formats."""
+        if not reserved:
+            return None
+
+        raw = reserved.strip()
+        if not raw:
+            return None
+
+        if raw.startswith("[") and raw.endswith("]"):
+            raw = raw[1:-1]
+
+        values: list[int] = []
+        for part in raw.split(","):
+            piece = part.strip()
+            if not piece:
+                continue
+            try:
+                values.append(int(piece))
+            except ValueError:
+                return None
+
+        return values or None
+
+    def _xhttp_extra(self, config: XHTTPTransportConfig) -> dict:
+        extra = {
+            "scMaxEachPostBytes": config.sc_max_each_post_bytes,
+            "scMinPostsIntervalMs": config.sc_min_posts_interval_ms,
+            "xPaddingBytes": config.x_padding_bytes,
+            "xPaddingObfsMode": config.x_padding_obfs_mode,
+            "xPaddingKey": config.x_padding_key,
+            "xPaddingHeader": config.x_padding_header,
+            "xPaddingPlacement": config.x_padding_placement,
+            "xPaddingMethod": config.x_padding_method,
+            "uplinkHTTPMethod": config.uplink_http_method,
+            "sessionIDPlacement": config.session_placement,
+            "sessionIDKey": config.session_key,
+            "sessionIDTable": config.session_id_table,
+            "sessionIDLength": config.session_id_length,
+            "seqPlacement": config.seq_placement,
+            "seqKey": config.seq_key,
+            "uplinkDataPlacement": config.uplink_data_placement,
+            "uplinkDataKey": config.uplink_data_key,
+            "uplinkChunkSize": config.uplink_chunk_size,
+            "noGRPCHeader": config.no_grpc_header,
+            "xmux": config.xmux,
+            "headers": dict(config.http_headers) if config.http_headers else {},
+        }
+
+        if config.random_user_agent:
+            if config.mode in ("stream-one", "stream-up") and not config.no_grpc_header:
+                extra["headers"]["User-Agent"] = choice(self.grpc_user_agent_data)
+            else:
+                extra["headers"]["User-Agent"] = choice(self.user_agent_list)
+
+        return extra
+
+    def add_share_links(self, links: Iterable[str]):
+        """Add each vmess, vless, trojan or shadowsocks share link in ``links`` through ``add``, like a host.
+
+        A link of another scheme or transport, one that does not parse, and one with xHTTP extra
+        (only the Xray JSON format carries it) are skipped.
+        """
+        for link in links:
+            try:
+                parsed = parse_share_link(link)
+                if parsed is None:
+                    continue
+                remark, inbound, settings, xhttp_extra = parsed
+                if xhttp_extra:
+                    continue
+                self.add(remark=remark, address=inbound.address, inbound=inbound, settings=settings)
+            except SHARE_LINK_ERRORS:
+                continue
+
     def _remark_validation(self, remark):
         if remark not in self.proxy_remarks:
             return remark
@@ -117,7 +212,8 @@ class BaseSubscription:
     @staticmethod
     def get_grpc_multi(path: str) -> str:
         """Extract gRPC multi service name from path"""
-        if not path.startswith("/"):
+        if not path.startswith("/") or "|" not in path.rsplit("/", 1)[1]:
+            # Already a client-side service name, such as one read from a share link
             return path
 
         servicename = path.rsplit("/", 1)[0]
@@ -165,17 +261,11 @@ class BaseSubscription:
         return f"{inbound_password}:{base64_string}"
 
     @staticmethod
-    def detect_shadowsocks_2022(
-        is_2022: bool, inbound_method: str, user_method: str, inbound_password: str, user_password: str
-    ) -> tuple[str, str]:
-        """Detect and handle Shadowsocks 2022 password format"""
-        if is_2022:
-            password = BaseSubscription.password_to_2022(inbound_password, user_password, inbound_method)
-            method = inbound_method
-        else:
-            password = user_password
-            method = user_method
-        return method, password
+    def shadowsocks_credentials(inbound: SubscriptionInboundData, user_password: str) -> tuple[str, str]:
+        password = user_password
+        if inbound.is_2022:
+            password = BaseSubscription.password_to_2022(inbound.password, user_password, inbound.method)
+        return inbound.method, password
 
     @staticmethod
     def vless_route(uuid: str, route: str) -> str:

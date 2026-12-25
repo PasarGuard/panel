@@ -2,11 +2,14 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.db.base import begin_immediate_if_sqlite
+from app.db.base import Base, begin_immediate_if_sqlite
+from app.db.crud.core import reorder_core_configs
+from app.db.crud.node import reorder_nodes
+from app.db.models import CoreConfig, Node
 
 
 @pytest.mark.asyncio
@@ -75,5 +78,50 @@ async def test_begin_immediate_serializes_sqlite_allocations(tmp_path):
 
         release_first.set()
         assert await asyncio.gather(first, second) == [0, 1]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("model", "reorder", "fields"),
+    [
+        pytest.param(CoreConfig, reorder_core_configs, {"config": {}}, id="cores"),
+        pytest.param(
+            Node,
+            reorder_nodes,
+            {
+                "address": "127.0.0.1",
+                "port": 443,
+                "api_port": 62051,
+                "server_ca": "",
+                "api_key": None,
+                "core_config_id": None,
+            },
+            id="nodes",
+        ),
+    ],
+)
+async def test_partial_reorder_preserves_unselected_positions(model, reorder, fields):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all, tables=[CoreConfig.__table__, Node.__table__])
+
+        async with sessions() as db:
+            rows = [model(name=f"item-{position}", sort_order=position, **fields) for position in (10, 20, 40)]
+            db.add_all(rows)
+            await db.commit()
+            first, middle, last = (row.id for row in rows)
+            positions = select(model.id, model.sort_order).order_by(model.sort_order)
+
+            assert await reorder(db, [last, first])
+            expected = [(last, 10), (middle, 20), (first, 40)]
+            assert (await db.execute(positions)).all() == expected
+
+            assert not await reorder(db, [first, 99999])
+            await db.rollback()
+            assert (await db.execute(positions)).all() == expected
     finally:
         await engine.dispose()

@@ -60,7 +60,6 @@ const actionButtonsModalStateStore = new Map<number, ActionButtonsModalState>()
 const actionButtonsUserStore = new Map<number, UserResponse>()
 const actionButtonsModalStateListeners = new Map<number, Set<() => void>>()
 const actionButtonsGlobalListeners = new Set<() => void>()
-const actionButtonsClosingUserIds = new Set<number>()
 const actionButtonsClosingTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let actionButtonsGlobalStateVersion = 0
 const MODAL_EXIT_ANIMATION_MS = 220
@@ -78,18 +77,6 @@ const createDefaultModalState = (user: UserResponse): ActionButtonsModalState =>
   isHwidsModalOpen: false,
   isUserAllIPsModalOpen: false,
 })
-
-const ensureModalState = (user: UserResponse): ActionButtonsModalState => {
-  if (!actionButtonsUserStore.has(user.id)) {
-    actionButtonsUserStore.set(user.id, user)
-  }
-
-  const existing = actionButtonsModalStateStore.get(user.id)
-  if (existing) return existing
-  const initial = createDefaultModalState(user)
-  actionButtonsModalStateStore.set(user.id, initial)
-  return initial
-}
 
 const hasOpenModal = (state: ActionButtonsModalState) =>
   state.showSubscriptionModal ||
@@ -110,7 +97,7 @@ const notifyGlobalListeners = () => {
 
 const syncUserSnapshot = (user: UserResponse) => {
   const currentUser = actionButtonsUserStore.get(user.id)
-  if (currentUser === user) return
+  if (!currentUser || currentUser === user) return
 
   actionButtonsUserStore.set(user.id, user)
 
@@ -148,43 +135,37 @@ const subscribeGlobalModalState = (listener: () => void) => {
   }
 }
 
-const getOpenModalUsers = (): UserResponse[] =>
-  Array.from(actionButtonsModalStateStore.entries())
-    .filter(([userId, state]) => hasOpenModal(state) || actionButtonsClosingUserIds.has(userId))
-    .map(([userId]) => actionButtonsUserStore.get(userId))
-    .filter((user): user is UserResponse => Boolean(user))
+const getOpenModalUsers = () => Array.from(actionButtonsUserStore.values())
 
 const getGlobalModalStateSnapshot = () => actionButtonsGlobalStateVersion
 
-const updateModalState = (userId: number, updater: (prev: ActionButtonsModalState) => ActionButtonsModalState) => {
-  const current = actionButtonsModalStateStore.get(userId)
-  if (!current) return
+const updateModalState = (user: UserResponse, updater: (prev: ActionButtonsModalState) => ActionButtonsModalState) => {
+  const userId = user.id
+  const current = actionButtonsModalStateStore.get(userId) ?? createDefaultModalState(user)
 
   const wasOpen = hasOpenModal(current)
   const next = updater(current)
   if (next === current) return
   const isOpen = hasOpenModal(next)
 
+  // Only open dialogs and their exit animations own a user snapshot.
+  if (!wasOpen && !isOpen) return
+  actionButtonsUserStore.set(userId, user)
   actionButtonsModalStateStore.set(userId, next)
 
-  if (isOpen) {
-    const closingTimer = actionButtonsClosingTimers.get(userId)
-    if (closingTimer) {
-      clearTimeout(closingTimer)
-      actionButtonsClosingTimers.delete(userId)
-    }
-    actionButtonsClosingUserIds.delete(userId)
-  } else if (wasOpen) {
-    actionButtonsClosingUserIds.add(userId)
-    const closingTimer = actionButtonsClosingTimers.get(userId)
-    if (closingTimer) {
-      clearTimeout(closingTimer)
-    }
+  const closingTimer = actionButtonsClosingTimers.get(userId)
+  if (closingTimer) {
+    clearTimeout(closingTimer)
+    actionButtonsClosingTimers.delete(userId)
+  }
+  if (!isOpen) {
     actionButtonsClosingTimers.set(
       userId,
       setTimeout(() => {
-        actionButtonsClosingUserIds.delete(userId)
         actionButtonsClosingTimers.delete(userId)
+        actionButtonsUserStore.delete(userId)
+        actionButtonsModalStateStore.delete(userId)
+        actionButtonsModalStateListeners.get(userId)?.forEach(listener => listener())
         notifyGlobalListeners()
       }, MODAL_EXIT_ANIMATION_MS),
     )
@@ -219,15 +200,16 @@ const buildUserEditFormValues = (user: UserResponse): UseEditFormValues => ({
 const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, renderActions = true }) => {
   const [isEditModalOpen, setEditModalOpen] = useState(false)
   const [isActionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const [editSession, setEditSession] = useState(0)
   const [selectedUser, setSelectedUser] = useState<UserResponse | null>(null)
   const clearSelectedUserTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clearSubscribeUrlTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const dir = useDirDetection()
   const configContentCacheRef = useRef<Record<string, string>>({})
   const pendingContentFetchRef = useRef<Record<string, Promise<string>>>({})
-  const getModalStateSnapshot = useCallback(() => ensureModalState(user), [user])
+  const closedState = useMemo(() => createDefaultModalState(user), [user])
+  const getModalStateSnapshot = useCallback(() => actionButtonsModalStateStore.get(user.id) ?? closedState, [user.id, closedState])
 
   const modalState = useSyncExternalStore(
     useCallback(listener => subscribeModalState(user.id, listener), [user.id]),
@@ -237,10 +219,9 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
 
   const setModalState = useCallback(
     (updater: Partial<ActionButtonsModalState> | ((prev: ActionButtonsModalState) => ActionButtonsModalState)) => {
-      ensureModalState(user)
-      updateModalState(user.id, prev => (typeof updater === 'function' ? updater(prev) : { ...prev, ...updater }))
+      updateModalState(user, prev => (typeof updater === 'function' ? updater(prev) : { ...prev, ...updater }))
     },
-    [user, user.id],
+    [user],
   )
 
   const {
@@ -257,8 +238,6 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     isUserAllIPsModalOpen,
   } = modalState
 
-  const setSubscribeUrl = useCallback((value: string) => setModalState({ subscribeUrl: value }), [setModalState])
-  const setShowSubscriptionModal = useCallback((value: boolean) => setModalState({ showSubscriptionModal: value }), [setModalState])
   const setDeleteDialogOpen = useCallback((value: boolean) => setModalState({ isDeleteDialogOpen: value }), [setModalState])
   const setResetUsageDialogOpen = useCallback((value: boolean) => setModalState({ isResetUsageDialogOpen: value }), [setModalState])
   const setRevokeSubDialogOpen = useCallback((value: boolean) => setModalState({ isRevokeSubDialogOpen: value }), [setModalState])
@@ -270,16 +249,8 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   const setUserAllIPsModalOpen = useCallback((value: boolean) => setModalState({ isUserAllIPsModalOpen: value }), [setModalState])
 
   useEffect(() => {
-    ensureModalState(user)
-    syncUserSnapshot(user)
-  }, [user])
-
-  useEffect(() => {
-    if (showSubscriptionModal) return
-    const nextSubscribeUrl = user.subscription_url || ''
-    if (nextSubscribeUrl === subscribeUrl) return
-    setSubscribeUrl(nextSubscribeUrl)
-  }, [showSubscriptionModal, subscribeUrl, user.subscription_url, setSubscribeUrl])
+    if (renderActions) syncUserSnapshot(user)
+  }, [renderActions, user])
 
   const updateUserInCache = (updatedUser: UserResponse) => {
     upsertUserInUsersCache(queryClient, updatedUser)
@@ -331,29 +302,11 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   const middleDropdownActionCount = (canUpdateUsers ? 2 : 0) + 3 + (canUpdateUsers && user.next_plan ? 1 : 0) + (canReadAllUsers ? 1 : 0)
   const destructiveDropdownActionCount = canDeleteUsers ? 1 : 0
 
-  // Create form for user editing
-  const userForm = useForm<UseEditFormValues>({
-    defaultValues: buildUserEditFormValues(user),
-  })
-
   useEffect(() => {
     return () => {
-      if (clearSelectedUserTimeoutRef.current) {
-        clearTimeout(clearSelectedUserTimeoutRef.current)
-      }
-      if (clearSubscribeUrlTimeoutRef.current) {
-        clearTimeout(clearSubscribeUrlTimeoutRef.current)
-      }
+      if (clearSelectedUserTimeoutRef.current) clearTimeout(clearSelectedUserTimeoutRef.current)
     }
   }, [])
-
-  // Update form when user data changes
-  useEffect(() => {
-    // Keep background refreshes from clobbering an active edit session.
-    if (isEditModalOpen) return
-
-    userForm.reset(buildUserEditFormValues(user))
-  }, [user, userForm, isEditModalOpen])
 
   const subscriptionPublicUrl = useMemo(() => resolveSubscriptionPublicUrl(user.subscription_url), [user.subscription_url])
 
@@ -373,24 +326,12 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
   }, [user.subscription_url])
 
   const onOpenSubscriptionModal = useCallback(() => {
-    if (clearSubscribeUrlTimeoutRef.current) {
-      clearTimeout(clearSubscribeUrlTimeoutRef.current)
-      clearSubscribeUrlTimeoutRef.current = null
-    }
-    setSubscribeUrl(user.subscription_url ? user.subscription_url : '')
-    setShowSubscriptionModal(true)
-  }, [setShowSubscriptionModal, setSubscribeUrl, user.subscription_url])
+    setModalState({ subscribeUrl: user.subscription_url || '', showSubscriptionModal: true })
+  }, [setModalState, user.subscription_url])
 
   const onCloseSubscriptionModal = useCallback(() => {
-    setShowSubscriptionModal(false)
-    if (clearSubscribeUrlTimeoutRef.current) {
-      clearTimeout(clearSubscribeUrlTimeoutRef.current)
-    }
-    clearSubscribeUrlTimeoutRef.current = setTimeout(() => {
-      setSubscribeUrl('')
-      clearSubscribeUrlTimeoutRef.current = null
-    }, MODAL_EXIT_ANIMATION_MS)
-  }, [setShowSubscriptionModal, setSubscribeUrl])
+    setModalState({ showSubscriptionModal: false })
+  }, [setModalState])
 
   const { copy, copied } = useClipboard({ timeout: 1500 })
 
@@ -407,8 +348,8 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
     }
 
     // Edit the copy this row shows: it comes from the query on screen, while other cached pages or searches can hold older copies.
-    userForm.reset(buildUserEditFormValues(user))
     setSelectedUser(user)
+    setEditSession(session => session + 1)
     setEditModalOpen(true)
   }
 
@@ -872,30 +813,40 @@ const ActionButtons: FC<ActionButtonsProps> = ({ user, isModalHost = true, rende
       )}
 
       {/* Edit User Modal */}
-      {selectedUser && (
-        <div className="contents" onClick={e => e.stopPropagation()}>
-          <UserModal
-            isDialogOpen={isEditModalOpen}
-            onOpenChange={open => {
-              if (open) setEditModalOpen(true)
-              else closeEditModal()
-            }}
-            form={userForm}
-            editingUser={true}
-            editingUserId={selectedUser.id}
-            editingUserData={selectedUser}
-            onSuccessCallback={() => {
-              // No need to invalidate - cache is already updated by the modal
-              closeEditModal()
-            }}
-          />
-        </div>
-      )}
+      {selectedUser && <RowEditor key={editSession} user={selectedUser} open={isEditModalOpen} onClose={closeEditModal} />}
     </>
   )
 }
 
+// Only the selected row needs a form. Keep it mounted through the exit animation.
+function RowEditor({ user, open, onClose }: { user: UserResponse; open: boolean; onClose: () => void }) {
+  const form = useForm<UseEditFormValues>({ defaultValues: buildUserEditFormValues(user) })
+  return (
+    <div className="contents" onClick={e => e.stopPropagation()}>
+      <UserModal
+        isDialogOpen={open}
+        onOpenChange={next => {
+          if (!next) onClose()
+        }}
+        form={form}
+        editingUser={true}
+        editingUserId={user.id}
+        editingUserData={user}
+        onSuccessCallback={onClose}
+      />
+    </div>
+  )
+}
+
 export const ActionButtonsModalHost: FC = () => {
+  useEffect(() => {
+    return () => {
+      for (const timer of actionButtonsClosingTimers.values()) clearTimeout(timer)
+      actionButtonsClosingTimers.clear()
+      actionButtonsModalStateStore.clear()
+      actionButtonsUserStore.clear()
+    }
+  }, [])
   const modalStateVersion = useSyncExternalStore(subscribeGlobalModalState, getGlobalModalStateSnapshot, getGlobalModalStateSnapshot)
   const usersWithOpenModals = useMemo(() => getOpenModalUsers(), [modalStateVersion])
 

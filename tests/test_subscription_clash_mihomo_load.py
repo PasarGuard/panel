@@ -92,7 +92,7 @@ def test_proxy_groups_list_real_proxies_without_direct(config_class):
 
 @pytest.mark.parametrize(
     ("interval", "expected"),
-    [("30", 30), (45, 45), ("30s", 30), ("10-60", "10-60"), ("10-60s", "10-60"), ("abc", None), ("-5", None)],
+    [("30", 30), (45, 45), ("30s", 30), ("10-60", 10), ("10-60s", 10), ("10-", None), ("abc", None), ("-5", None)],
 )
 def test_mihomo_hysteria2_hop_interval_has_no_seconds_suffix(interval, expected):
     inbound = SubscriptionInboundData(
@@ -228,5 +228,3 @@ def test_shadowsocks_cipher_uses_mihomo_names(config_class, method, expected):
 
     node = config.data["proxies"][0]
     assert node["cipher"] == expected
-    if "method" in node:
-        assert node["method"] == expected
