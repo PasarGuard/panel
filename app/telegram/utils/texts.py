@@ -89,7 +89,7 @@ class Message:
     syncing = "🔄 Syncing..."
     synced = "✅ Users successfully Synced"
     reconnecting_nodes = "🔌 Reconnecting all nodes..."
-    nodes_reconnected = "✅ All nodes reconnected successfully"
+    nodes_reconnected = "✅ Reconnect of all nodes requested"
     choose_a_template = "📦 Choose a Template:"
     v2ray_links_unavailable = "❌ No V2Ray links available for this user."
 

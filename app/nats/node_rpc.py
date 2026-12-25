@@ -11,6 +11,11 @@ logger = get_logger("node-nats")
 COMMAND_RECEIPT_TIMEOUT = 5.0
 
 
+def node_sync_subject() -> str:
+    """User syncs have their own subject: one worker answers each, and a worker that does not know it never does."""
+    return f"{nats_settings.node_rpc_subject}.sync"
+
+
 class NodeWorkerUnavailableError(RuntimeError):
     code = 503
 
@@ -48,7 +53,8 @@ class NodeNatsClient(NatsRpcClient):
         except nats.errors.NoRespondersError as exc:
             raise NodeWorkerUnavailableError("No node worker is running, the nodes were not restarted") from exc
         except TimeoutError:
-            # A worker is subscribed, but it is busy or of a version without receipts. It has the command.
+            # Not an error: a worker is subscribed, but busy or of a version without receipts. It most likely has the
+            # command, and an admin who tries a "failed" restart again would drop every connection twice.
             logger.warning(f"Node worker did not confirm the command {action}")
         except nats.errors.Error as exc:
             raise NodeWorkerUnavailableError(f"The command was not sent to the node worker: {exc!r}") from exc

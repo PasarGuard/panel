@@ -9,11 +9,12 @@ import nats.errors
 import pytest
 from fastapi import HTTPException
 
-from app.nats.node_rpc import NodeNatsClient, NodeWorkerUnavailableError
+from app.nats.node_rpc import NodeNatsClient, NodeWorkerUnavailableError, node_sync_subject
 from app.node.worker import NodeWorkerService
 from app.operation import OperationError, OperatorType, node as node_operation_module
 from app.operation.node import NodeOperation
 from app.routers import core as core_router
+from config import nats_settings
 from tests.api import client
 from tests.api.helpers import auth_headers, create_core, unique_name
 
@@ -127,11 +128,30 @@ async def test_worker_removes_the_shared_state_of_a_deleted_node(monkeypatch):
 
 async def test_sync_error_keeps_its_code_on_the_way_to_the_api(monkeypatch):
     worker = NodeWorkerService()
-    worker.register_rpc_handler("sync_node_users", AsyncMock(side_effect=OperationError("Node is not connected", 406)))
-    message = SimpleNamespace(respond=AsyncMock())
-    await worker._run_rpc(message, "sync_node_users", {})
+    monkeypatch.setattr(worker, "_sync_node_users", AsyncMock(side_effect=OperationError("Node is not connected", 406)))
+    message = SimpleNamespace(data=b'{"action": "sync_node_users", "payload": {}}', respond=AsyncMock())
+    await worker._run_sync(message)
     answer = json.loads(message.respond.await_args.args[0])
     assert (answer["code"], answer["error"]) == (406, "Node is not connected")
+
+
+async def test_each_sync_goes_to_one_worker_outside_of_the_rpc_subject(monkeypatch):
+    connection = SimpleNamespace(subscribe=AsyncMock())
+    monkeypatch.setattr("app.nats.rpc_service.create_nats_client", AsyncMock(return_value=connection))
+    await NodeWorkerService().start()
+    groups = {call.args[0]: call.kwargs.get("queue") for call in connection.subscribe.await_args_list}
+    # Workers of older versions listen on the other two subjects and would answer "Unknown action"
+    assert groups == {
+        nats_settings.node_rpc_subject: None,
+        nats_settings.node_command_subject: None,
+        node_sync_subject(): "node-workers",
+    }
+
+    request = AsyncMock(side_effect=nats.errors.TimeoutError())
+    client = _client(monkeypatch, request)
+    with pytest.raises(TimeoutError):
+        await client.request("sync_node_users", {}, subject=node_sync_subject())
+    assert request.await_args.args[0] == node_sync_subject()
 
 
 @pytest.mark.parametrize(("error", "code"), [(nats.errors.NoRespondersError(), 503), (nats.errors.TimeoutError(), 504)])

@@ -76,7 +76,7 @@ from app.models.stats import (
 )
 from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
-from app.nats.node_rpc import NodeWorkerUnavailableError, node_nats_client
+from app.nats.node_rpc import NodeWorkerUnavailableError, node_nats_client, node_sync_subject
 from app.node import UserSyncPreemptedError, node_manager
 from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
@@ -1615,11 +1615,14 @@ class NodeOperation(BaseOperation):
                 "sync_node_users",
                 {"node_id": node_id, "flush_users": flush_users},
                 timeout=_MAINTENANCE_RPC_TIMEOUT,
+                subject=node_sync_subject(),
             )
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
         except nats.errors.NoRespondersError:
-            await self.raise_error(message="No node worker is running, the users were not synced", code=503)
+            await self.raise_error(
+                message="No node worker of this version is running, the users were not synced", code=503
+            )
         except TimeoutError:
             await self.raise_error(message="The node worker is still syncing the users, check the node", code=504)
         return NodeResponse.model_validate(data)

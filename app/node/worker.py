@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 
 from nats.aio.subscription import Subscription
 from PasarGuardNodeBridge import NodeAPIError
@@ -14,6 +15,7 @@ from app.db.crud.node import get_node_by_id, get_nodes
 from app.db.models import NodeStatus
 from app.models.node import NodeCoreUpdate, NodeGeoFilesUpdate, NodeListQuery
 from app.models.stats import NodeOutboundTestRequest
+from app.nats.node_rpc import node_sync_subject
 from app.nats.proto_utils import deserialize_proto_message, deserialize_proto_messages
 from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
@@ -33,6 +35,7 @@ class NodeWorkerService(BaseRpcService):
             role_check=lambda: runtime_settings.role.runs_node,
         )
         self._command_sub: Subscription | None = None
+        self._sync_sub: Subscription | None = None
         self._log_tasks: dict[str, asyncio.Task] = {}
         self._stop_events: dict[str, asyncio.Event] = {}
         self._node_operator = NodeOperation(operator_type=OperatorType.SYSTEM)
@@ -61,7 +64,6 @@ class NodeWorkerService(BaseRpcService):
         self.register_rpc_handler("get_user_online_stats", self._get_user_online_stats_by_node)
         self.register_rpc_handler("get_user_ip_list", self._get_user_ip_list_by_node)
         self.register_rpc_handler("get_user_ip_list_all", self._get_user_ip_list_all_nodes)
-        self.register_rpc_handler("sync_node_users", self._sync_node_users)
         self.register_rpc_handler("hard_reset_node", self._hard_reset_node)
         self.register_rpc_handler("update_node_api", self._update_node_api)
         self.register_rpc_handler("update_core", self._update_core)
@@ -74,6 +76,8 @@ class NodeWorkerService(BaseRpcService):
             return
 
         self._command_sub = await self._nc.subscribe(nats_settings.node_command_subject, cb=self._handle_command)
+        # The queue group gives each sync to one worker. The others would refuse it while that one runs.
+        self._sync_sub = await self._nc.subscribe(node_sync_subject(), queue="node-workers", cb=self._handle_sync)
         logger.info("Node worker service started")
 
     async def stop(self):
@@ -96,6 +100,9 @@ class NodeWorkerService(BaseRpcService):
         if self._command_sub:
             await self._command_sub.unsubscribe()
             self._command_sub = None
+        if self._sync_sub:
+            await self._sync_sub.unsubscribe()
+            self._sync_sub = None
         await super().stop()
         logger.info("Node worker service stopped")
 
@@ -120,24 +127,36 @@ class NodeWorkerService(BaseRpcService):
             except Exception:
                 logger.exception(f"Node command failed: {action}")
 
+    async def _handle_sync(self, msg):
+        asyncio.create_task(self._run_sync(msg))
+
+    async def _run_sync(self, msg):
+        # A slot of the commands, as before: long syncs must not hold up the RPCs
+        async with self._command_semaphore:
+            await self._answer(msg, lambda: self._sync_node_users(json.loads(msg.data)["payload"]))
+
     async def _run_rpc(self, msg, action: str | None, data: dict):
         async with self._rpc_semaphore:
-            try:
-                result = await self._dispatch_rpc(action, data)
-                await msg.respond(json.dumps({"ok": True, "data": result}).encode())
-            except Exception as exc:
-                error_msg = str(exc)
-                code = getattr(exc, "code", None)
-                if isinstance(code, int) and 400 <= code <= 599:
-                    error_code = code
-                # Determine error code based on error message content
-                elif "NotFound" in error_msg or "not found" in error_msg.lower():
-                    error_code = 404
-                elif "not allowed" in error_msg.lower() or "permission" in error_msg.lower():
-                    error_code = 403
-                else:
-                    error_code = 500
-                await msg.respond(json.dumps({"ok": False, "error": error_msg, "code": error_code}).encode())
+            await self._answer(msg, lambda: self._dispatch_rpc(action, data))
+
+    @staticmethod
+    async def _answer(msg, work: Callable[[], Awaitable[dict]]):
+        try:
+            result = await work()
+            await msg.respond(json.dumps({"ok": True, "data": result}).encode())
+        except Exception as exc:
+            error_msg = str(exc)
+            code = getattr(exc, "code", None)
+            if isinstance(code, int) and 400 <= code <= 599:
+                error_code = code
+            # Determine error code based on error message content
+            elif "NotFound" in error_msg or "not found" in error_msg.lower():
+                error_code = 404
+            elif "not allowed" in error_msg.lower() or "permission" in error_msg.lower():
+                error_code = 403
+            else:
+                error_code = 500
+            await msg.respond(json.dumps({"ok": False, "error": error_msg, "code": error_code}).encode())
 
     async def _dispatch_command(self, action: str | None, data: dict):
         if not action:
