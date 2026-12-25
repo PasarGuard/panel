@@ -935,6 +935,11 @@ function mergeStreamAdvancedAcrossRebuild(prev: Inbound, next: Inbound): Inbound
   return { ...next, streamAdvanced } as Inbound
 }
 
+export function mergeSniffingAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
+  if (!('sniffing' in prev) || !prev.sniffing) return next
+  return { ...next, sniffing: prev.sniffing } as Inbound
+}
+
 function mergeClientsAcrossRebuild(prev: Inbound, next: Inbound): Inbound {
   if (prev.protocol !== next.protocol) return next
   if (!('clients' in prev) || !('clients' in next)) return next
@@ -1825,6 +1830,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
         }
         rebuilt = mergeSecurityAcrossRebuild(nextInbound, rebuilt)
         rebuilt = mergeStreamAdvancedAcrossRebuild(nextInbound, rebuilt)
+        rebuilt = mergeSniffingAcrossRebuild(nextInbound, rebuilt)
         rebuilt = mergeClientsAcrossRebuild(nextInbound, rebuilt)
         nextInbound = rebuilt
       }
@@ -2993,6 +2999,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                             }
                             next = mergeSecurityAcrossRebuild(inbound, next)
                             next = mergeStreamAdvancedAcrossRebuild(inbound, next)
+                            next = mergeSniffingAcrossRebuild(inbound, next)
                             next = mergeClientsAcrossRebuild(inbound, next)
                             replaceEffectiveInbound(next)
                             if ('transport' in next && next.transport) form.setValue('transport', next.transport.type)
@@ -3913,6 +3920,7 @@ export function XrayInboundsSection({ headerAddPulse, headerAddEpoch }: XrayInbo
                           }
                           next = mergeTransportAcrossRebuild(inbound, next)
                           next = mergeStreamAdvancedAcrossRebuild(inbound, next)
+                          next = mergeSniffingAcrossRebuild(inbound, next)
                           next = mergeClientsAcrossRebuild(inbound, next)
 
                           // Clear REALITY security defaults to avoid auto-population

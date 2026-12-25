@@ -17,7 +17,7 @@ import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapte
 import { getWireGuardPersistConfig } from '@/features/core-editor/kit/wireguard-adapter'
 import { selectCoreEditorHasActualChanges } from '@/features/core-editor/kit/core-editor-change-state'
 import { carriedCoreName } from '@/features/core-editor/kit/core-kind'
-import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
+import { applyPendingMonacoJson, useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
 import { getGetCoreConfigQueryKey, useCreateCoreConfig, useGetCoreConfig, useModifyCoreConfig } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
@@ -307,6 +307,13 @@ function StoreCoreEditorPage() {
       return
     }
     setNameSubmitAttempted(false)
+    const pending = applyPendingMonacoJson()
+    if (!pending.ok) {
+      toast.error(pending.error)
+      return
+    }
+    // Read after applying: the values of this render do not have the pending text yet.
+    const { xrayProfile, wgDraft } = useCoreEditorStore.getState()
     setSaving(true)
     try {
       if (kind === 'wg') {
@@ -399,24 +406,7 @@ function StoreCoreEditorPage() {
     } finally {
       setSaving(false)
     }
-  }, [
-    coreName,
-    kind,
-    wgDraft,
-    xrayProfile,
-    preSaveIssues.length,
-    isNew,
-    validId,
-    numericId,
-    fallbacksInboundTags,
-    excludeInboundTags,
-    restartNodes,
-    createMutation,
-    modifyMutation,
-    markClean,
-    navigate,
-    t,
-  ])
+  }, [coreName, kind, preSaveIssues.length, isNew, validId, numericId, fallbacksInboundTags, excludeInboundTags, restartNodes, createMutation, modifyMutation, markClean, navigate, t])
 
   const nameRequiredMessage = t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' })
   const showNameRequired = nameSubmitAttempted && coreName.trim() === ''
