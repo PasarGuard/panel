@@ -530,7 +530,7 @@ async def node_health_check():
     _, pending = await asyncio.wait(tasks, timeout=job_settings.core_health_check_interval * 0.8)
     if pending:
         logger.debug("Health check run left %d slow node check(s) running", len(pending))
-    node_refresh.schedule(db_nodes, leader=_owns_health_checks())
+    node_refresh.schedule(db_nodes)
 
 
 def _start_check(db_node: Node, node: PasarGuardNode | None) -> asyncio.Task:

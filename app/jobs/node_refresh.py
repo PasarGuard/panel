@@ -6,15 +6,18 @@ when the panel stopped or NATS was away. The job leader catches up on that, one 
 """
 
 import asyncio
+import os
 import time
 
+import psutil
 from PasarGuardNodeBridge import Health, PasarGuardNode
 
 from app.db import GetDB
 from app.db.crud.node import get_node_by_id
 from app.db.models import Node, NodeStatus
 from app.nats import needs_shared_bridge_memory
-from app.node import node_manager
+from app.nats.leader import is_job_leader, needs_job_leader
+from app.node import UserSyncPreemptedError, node_manager
 from app.operation.node import NodeOperation
 from app.utils.logger import get_logger
 
@@ -22,11 +25,11 @@ logger = get_logger("node-refresh")
 
 # Every refresh reads all users, so a few nodes at a time.
 CONCURRENCY = 2
-# Only the panel's start counts as one: a worker that takes over the leadership much later must not apply configs that
-# an admin saved without a restart.
-STARTUP_WINDOW = 300.0
-# An outage of NATS takes the leadership away too; a request waits this long for the next leader.
-REQUEST_WINDOW = 300.0
+# The workers of a panel start right after the process that runs them. One that starts later replaces another worker,
+# and must not apply configs that an admin saved without a restart.
+PANEL_START_SECONDS = 120.0
+# Every worker notes what is due, only the leader does it. The others forget it after this time, as done by the leader.
+HANDOVER_SECONDS = 300.0
 # At most one refresh in this time for a node, or a NATS connection, that comes and goes.
 RECOVERY_INTERVAL = 300.0
 REQUEST_INTERVAL = 60.0
@@ -34,13 +37,24 @@ RETRY_SECONDS = 60.0
 MAX_RETRY_SECONDS = 900.0
 
 
+def _starts_with_panel() -> bool:
+    try:
+        return time.time() - psutil.Process(os.getppid()).create_time() < PANEL_START_SECONDS
+    except psutil.Error:
+        return False
+
+
+def _is_leader() -> bool:
+    return not needs_job_leader() or is_job_leader()
+
+
 class NodeRefresh:
     def __init__(self) -> None:
-        self._process_started = time.monotonic()
-        self._startup_pending = True
+        self._startup_pending = _starts_with_panel()
         # Node id to whether its config is due too, or only its users.
         self._due: dict[int, bool] = {}
-        self._users_requested_at: float | None = None
+        self._due_since: dict[int, float] = {}
+        self._users_requested = False
         self._down: set[int] = set()
         self._done_at: dict[int, float] = {}
         self._not_before: dict[int, float] = {}
@@ -49,49 +63,49 @@ class NodeRefresh:
 
     def request_users(self) -> None:
         """User updates may have been lost on their way to every node."""
-        self._users_requested_at = time.monotonic()
+        self._users_requested = True
 
-    def schedule(self, db_nodes: list[Node], *, leader: bool) -> None:
+    def schedule(self, db_nodes: list[Node]) -> None:
         """Called by every health check run with the active nodes; starts the due refreshes in the background."""
         now = time.monotonic()
-        if now - self._process_started > STARTUP_WINDOW:
-            self._startup_pending = False
-        if self._users_requested_at is not None and now - self._users_requested_at > REQUEST_WINDOW:
-            self._users_requested_at = None
-
-        # Every worker sees which nodes were down, so that a new leader knows it as well.
-        recovered = {node.id for node in db_nodes if node.status == NodeStatus.connected} & self._down
-        self._down -= recovered
-        self._down |= {node.id for node in db_nodes if node.status == NodeStatus.error}
-        if not leader:
-            self._due.clear()
-            return
-
         node_ids = {db_node.id for db_node in db_nodes}
-        for tracked in (self._due, self._done_at, self._not_before, self._retry_delay):
+        for tracked in (self._due, self._due_since, self._done_at, self._not_before, self._retry_delay):
             for node_id in tracked.keys() - node_ids:
                 tracked.pop(node_id)
-        self._down &= node_ids
+        self._note_reasons(db_nodes, node_ids, now)
 
-        if self._users_requested_at is not None:
-            self._users_requested_at = None
-            for node_id in node_ids - self._due.keys():
-                self._due[node_id] = False
-                self._wait_after_last(node_id, REQUEST_INTERVAL)
-        # A single worker sends a Start to every node itself, at startup and after an outage.
-        if needs_shared_bridge_memory():
-            if self._startup_pending:
-                self._startup_pending = False
-                self._due.update(dict.fromkeys(node_ids, True))
-            for node_id in recovered:
-                self._due[node_id] = True
-                self._wait_after_last(node_id, RECOVERY_INTERVAL)
+        if not _is_leader():
+            for node_id in [i for i in self._due if now - self._due_since.get(i, now) > HANDOVER_SECONDS]:
+                self._due.pop(node_id)
+            return
+        # The time for a successor starts when this worker stops being the leader.
+        self._due_since = dict.fromkeys(self._due, now)
 
         ready = self._ready(now, db_nodes)
         if ready and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._run(ready), name="node_refresh")
 
-    def _wait_after_last(self, node_id: int, interval: float) -> None:
+    def _note_reasons(self, db_nodes: list[Node], node_ids: set[int], now: float) -> None:
+        recovered = {node.id for node in db_nodes if node.status == NodeStatus.connected} & self._down
+        self._down = (self._down & node_ids) - recovered
+        self._down |= {node.id for node in db_nodes if node.status == NodeStatus.error}
+
+        if self._users_requested:
+            self._users_requested = False
+            for node_id in node_ids - self._due.keys():
+                self._note(node_id, False, now, REQUEST_INTERVAL)
+        # A single worker sends a Start to every node itself, at startup and after an outage.
+        if needs_shared_bridge_memory():
+            for node_id in recovered:
+                self._note(node_id, True, now, RECOVERY_INTERVAL)
+            if self._startup_pending:
+                for node_id in node_ids:
+                    self._note(node_id, True, now, 0.0)
+        self._startup_pending = False
+
+    def _note(self, node_id: int, with_config: bool, now: float, interval: float) -> None:
+        self._due[node_id] = with_config
+        self._due_since[node_id] = now
         if (done_at := self._done_at.get(node_id)) is not None:
             self._not_before[node_id] = max(self._not_before.get(node_id, 0.0), done_at + interval)
 
@@ -114,7 +128,8 @@ class NodeRefresh:
         await asyncio.gather(*(refresh(node_id) for node_id in node_ids))
 
     async def _refresh(self, node_id: int) -> None:
-        with_config = self._due.pop(node_id, None)
+        # The leadership can end while this node waits for its turn.
+        with_config = self._due.pop(node_id, None) if _is_leader() else None
         if with_config is None:
             return
         try:
@@ -128,6 +143,9 @@ class NodeRefresh:
                 and await node.get_health() is Health.HEALTHY
                 and await NodeOperation.refresh_running_core(db_node, node, with_config=with_config)
             )
+        except UserSyncPreemptedError as exc:
+            logger.debug("%s", exc)
+            done = False
         except Exception as exc:
             logger.warning("Could not bring node %s up to date, trying again later: %s", node_id, exc)
             done = False
@@ -141,6 +159,7 @@ class NodeRefresh:
         self._retry_delay[node_id] = delay
         self._not_before[node_id] = time.monotonic() + delay
         self._due[node_id] = with_config or self._due.get(node_id, False)
+        self._due_since[node_id] = time.monotonic()
 
     async def stop(self) -> None:
         if self._task is not None and not self._task.done():

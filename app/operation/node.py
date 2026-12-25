@@ -569,6 +569,9 @@ class NodeOperation(BaseOperation):
         if not supports_live_full_sync(await pg_node.node_version()):
             return True
         core_id = db_node.core_config_id or 1
+        if (await pg_node.get_extra()).get("core_config_id") != core_id:
+            # The node got another core since it was read.
+            return False
         if core_id not in await core_manager.get_cores({core_id}):
             # The core cannot be loaded. What the node runs is better than the default core.
             return True
@@ -579,17 +582,11 @@ class NodeOperation(BaseOperation):
             return True
 
         if not with_config:
-            return await node_manager.sync_full(db_node.id, users) is not None
+            return await node_manager.sync_full(db_node.id, users, expected=pg_node) is not None
 
-        # The health check must not take a core that restarts for its new config as a failed one.
-        if db_node.id in NodeOperation._in_flight_connects:
-            return False
-        NodeOperation._in_flight_connects.add(db_node.id)
-        try:
-            async with pg_node.full_sync_fence() as held:
-                snapshot = await users()
-                held.check()
-                start_kwargs = {"exclude_inbounds": core.exclude_inbound_tags} if core.type == CoreType.xray else {}
+        async def start(snapshot: list) -> None:
+            start_kwargs = {"exclude_inbounds": core.exclude_inbound_tags} if core.type == CoreType.xray else {}
+            try:
                 await pg_node.start(
                     config=core.to_str(),
                     backend_type=backend_type,
@@ -598,6 +595,17 @@ class NodeOperation(BaseOperation):
                     timeout=max(db_node.default_timeout or 0, RUNNING_CORE_START_TIMEOUT),
                     **start_kwargs,
                 )
+            finally:
+                # A worker that disables the node meanwhile cannot stop it: this Start holds the lifecycle lease.
+                await NodeOperation._stop_if_inactive(db_node.id, pg_node)
+
+        # The health check must not take a core that restarts for its new config as a failed one.
+        if db_node.id in NodeOperation._in_flight_connects:
+            return False
+        NodeOperation._in_flight_connects.add(db_node.id)
+        try:
+            # Through the node manager, so that disabling or removing the node cancels it
+            return await node_manager.sync_full(db_node.id, users, expected=pg_node, send=start) is not None
         except NodeAPIError as exc:
             if exc.code == -1:
                 # The node carries on after a client timeout; keep the attachment.
@@ -605,7 +613,13 @@ class NodeOperation(BaseOperation):
             raise
         finally:
             NodeOperation._in_flight_connects.discard(db_node.id)
-        return True
+
+    @staticmethod
+    async def _stop_if_inactive(node_id: int, pg_node: PasarGuardNode) -> None:
+        async with GetDB() as db:
+            db_node = await get_node_by_id(db, node_id, load_usage_logs=False)
+        if db_node is None or db_node.status in (NodeStatus.disabled, NodeStatus.limited):
+            await pg_node.stop()
 
     @staticmethod
     async def _cleanup_cancelled_batched_start(node_id: int, pg_node: PasarGuardNode) -> None:
