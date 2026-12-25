@@ -96,7 +96,7 @@ export const BulkActionsBar = memo(({ selectedCount, offPageCount = 0, onClear, 
       >
         <span className="text-xs font-medium whitespace-nowrap sm:text-sm">
           {selectedCount} {t('bulk.targets')}
-          {offPageCount > 0 && <span className="text-muted-foreground"> ({t('bulk.onOtherPages', { count: offPageCount, defaultValue: '{{count}} on other pages' })})</span>}
+          {offPageCount > 0 && <span className="text-muted-foreground block sm:inline"> ({t('bulk.onOtherPages', { count: offPageCount, defaultValue: '{{count}} on other pages' })})</span>}
         </span>
         {directActions.map(action => (
           <div key={action.key} className="contents">
