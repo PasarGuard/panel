@@ -631,13 +631,13 @@ def _same_row(row, seen) -> bool:
 async def bulk_update_node_status(
     db: AsyncSession,
     updates: list[dict],
-) -> set[int]:
+) -> dict[int, NodeStatus]:
     """
     Update multiple node statuses in a single query using bindparam.
 
     Locks the target rows in ascending node_id order on every attempt, skips any row
     that became disabled/limited or changed since this call began, and returns
-    the set of node IDs that were actually updated.
+    the status each updated row had before.
 
     Args:
         db (AsyncSession): The database session.
@@ -645,10 +645,10 @@ async def bulk_update_node_status(
             xray_version, node_version.
 
     Returns:
-        set[int]: IDs of nodes whose status rows were actually updated.
+        dict[int, NodeStatus]: Replaced status by node ID, only for rows that were actually updated.
     """
     if not updates:
-        return set()
+        return {}
 
     stmt = (
         update(Node)
@@ -685,11 +685,13 @@ async def bulk_update_node_status(
 
     # What the rows held when the caller had its results: a write that lands while this one waits or retries is newer.
     snapshot = select(Node.id, Node.status, Node.last_status_change, Node.message).where(Node.id.in_(node_ids))
-    seen = {row.id: row for row in (await db.execute(snapshot)).all()}
-    await db.rollback()
+    seen = None
 
     for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
         try:
+            if seen is None:
+                seen = {row.id: row for row in (await db.execute(snapshot)).all()}
+                await db.rollback()
             await begin_immediate_if_sqlite(db)
             locked_rows = (await db.execute(lock_stmt)).all()
             rows_by_id = {row.id: row for row in locked_rows}
@@ -715,14 +717,14 @@ async def bulk_update_node_status(
                 conn = await db.connection()
                 await conn.execute(stmt, matched_updates)
             await db.commit()
-            return {upd["node_id"] for upd in matched_updates}
+            return {upd["node_id"]: rows_by_id[upd["node_id"]].status for upd in matched_updates}
         except DBAPIError as err:
             await db.rollback()
             if attempt == DEADLOCK_MAX_RETRIES or not is_retriable_db_error(err):
                 raise
             await asyncio.sleep(0.1 * attempt)
 
-    return set()
+    return {}
 
 
 async def clear_usage_data(

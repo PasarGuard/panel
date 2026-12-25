@@ -90,7 +90,7 @@ async def test_bulk_connect_writes_status_on_its_own_session(monkeypatch):
 
     async def fake_bulk_update(db, updates):
         sessions_used.append(db)
-        return {u["node_id"] for u in updates}
+        return {u["node_id"]: NodeStatus.connected for u in updates}
 
     async def fake_connect_node(self, db_node, core, users, *, force_start=False, stop_first=True):
         return {
@@ -359,5 +359,51 @@ async def test_bulk_connect_preserves_core_apply_error_after_routine_version_ref
             assert row.message == "node version too old for classic shadowsocks"
 
         assert [call.args[0].id for call in error_notif.call_args_list] == [node_id]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [NodeStatus.connected, NodeStatus.error])
+async def test_bulk_connect_reports_its_result_after_a_health_error_during_the_start(tmp_path, monkeypatch, outcome):
+    engine, session_factory, PooledGetDB = await _make_pooled_db(tmp_path, pool_size=2, pool_timeout=2.0)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, [("restarted", 1, NodeStatus.connected)])
+        async with session_factory() as read_db:
+            nodes = (await read_db.scalars(select(Node).where(Node.id == node_id))).all()
+
+        async def fake_connect_node(db_node, core, users, *, force_start=False, stop_first=True):
+            # The health check finds the core down in the middle of the restart, and reports that
+            async with session_factory() as other_db:
+                live = (await other_db.scalars(select(Node).where(Node.id == node_id))).one()
+                live.status, live.message = NodeStatus.error, "health check failed"
+                await other_db.commit()
+            return {
+                "node_id": db_node.id,
+                "status": outcome,
+                "message": "" if outcome == NodeStatus.connected else "refused",
+                "xray_version": "1.8.0",
+                "node_version": "0.5.0",
+                "old_status": NodeStatus.connected,
+            }
+
+        notifications = {NodeStatus.connected: AsyncMock(), NodeStatus.error: AsyncMock()}
+        monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
+        monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
+        monkeypatch.setattr(
+            node_module.core_manager,
+            "get_cores",
+            AsyncMock(return_value={1: SimpleNamespace(type=CoreType.xray)}),
+        )
+        monkeypatch.setattr(NodeOperation, "connect_node", staticmethod(fake_connect_node))
+        monkeypatch.setattr(node_module.notification, "connect_node", notifications[NodeStatus.connected])
+        monkeypatch.setattr(node_module.notification, "error_node", notifications[NodeStatus.error])
+
+        await object.__new__(NodeOperation)._connect_nodes_bulk_local(None, nodes, force_start=True)
+        await asyncio.sleep(0)
+
+        async with session_factory() as check_db:
+            assert (await check_db.get(Node, node_id)).status == outcome
+        assert {status: mock.await_count for status, mock in notifications.items() if mock.await_count} == {outcome: 1}
     finally:
         await engine.dispose()

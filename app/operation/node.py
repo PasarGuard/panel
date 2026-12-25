@@ -1141,13 +1141,16 @@ class NodeOperation(BaseOperation):
             # deadlock rolls back, which would expire ORM instances on a shared caller session. Serializing the
             # write lock keeps a single bulk connect within one pool connection even when both groups finish together.
             async with status_write_lock, GetDB() as status_db:
-                applied_ids = await bulk_update_node_status(status_db, valid_results)
+                replaced_statuses = await bulk_update_node_status(status_db, valid_results)
 
             # Send notifications only for rows whose status transition actually landed.
             for notif in notifications_to_send:
-                if notif["node"].id not in applied_ids:
+                if notif["node"].id not in replaced_statuses:
                     continue
-                if notif["status"] == NodeStatus.connected and notif["old_status"] != NodeStatus.connected:
+                # The health check may have written and reported an error during the Start: that needs its recovery.
+                # An error of the Start is news even then, so it is compared with the status from before.
+                replaced = replaced_statuses[notif["node"].id]
+                if notif["status"] == NodeStatus.connected and replaced != NodeStatus.connected:
                     asyncio.create_task(notification.connect_node(notif["node"]))
                 elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
                     asyncio.create_task(notification.error_node(notif["node"]))

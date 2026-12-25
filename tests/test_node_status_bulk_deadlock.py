@@ -122,7 +122,7 @@ async def test_bulk_update_node_status_sorts_by_node_id(tmp_path):
             )
 
         assert seen_order == [[id1, id2]]
-        assert applied == {id1, id2}
+        assert set(applied) == {id1, id2}
     finally:
         await engine.dispose()
 
@@ -164,7 +164,7 @@ async def test_bulk_update_node_status_retries_and_releases_connection_during_ba
             )
 
         assert attempts == 2
-        assert applied == {node_id}
+        assert set(applied) == {node_id}
         assert checkedout_during_sleep == [(0.1, 0)]
 
         async with session_factory() as check_db:
@@ -258,7 +258,7 @@ async def test_bulk_update_node_status_retry_does_not_overwrite_concurrent_statu
                 ],
             )
 
-        assert applied == set()
+        assert set(applied) == set()
         async with session_factory() as check_db:
             node = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
             assert node.status == NodeStatus.connected
@@ -316,7 +316,7 @@ async def test_bulk_update_node_status_retry_does_not_overwrite_same_status_same
                 ],
             )
 
-        assert applied == set()
+        assert set(applied) == set()
         async with session_factory() as check_db:
             node = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
             assert node.status == NodeStatus.error
@@ -365,7 +365,7 @@ async def test_bulk_update_node_status_refreshes_timestamp_on_retry(tmp_path, mo
                 ],
             )
 
-        assert applied == {node_id}
+        assert set(applied) == {node_id}
         async with session_factory() as check_db:
             node = (await check_db.scalars(select(Node).where(Node.id == node_id))).one()
             assert node.last_status_change.replace(tzinfo=None) == t2.replace(tzinfo=None)
@@ -439,10 +439,42 @@ async def test_bulk_update_node_status_skips_concurrently_disabled_node(tmp_path
                 ],
             )
 
-        assert applied == {id2}
+        assert set(applied) == {id2}
         async with session_factory() as check_db:
             rows = {r.id: r for r in (await check_db.scalars(select(Node).where(Node.id.in_([id1, id2])))).all()}
             assert rows[id1].status == NodeStatus.disabled
             assert rows[id2].status == NodeStatus.connected
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bulk_update_node_status_retries_a_locked_first_read(tmp_path, monkeypatch):
+    engine, session_factory = await _make_db(tmp_path)
+    try:
+        (node_id,) = await _seed_nodes(session_factory, count=1)
+        async with session_factory() as db:
+            real_execute, reads = db.execute, []
+
+            async def execute(*args, **kwargs):
+                reads.append(1)
+                if len(reads) == 1:
+                    raise OperationalError("SELECT", {}, Exception("database is locked"))
+                return await real_execute(*args, **kwargs)
+
+            monkeypatch.setattr(db, "execute", execute)
+            applied = await bulk_update_node_status(
+                db,
+                [
+                    {
+                        "node_id": node_id,
+                        "status": NodeStatus.connected,
+                        "message": "",
+                        "xray_version": "1.8.0",
+                        "node_version": "0.1.0",
+                    }
+                ],
+            )
+        assert applied == {node_id: NodeStatus.connecting}
     finally:
         await engine.dispose()
