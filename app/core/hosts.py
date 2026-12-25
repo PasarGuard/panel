@@ -7,13 +7,14 @@ from aiocache import cached
 from nats.js.client import JetStreamContext
 from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import on_shutdown, on_startup
 from app.core.manager import core_manager
 from app.db import GetDB
-from app.db.crud.host import get_host_by_id, get_hosts, upsert_inbounds
-from app.db.models import ProxyHostSecurity
+from app.db.crud.host import get_hosts, upsert_inbounds
+from app.db.models import ProxyHost, ProxyHostSecurity
 from app.models.host import (
     BaseHost,
     FinalMask,
@@ -643,6 +644,8 @@ class HostManager:
         # Bumped on every change of _hosts, so a rebuild can tell a change landed while it read the database
         self._generation = 0
         self._lock = Lock()
+        # Held from reading hosts in the database until they are applied and published
+        self._write_lock = Lock()
         self._nats_enabled = is_nats_enabled()
         self._multi_worker = is_multi_worker()
         self._nc: nats.NATS | None = None
@@ -868,7 +871,7 @@ class HostManager:
             and (ds_host := host.transport_settings.xhttp_settings.download_settings)
         ):
             has_download_host = True
-            downstream = await get_host_by_id(db, ds_host)
+            downstream = next(iter(await self._read_hosts(db, [ds_host])), None)
             if downstream is None or downstream.inbound_tag not in inbounds_list:
                 self._logger.warning(
                     f'Download host "{ds_host}" of host "{host.id}" is missing or its inbound is gone, '
@@ -898,8 +901,23 @@ class HostManager:
     async def add_host(self, db: AsyncSession, host: BaseHost):
         await self.add_hosts(db, [host])
 
+    @staticmethod
+    async def _read_hosts(db: AsyncSession, host_ids: list[int]) -> list[ProxyHost]:
+        """Read hosts from the database, also when the session already holds older copies of them."""
+        stmt = select(ProxyHost).where(ProxyHost.id.in_(host_ids)).execution_options(populate_existing=True)
+        return list((await db.execute(stmt)).scalars())
+
     async def add_hosts(self, db: AsyncSession, hosts: list[BaseHost]):
-        await self._add_hosts_impl(db, hosts)
+        """Serve these hosts as the database holds them now, which may be newer than what the caller read."""
+        host_ids = list(dict.fromkeys(host.id for host in hosts))
+        # Nobody waits for the lock with an open transaction: it would keep a connection and an old snapshot
+        await db.commit()
+        async with self._write_lock:
+            current = {host.id: host for host in await self._read_hosts(db, host_ids)}
+            await self._add_hosts_impl(db, [current[host_id] for host_id in host_ids if host_id in current])
+            for host_id in host_ids:
+                if host_id not in current:
+                    await self._remove_host_impl(host_id)
 
     async def _add_prepared_hosts_local(self, prepared_hosts: list[tuple[int, SubscriptionInboundData | dict]]):
         async with self._lock:
@@ -940,6 +958,7 @@ class HostManager:
             for host_id in hosts_to_remove:
                 self._hosts.pop(host_id, None)
             self._generation += 1
+            await self._reset_cache()
 
         await self._persist_state()
 
@@ -963,7 +982,8 @@ class HostManager:
         await self._reset_cache()
 
     async def remove_host(self, id: int):
-        await self._remove_host_impl(id)
+        async with self._write_lock:
+            await self._remove_host_impl(id)
 
     async def _remove_host_local(self, id: int):
         async with self._lock:
