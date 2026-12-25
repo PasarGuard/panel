@@ -1,8 +1,9 @@
 """The database decides which core a node runs: not an old NATS snapshot, and not the default core."""
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
@@ -73,10 +74,59 @@ async def test_restart_reads_cores_from_the_database_and_renews_the_snapshot(mon
 
     # The database was restored or edited while the panel was down
     assert await _port(await _started(monkeypatch, [_core(1, 1111)], kv), 1) == 1111
-    other = CoreManager()
-    other._kv = kv
-    assert await other._load_state_from_cache()
-    assert await _port(other, 1) == 1111
+    snapshot = json.loads(kv._data[CoreManager.STATE_CACHE_KEY][0])
+    assert snapshot["cores"]["1"]["config"]["inbounds"][0]["port"] == 1111
+
+
+async def test_late_message_does_not_bring_an_old_core_back(monkeypatch):
+    rows = [_core(1, 1111), _core(2, 2000)]
+    manager = await _started(monkeypatch, rows)
+
+    await manager._handle_core_message({"action": "update", "core": manager._core_payload_from_db(_core(1, 1000))})
+    await manager._handle_core_message({"action": "remove", "core_id": 2})
+    assert await _port(manager, 1) == 1111
+    assert await _port(manager, 2) == 2000
+
+    rows.pop()
+    await manager._handle_core_message({"action": "remove", "core_id": 2})
+    assert await manager.get_core(2) is None
+    assert await manager.get_inbounds() == ["in-1"]
+
+
+async def test_failed_read_after_a_message_is_retried(monkeypatch):
+    manager = await _started(monkeypatch, [_core(1, 1000)])
+    monkeypatch.setattr("app.core.manager.get_core_configs", AsyncMock(side_effect=OSError("database is down")))
+    retry = Mock()
+    monkeypatch.setattr("app.core.manager.router.request_resync", retry)
+
+    with pytest.raises(OSError):
+        await manager._handle_core_message({"action": "update", "core": {"id": 1}})
+    retry.assert_called_once_with()
+
+
+@pytest.mark.parametrize("change", ["edit", "remove"])
+async def test_reload_does_not_undo_a_change_made_while_it_reads(monkeypatch, change):
+    manager = await _started(monkeypatch, [_core(1, 1000), _core(2, 2000)])
+    reading, resume = asyncio.Event(), asyncio.Event()
+
+    async def slow_read(db, query):
+        reading.set()
+        await resume.wait()
+        return [_core(1, 1000), _core(2, 2000)], 2
+
+    monkeypatch.setattr("app.core.manager.get_core_configs", slow_read)
+    reload = asyncio.create_task(manager.reload_from_db())
+    await asyncio.wait_for(reading.wait(), 5)
+    applied = asyncio.create_task(manager.update_core(_core(2, 2222)) if change == "edit" else manager.remove_core(2))
+    await asyncio.wait({applied}, timeout=0.05)
+    resume.set()
+    await asyncio.wait_for(asyncio.gather(reload, applied), 5)
+
+    if change == "edit":
+        assert await _port(manager, 2) == 2222
+    else:
+        assert await manager.get_core(2) is None
+        assert await manager.get_inbounds() == ["in-1"]
 
 
 async def test_restart_reads_hosts_from_the_database(monkeypatch):

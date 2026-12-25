@@ -242,7 +242,7 @@ async def test_sync_node_users_maps_preemption_to_conflict(monkeypatch: pytest.M
     operator = NodeOperation(operator_type=OperatorType.API)
     db_node = SimpleNamespace(id=5, status=NodeStatus.connected, core_config_id=None)
     monkeypatch.setattr(operator, "get_validated_node", AsyncMock(return_value=db_node))
-    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({}, {1: []})))
+    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({1: object()}, {1: []})))
     monkeypatch.setattr(node_operation_module.node_manager, "get_node", AsyncMock(return_value=object()))
     monkeypatch.setattr(
         node_operation_module.node_manager,
@@ -273,7 +273,7 @@ async def test_sync_node_users_during_a_start_answers_conflict_without_marking_t
     monkeypatch.setattr(node_operation_module.node_manager, "_lock", RWLock(fast=True))
     monkeypatch.setitem(node_operation_module.node_manager._nodes, 99, node)
     monkeypatch.setattr(operator, "get_validated_node", AsyncMock(return_value=db_node))
-    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({}, {1: []})))
+    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({1: object()}, {1: []})))
     update_status = AsyncMock()
     monkeypatch.setattr(node_operation_module, "update_node_status", update_status)
 
@@ -285,6 +285,7 @@ async def test_sync_node_users_during_a_start_answers_conflict_without_marking_t
         await close_node(node)
 
     assert exc_info.value.status_code == 409
+    assert "cannot be loaded" not in exc_info.value.detail
     # Another snapshot in progress is not a node fault: the node keeps its status.
     update_status.assert_not_awaited()
 
