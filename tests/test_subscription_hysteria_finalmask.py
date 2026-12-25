@@ -228,7 +228,7 @@ async def test_singbox_hop_ports_are_ranges_with_a_colon(hysteria_inbound, ports
     assert _build_hysteria2(await _prepare())[2]["server_ports"] == server_ports
 
 
-@pytest.mark.parametrize(("interval", "hop_interval"), [("5-10", "5s"), ("30s", "30s"), (30, "30s")])
+@pytest.mark.parametrize(("interval", "hop_interval"), [("5-10", "5s"), ("30s", "30s"), (30, "30s"), ("30 s", "30s")])
 async def test_singbox_hop_interval_is_one_duration(hysteria_inbound, interval, hop_interval):
     hysteria_inbound["finalmask"] = {"quicParams": {"udpHop": {"ports": "443", "interval": interval}}}
 
@@ -243,6 +243,7 @@ async def test_singbox_hop_interval_is_one_duration(hysteria_inbound, interval, 
         ("1 tbps", 1_000_000),
         ("500kb", 1),
         ("20000000", 20),  # Xray reads a number without a unit as bits per second
+        ("1000 bps", 1),
         (100, 100),
         ("0", None),
         (None, None),

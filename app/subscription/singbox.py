@@ -13,7 +13,7 @@ from app.models.subscription import (
 from . import BaseSubscription
 from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact
 
-_RATE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)", re.IGNORECASE)
+_RATE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)(b?)", re.IGNORECASE)
 _MBPS_PER_UNIT = {"k": 0.001, "m": 1, "g": 1000, "t": 1_000_000}
 
 
@@ -24,7 +24,7 @@ def _rate_to_mbps(rate: str | float | None) -> int | None:
     value, unit = float(match[1]), match[2].lower()
     if unit:
         value *= _MBPS_PER_UNIT[unit]
-    elif value >= 65535:
+    elif match[3] or value >= 65535:
         # Xray reads a number without a unit as bits per second and refuses small ones, so a small one is meant as Mbps.
         value /= 1_000_000
     return max(1, round(value)) if value else None
@@ -376,7 +376,7 @@ class SingBoxConfiguration(BaseSubscription):
         hop_iv = udp_hop.get("hopInterval") or udp_hop.get("interval")
         if hop_iv:
             # sing-box takes one duration: use the lower bound of a range, like Clash
-            hop_iv = str(hop_iv).partition("-")[0].strip().rstrip("s")
+            hop_iv = str(hop_iv).partition("-")[0].strip().removesuffix("s").strip()
             config["hop_interval"] = f"{hop_iv}s"
         hop_max = udp_hop.get("hopIntervalMax") or udp_hop.get("hop_interval_max")
         if hop_max:
