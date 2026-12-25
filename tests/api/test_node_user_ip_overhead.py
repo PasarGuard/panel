@@ -196,7 +196,7 @@ def test_routes_user_lookup_skips_admin_and_other_relation_joins(access_token, m
         user_sql = user_selects[0].lower()
         assert "join admins" not in user_sql
         assert "join next_plans" not in user_sql
-        assert all("user_usage_reset_logs" not in sql.lower() for sql in statements)
+        assert all(UserUsageResetLogs.__tablename__ not in sql.lower() for sql in statements)
         assert all("users_groups_association" not in sql.lower() for sql in statements)
 
         async def cleanup_group():
