@@ -40,6 +40,14 @@ class OperatorType(IntEnum):
     DISCORD = 5
 
 
+class OperationError(ValueError):
+    """What an operation raises outside of HTTP. A node worker passes the code on to the API process."""
+
+    def __init__(self, message: str, code: int):
+        super().__init__(message)
+        self.code = code
+
+
 class BaseOperation:
     _HTTP_HEADER_NAME_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
@@ -93,7 +101,7 @@ class BaseOperation:
         if self.operator_type in [OperatorType.API, OperatorType.WEB]:
             raise HTTPException(status_code=code, detail=str(message))
         else:
-            raise ValueError(message)
+            raise OperationError(message, code)
 
     async def handle_rpc_error(self, exc: RuntimeError):
         """Convert NATS RPC errors to appropriate HTTP responses."""

@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from functools import partial
 from typing import ClassVar
 
+import nats.errors
 from fastapi import HTTPException
 from PasarGuardNodeBridge import Health, NodeAPIError, PasarGuardNode
 from PasarGuardNodeBridge.common import service_pb2 as service
@@ -75,7 +76,7 @@ from app.models.stats import (
 )
 from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
-from app.nats.node_rpc import node_nats_client
+from app.nats.node_rpc import NodeWorkerUnavailableError, node_nats_client, node_sync_subject
 from app.node import UserSyncPreemptedError, node_manager
 from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
@@ -877,8 +878,13 @@ class NodeOperation(BaseOperation):
             nodes (list[Node]): List of nodes to connect.
             force_start: Push a new Start RPC (admin restart / core apply).
             stop_first: With force_start, stop each core before Start.
+
+        Runs after a change that is already saved, so a missing node worker is only logged.
         """
-        await self._connect_bulk_impl(db, nodes, force_start=force_start, stop_first=stop_first)
+        try:
+            await self._connect_bulk_impl(db, nodes, force_start=force_start, stop_first=stop_first)
+        except NodeWorkerUnavailableError as exc:
+            logger.warning(f"Nodes were not started: {exc}")
 
     async def connect_single_node(
         self, db: AsyncSession, node_id: int, *, force_start: bool = False, health_check: bool = False
@@ -912,13 +918,29 @@ class NodeOperation(BaseOperation):
         logger.info(f'Node "{node_id}" disconnected')
 
     async def restart_node(self, db: AsyncSession, node_id: int, admin: AdminDetails) -> None:
-        await self.connect_single_node(db, node_id, force_start=True)
+        try:
+            await self.connect_single_node(db, node_id, force_start=True)
+        except NodeWorkerUnavailableError as exc:
+            await self.handle_rpc_error(exc)
         logger.info(f'Node "{node_id}" restarted by admin "{admin.username}"')
 
     async def restart_all_node(
-        self, db: AsyncSession, admin: AdminDetails, core_id: int | None = None, *, stop_first: bool = True
+        self,
+        db: AsyncSession,
+        admin: AdminDetails,
+        core_id: int | None = None,
+        *,
+        stop_first: bool = True,
+        after_save: bool = False,
     ) -> None:
-        await self._restart_all_impl(db, admin, core_id, stop_first=stop_first)
+        """Restart nodes. ``after_save``: the change behind it is committed, so a missing node worker is only logged."""
+        try:
+            await self._restart_all_impl(db, admin, core_id, stop_first=stop_first)
+        except NodeWorkerUnavailableError as exc:
+            if not after_save:
+                await self.handle_rpc_error(exc)
+            logger.warning(f'Nodes were not restarted after a change by admin "{admin.username}": {exc}')
+            return
         logger.info(f'All nodes restarted by admin "{admin.username}"')
 
     async def get_usage(
@@ -1212,7 +1234,7 @@ class NodeOperation(BaseOperation):
     ) -> None:
         if not nodes:
             return
-        await node_nats_client.publish(
+        await self._send_node_command(
             "connect_nodes_bulk",
             {"node_ids": [node.id for node in nodes], "force_start": force_start, "stop_first": stop_first},
         )
@@ -1305,8 +1327,21 @@ class NodeOperation(BaseOperation):
         if await self._connect_single_node_local(db, node_id, force_start=force_start):
             await publish_node_sync("connect", node_id)
 
+    async def _send_node_command(self, action: str, payload: dict) -> None:
+        """Send a start to the node worker.
+
+        Raises when nobody received a restart; the callers decide whether that fails their request. Any other start
+        is only logged: a node worker connects every node when it starts.
+        """
+        try:
+            await node_nats_client.send(action, payload)
+        except NodeWorkerUnavailableError as exc:
+            if payload.get("force_start"):
+                raise
+            logger.warning(f"Node command {action} was not received: {exc}")
+
     async def _connect_single_node_remote(self, db: AsyncSession, node_id: int, *, force_start: bool = False) -> None:
-        await node_nats_client.publish("connect_node", {"node_id": node_id, "force_start": force_start})
+        await self._send_node_command("connect_node", {"node_id": node_id, "force_start": force_start})
 
     async def _disconnect_single_node_local(self, node_id: int) -> None:
         await node_manager.remove_node(node_id)
@@ -1336,7 +1371,7 @@ class NodeOperation(BaseOperation):
     async def _restart_all_nodes_remote(
         self, db: AsyncSession, admin: AdminDetails, core_id: int | None, *, stop_first: bool = True
     ) -> None:
-        await node_nats_client.publish(
+        await self._send_node_command(
             "connect_nodes_bulk", {"core_id": core_id, "force_start": True, "stop_first": stop_first}
         )
 
@@ -1597,10 +1632,23 @@ class NodeOperation(BaseOperation):
         return NodeResponse.model_validate(db_node)
 
     async def _sync_node_users_remote(self, db: AsyncSession, node_id: int, flush_users: bool) -> NodeResponse:
-        await node_nats_client.publish(
-            "sync_node_users",
-            {"node_id": node_id, "flush_users": flush_users},
-        )
+        await self.get_validated_node(db, node_id)
+        await NodeOperation._release_read_session(db)
+        try:
+            await node_nats_client.request(
+                "sync_node_users",
+                {"node_id": node_id, "flush_users": flush_users},
+                timeout=_MAINTENANCE_RPC_TIMEOUT,
+                subject=node_sync_subject(),
+            )
+        except RuntimeError as exc:
+            await self.handle_rpc_error(exc)
+        except nats.errors.NoRespondersError:
+            await self.raise_error(
+                message="No node worker of this version is running, the users were not synced", code=503
+            )
+        except TimeoutError:
+            await self.raise_error(message="The node worker is still syncing the users, check the node", code=504)
         return NodeResponse.model_validate(await self.get_validated_node(db, node_id))
 
     @staticmethod
@@ -1844,7 +1892,10 @@ class NodeOperation(BaseOperation):
         response = self._build_bulk_action_response(db_nodes)
         await NodeOperation._release_read_session(db)
 
-        await self.connect_nodes_bulk(None, db_nodes, force_start=True)
+        try:
+            await self._connect_bulk_impl(None, db_nodes, force_start=True)
+        except NodeWorkerUnavailableError as exc:
+            await self.handle_rpc_error(exc)
 
         for node_name in response.nodes:
             logger.info(f'Node "{node_name}" restarted by admin "{admin.username}"')

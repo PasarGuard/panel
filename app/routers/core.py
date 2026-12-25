@@ -114,7 +114,9 @@ async def modify_core_config(
     if restart_nodes:
         # Nodes apply routing and outbound edits to the running Xray, so only
         # other edits need the Stop that forces a restart.
-        await node_operator.restart_all_node(db=db, core_id=core_id, admin=admin, stop_first=not result.live_on_nodes)
+        await node_operator.restart_all_node(
+            db=db, core_id=core_id, admin=admin, stop_first=not result.live_on_nodes, after_save=True
+        )
 
     return result.core
 

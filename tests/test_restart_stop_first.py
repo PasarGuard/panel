@@ -40,9 +40,9 @@ async def test_local_restart_all_passes_stop_first(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_remote_restart_all_sends_stop_first(monkeypatch: pytest.MonkeyPatch):
     publish = AsyncMock()
-    monkeypatch.setattr(node_operation_module.node_nats_client, "publish", publish)
+    monkeypatch.setattr(node_operation_module.node_nats_client, "send", publish)
 
-    await NodeOperation._restart_all_nodes_remote(object(), None, None, 3, stop_first=False)
+    await NodeOperation._restart_all_nodes_remote(bare_operation(), None, None, 3, stop_first=False)
 
     publish.assert_awaited_once_with("connect_nodes_bulk", {"core_id": 3, "force_start": True, "stop_first": False})
 
@@ -71,10 +71,10 @@ async def test_sync_bulk_connect_passes_stop_first(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_remote_bulk_connect_sends_stop_first(monkeypatch: pytest.MonkeyPatch):
     publish = AsyncMock()
-    monkeypatch.setattr(node_operation_module.node_nats_client, "publish", publish)
+    monkeypatch.setattr(node_operation_module.node_nats_client, "send", publish)
 
     await NodeOperation._connect_nodes_bulk_remote(
-        object(), None, [SimpleNamespace(id=4)], force_start=True, stop_first=False
+        bare_operation(), None, [SimpleNamespace(id=4)], force_start=True, stop_first=False
     )
 
     publish.assert_awaited_once_with("connect_nodes_bulk", {"node_ids": [4], "force_start": True, "stop_first": False})
