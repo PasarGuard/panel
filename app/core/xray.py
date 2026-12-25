@@ -332,7 +332,7 @@ class XRayConfig(dict):
         if isinstance(path, str) or isinstance(host, str):
             raise TypeError(
                 f"Settings of {inbound_tag} for path and host must be list, not str\n"
-                "https://xtls.github.io/config/transports/tcp.html#httpheaderobject"
+                "https://xtls.github.io/en/config/transports/raw.html#httpheaderobject"
             )
 
         if path and isinstance(path, list):
@@ -351,7 +351,7 @@ class XRayConfig(dict):
         if isinstance(path, list) or isinstance(host, list):
             raise TypeError(
                 "Settings for path and host must be str, not list\n"
-                "https://xtls.github.io/config/transports/websocket.html#websocketobject"
+                "https://xtls.github.io/en/config/transports/websocket.html#websocketobject"
             )
 
         if isinstance(path, str):
