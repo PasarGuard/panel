@@ -315,3 +315,15 @@ async def test_no_second_task_while_one_runs(stand, monkeypatch):
     release.set()
     await task
     await stand.refresh.stop()
+
+
+@pytest.mark.parametrize("with_config", [True, False])
+async def test_nothing_is_sent_when_another_worker_changed_the_core_meanwhile(monkeypatch, with_config):
+    db_node, node, _ = _running_node(monkeypatch)
+    # This worker has not heard of it yet: its copy of the node and the connection still name the old core
+    changed = SimpleNamespace(**{**vars(db_node), "core_config_id": 2})
+    monkeypatch.setattr(node_operation, "get_node_by_id", AsyncMock(return_value=changed))
+    with pytest.raises(UserSyncPreemptedError):
+        await NodeOperation.refresh_running_core(db_node, node, with_config=with_config)
+    node.start.assert_not_awaited()
+    node.sync_users.assert_not_awaited()

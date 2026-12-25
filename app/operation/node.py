@@ -581,8 +581,16 @@ class NodeOperation(BaseOperation):
         if backend_type is None or not callable(users):
             return True
 
+        async def current_users() -> list:
+            # Read inside the fence: another worker may have given the node another core and finished its Start
+            async with GetDB() as db:
+                current = await get_node_by_id(db, db_node.id, load_usage_logs=False)
+            if current is None or (current.core_config_id or 1) != core_id:
+                raise UserSyncPreemptedError("the node got another core")
+            return await users()
+
         if not with_config:
-            return await node_manager.sync_full(db_node.id, users, expected=pg_node) is not None
+            return await node_manager.sync_full(db_node.id, current_users, expected=pg_node) is not None
 
         async def start(snapshot: list) -> None:
             start_kwargs = {"exclude_inbounds": core.exclude_inbound_tags} if core.type == CoreType.xray else {}
@@ -605,7 +613,7 @@ class NodeOperation(BaseOperation):
         NodeOperation._in_flight_connects.add(db_node.id)
         try:
             # Through the node manager, so that disabling or removing the node cancels it
-            return await node_manager.sync_full(db_node.id, users, expected=pg_node, send=start) is not None
+            return await node_manager.sync_full(db_node.id, current_users, expected=pg_node, send=start) is not None
         except NodeAPIError as exc:
             if exc.code == -1:
                 # The node carries on after a client timeout; keep the attachment.
