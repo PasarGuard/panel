@@ -27,7 +27,7 @@ def _rate_to_mbps(rate: str | float | None) -> int | None:
     elif match[3] or value >= 65535:
         # Xray reads a number without a unit as bits per second and refuses small ones, so a small one is meant as Mbps.
         value /= 1_000_000
-    return max(1, round(value)) if value else None
+    return round(min(max(value, 1), 2**31 - 1)) if value else None
 
 
 def _port_ranges(ports: str | int | list) -> list[str]:

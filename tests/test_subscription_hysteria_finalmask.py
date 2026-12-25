@@ -244,6 +244,7 @@ async def test_singbox_hop_interval_is_one_duration(hysteria_inbound, interval, 
         ("500kb", 1),
         ("20000000", 20),  # Xray reads a number without a unit as bits per second
         ("1000 bps", 1),
+        ("9" * 400, 2**31 - 1),  # too large for a float
         (100, 100),
         ("0", None),
         (None, None),
