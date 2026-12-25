@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from PasarGuardNodeBridge import NodeAPIError
+
 from app.db import GetDB
 from app.db.crud.node import get_node_by_id, get_nodes
 from app.db.models import NodeStatus
@@ -87,12 +89,19 @@ async def resync_nodes() -> None:
         db_nodes, _ = await get_nodes(db=db, query=NodeListQuery(status=ACTIVE_NODE_STATUSES), load_usage_logs=False)
     active = {db_node.id for db_node in db_nodes}
 
+    failed = []
     for node_id in attached - active:
         try:
+            # Read again: a node enabled since the list was read must keep its attachment
+            async with GetDB() as db:
+                db_node = await get_node_by_id(db, node_id, load_usage_logs=False)
+            if db_node is not None and db_node.status in ACTIVE_NODE_STATUSES:
+                continue
             # Same as a missed "remove"/"disconnect": the originator already stopped the node
             await node_manager.remove_node(node_id, remote_stop=False)
         except Exception:
             logger.exception("Node resync failed to drop node_id=%s", node_id)
+            failed.append(node_id)
     for node_id in active:
         try:
             if node_id in attached:
@@ -105,8 +114,14 @@ async def resync_nodes() -> None:
                 await node_manager.update_node(db_node)
             else:
                 await handle_node_message({"action": "connect", "node_id": node_id})
+        except NodeAPIError as exc:
+            # The node itself or its settings: the health check and the next edit deal with it, a retry would not help
+            logger.warning("Node resync failed for node_id=%s: %s", node_id, exc)
         except Exception:
             logger.exception("Node resync failed for node_id=%s", node_id)
+            failed.append(node_id)
+    if failed:
+        raise RuntimeError(f"nodes not synced: {failed}")
 
 
 def register_node_sync_handler() -> None:

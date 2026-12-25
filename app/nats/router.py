@@ -18,6 +18,10 @@ def _router_enabled() -> bool:
     return nats_settings.enabled and multi_worker
 
 
+class SnapshotNotWritten(Exception):
+    """A resync updated this worker, but the KV snapshot that starting workers load may still be old."""
+
+
 class NatsMessageRouter:
     """Global NATS message router that routes messages to topic-specific handlers."""
 
@@ -88,16 +92,23 @@ class NatsMessageRouter:
 
     async def _resync(self, topics: set[MessageTopic], previously_failed: set[MessageTopic]) -> set[MessageTopic]:
         failed: set[MessageTopic] = set()
+        cores_stale = False
         # MessageTopic order: cores before hosts, which are prepared from core inbounds
         for topic in MessageTopic:
             handler = self._resync_handlers.get(topic)
             if handler is None or topic not in topics:
+                continue
+            if cores_stale and topic in (MessageTopic.HOST, MessageTopic.NODE):
+                # Both are built from the cores: with old ones hosts go missing and a node can start on the wrong core
+                failed.add(topic)
                 continue
             try:
                 async with self._dispatch_lock(topic):
                     await handler()
             except Exception as exc:
                 failed.add(topic)
+                if topic is MessageTopic.CORE and not isinstance(exc, SnapshotNotWritten):
+                    cores_stale = True
                 if topic in previously_failed:
                     logger.warning(f"Resync for topic {topic.value} still failing, retrying later: {exc!r}")
                 else:

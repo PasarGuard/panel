@@ -5,6 +5,7 @@ from copy import deepcopy
 import nats
 from aiocache import cached
 from nats.js.client import JetStreamContext
+from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +37,7 @@ from app.nats import is_multi_worker, is_nats_enabled
 from app.nats.client import setup_nats_kv
 from app.nats.kv_cas import is_kv_miss
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from app.subscription.base import normalize_and_remove_none_values
 from app.subscription.config_cache import clear_sub_config_cache
 from app.utils.logger import get_logger
@@ -702,9 +703,11 @@ class HostManager:
             else:
                 await self._kv.update(self.STATE_CACHE_KEY, self._serialize_state(state), last=revision)
             return True
-        except nats.errors.Error as exc:
+        except KeyWrongLastSequenceError as exc:
             self._logger.debug(f"Host state snapshot changed meanwhile, not overwriting it: {exc!r}")
             return False
+        except Exception as exc:
+            raise SnapshotNotWritten("host snapshot") from exc
 
     async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
@@ -817,7 +820,11 @@ class HostManager:
                 continue
             # A snapshot write made during the outage may be lost too; a starting worker loads it.
             # Not written over a newer snapshot, which may hold a change this read missed.
-            if revision is None or await self._persist_state_if_unchanged(hosts, revision):
+            if revision is None:
+                if self._kv:
+                    raise SnapshotNotWritten("host snapshot revision is unreadable")
+                return
+            if await self._persist_state_if_unchanged(hosts, revision):
                 return
         self._logger.warning("Hosts kept changing while they were reloaded, the KV snapshot was left as is")
 

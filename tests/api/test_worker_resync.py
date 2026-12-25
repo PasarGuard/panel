@@ -9,12 +9,12 @@ from fastapi import status
 
 from app.core import hosts as hosts_module
 from app.core.hosts import HostManager, host_manager
-from app.core.manager import core_manager
+from app.core.manager import CoreManager, core_manager
 from app.db.models import CoreConfig, Node, NodeStatus, ProxyHost
 from app.models.host import BaseHost
 from app.nats.kv_cas import MemoryCasKv
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from tests.api import GetTestDB, client
 from tests.api.helpers import auth_headers, create_core, delete_core, get_inbounds, unique_name
 from tests.api.sample_data import XRAY_CONFIG
@@ -185,6 +185,43 @@ def test_reconnect_writes_the_kv_snapshot_when_nothing_changed_meanwhile(access_
         delete_core(access_token, core["id"])
 
 
+class _BrokenKv(_SnapshotKv):
+    def __init__(self, broken: str):
+        super().__init__()
+        setattr(self, broken, self._fail)
+
+    async def _fail(self, *args, **kwargs):
+        raise TimeoutError("no answer")
+
+
+@pytest.mark.parametrize("broken", ["get", "create"])
+def test_unwritten_host_snapshot_is_reported_after_the_hosts_are_applied(access_token, fast_router, broken):
+    core = create_core(access_token)
+    (host_id,) = _create_hosts(access_token, get_inbounds(access_token)[0], "snapshot")
+    worker = HostManager()
+    worker._kv = _BrokenKv(broken)
+    try:
+        with pytest.raises(SnapshotNotWritten):
+            asyncio.run(worker.resync_from_db())
+        assert _host(worker, host_id) is not None
+    finally:
+        client.delete(f"/api/host/{host_id}", headers=auth_headers(access_token))
+        delete_core(access_token, core["id"])
+
+
+def test_unwritten_core_snapshot_is_reported_after_the_cores_are_applied(access_token, monkeypatch):
+    core = create_core(access_token)
+    worker = CoreManager()
+    worker._kv = _BrokenKv("put")
+    monkeypatch.setattr("app.core.manager.GetDB", GetTestDB)
+    try:
+        with pytest.raises(SnapshotNotWritten):
+            asyncio.run(worker.resync_from_db())
+        assert core["id"] in worker._cores
+    finally:
+        delete_core(access_token, core["id"])
+
+
 def test_reconnect_reloads_cores_from_the_database(access_token, fast_router, monkeypatch):
     core = create_core(access_token)
     added_tag = unique_name("added")
@@ -321,6 +358,29 @@ async def test_node_changed_on_this_worker_during_the_resync_is_left_alone(monke
     assert not [c for c in attached.connected if c[1] in ids]
 
 
+async def test_node_enabled_after_the_list_was_read_keeps_its_attachment(monkeypatch, fast_router):
+    from app.node import manager_sync
+
+    (enabled_here,) = await _add_nodes(NodeStatus.disabled)
+    # A missed "disconnect" left it attached; it is enabled again right after the list is read
+    attached = _Attached(monkeypatch, manager_sync, [enabled_here])
+    real_get_nodes = manager_sync.get_nodes
+
+    async def _get_nodes(**kwargs):
+        result = await real_get_nodes(**kwargs)
+        await _set_node_status(enabled_here, NodeStatus.connecting)
+        return result
+
+    monkeypatch.setattr(manager_sync, "GetDB", GetTestDB)
+    monkeypatch.setattr(manager_sync, "get_nodes", _get_nodes)
+    try:
+        await manager_sync.resync_nodes()
+    finally:
+        await _drop_nodes([enabled_here])
+
+    assert enabled_here in attached.nodes
+
+
 async def test_one_failing_node_does_not_stop_the_rest(monkeypatch, fast_router):
     from app.node import manager_sync
 
@@ -336,7 +396,9 @@ async def test_one_failing_node_does_not_stop_the_rest(monkeypatch, fast_router)
     monkeypatch.setattr(manager_sync, "GetDB", GetTestDB)
     manager_sync.register_node_sync_handler()
     try:
-        await manager_sync.resync_nodes()
+        # Reported, so that the router retries it
+        with pytest.raises(RuntimeError, match="-1"):
+            await manager_sync.resync_nodes()
     finally:
         await _drop_nodes([added])
 

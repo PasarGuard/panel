@@ -6,7 +6,7 @@ import logging
 import pytest
 
 from app.nats.message import MessageTopic, NatsMessage
-from app.nats.router import NatsMessageRouter
+from app.nats.router import NatsMessageRouter, SnapshotNotWritten
 
 
 def _router(monkeypatch: pytest.MonkeyPatch) -> NatsMessageRouter:
@@ -140,7 +140,7 @@ async def test_hosts_are_reloaded_again_when_cores_failed(monkeypatch):
     await _settle(router)
 
     # Hosts are prepared from core inbounds, so they follow a late core reload
-    assert calls == [MessageTopic.CORE, MessageTopic.HOST, MessageTopic.CORE, MessageTopic.HOST]
+    assert calls == [MessageTopic.CORE, MessageTopic.CORE, MessageTopic.HOST]
 
 
 class _FakeMsg:
@@ -262,3 +262,32 @@ async def test_resync_holds_only_messages_of_the_same_state(monkeypatch, resynce
     finally:
         listener.cancel()
         await asyncio.gather(listener, return_exceptions=True)
+
+
+@pytest.mark.parametrize("cores_reloaded", [False, True])
+async def test_hosts_and_nodes_wait_for_a_core_reload_that_failed(monkeypatch, cores_reloaded):
+    router = _router(monkeypatch)
+    calls = []
+
+    async def _cores():
+        calls.append(MessageTopic.CORE)
+        if calls.count(MessageTopic.CORE) == 1:
+            # Only the KV snapshot is old when the cores themselves were reloaded
+            raise SnapshotNotWritten("core snapshot") if cores_reloaded else RuntimeError("database is down")
+
+    def _follower(topic):
+        async def _resync():
+            calls.append(topic)
+
+        return _resync
+
+    router.register_resync_handler(MessageTopic.CORE, _cores)
+    for topic in (MessageTopic.HOST, MessageTopic.NODE):
+        router.register_resync_handler(topic, _follower(topic))
+
+    await router._on_reconnected()
+    await _settle(router)
+
+    first_round = [MessageTopic.HOST, MessageTopic.NODE] if cores_reloaded else []
+    last_round = [MessageTopic.HOST] if cores_reloaded else [MessageTopic.HOST, MessageTopic.NODE]
+    assert calls == [MessageTopic.CORE, *first_round, MessageTopic.CORE, *last_round]
