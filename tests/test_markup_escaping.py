@@ -40,6 +40,37 @@ def test_subscription_page_escapes_links():
     assert 'onclick="copyLink(this.dataset.link, this)"' in html
 
 
+TELEGRAM_LINK = "tg://proxy?server=mtp.example.net&port=8443&secret=dd00112233445566778899aabbccddeeff"
+
+
+def test_subscription_page_offers_open_in_telegram_only_for_telegram_proxy_links():
+    html = _render_subscription_page(
+        links=[
+            TELEGRAM_LINK,
+            "vless://id@host:443#tg://proxy?server=x",
+            "tg://resolve?domain=telegram",
+            "https://t.me/proxy?server=mtp.example.net&port=8443&secret=dd00",
+        ]
+    )
+
+    assert html.count('class="open-button"') == 1
+    escaped = TELEGRAM_LINK.replace("&", "&amp;")
+    assert f'<a class="open-button" href="{escaped}">Open in Telegram</a>' in html
+    assert f'value="{escaped}"' in html
+
+
+def test_subscription_page_escapes_telegram_link_in_input_and_anchor():
+    # Host addresses are validated, but a row saved before that check or a variable could still carry markup.
+    link = 'tg://proxy?server=a"><script>alert(1)</script>&port=443&secret=dd00112233445566778899aabbccddeeff'
+    html = _render_subscription_page(links=[link])
+
+    assert "<script>alert(1)" not in html
+    assert '"><script>' not in html
+    escaped = "tg://proxy?server=a&#34;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&amp;port=443&amp;secret=dd0011"
+    assert f'<input type="text" class="link-input" value="{escaped}' in html
+    assert f'<a class="open-button" href="{escaped}' in html
+
+
 def test_subscription_page_escapes_announce_but_keeps_line_breaks():
     html = _render_subscription_page(announce="first line\n<script>alert(1)</script>")
 
@@ -96,9 +127,13 @@ def test_admin_sub_domain_allows_url_prefixes(sub_domain):
 
 def _notification_user(group_names: list[str]):
     return SimpleNamespace(
+        id=1,
         username="notify_user",
+        status=UserStatus.active,
+        used_traffic=0,
         admin=None,
         data_limit=0,
+        note=None,
         expire=None,
         data_limit_reset_strategy=DataLimitResetStrategy.no_reset,
         group_names=group_names,
@@ -164,7 +199,9 @@ def _raw_markup(text: str) -> list[str]:
     return re.findall(r"<.{0,12}", text) + re.findall(r"&(?![a-zA-Z]+;|#\d+;|#x[0-9a-fA-F]+;)", text)
 
 
-def _capture_telegram(monkeypatch, module) -> list[str]:
+def _capture_telegram(monkeypatch) -> list[str]:
+    from app.notification.telegram import utils
+
     sent: list[str] = []
 
     async def fake_send(data, chat_id=None, topic_id=None):
@@ -173,16 +210,16 @@ def _capture_telegram(monkeypatch, module) -> list[str]:
     async def fake_settings():
         return SimpleNamespace(notify_telegram=True)
 
-    monkeypatch.setattr(module, "send_telegram_message", fake_send)
-    monkeypatch.setattr(module, "notification_settings", fake_settings)
-    monkeypatch.setattr(module, "get_telegram_channel", lambda settings, entity: (1, None))
+    monkeypatch.setattr(utils, "send_telegram_message", fake_send)
+    monkeypatch.setattr(utils, "notification_settings", fake_settings)
+    monkeypatch.setattr(utils, "get_telegram_channel", lambda settings, entity: (1, None))
     return sent
 
 
 async def test_telegram_group_messages_escape_fallback_inbound_tags(monkeypatch):
     from app.notification.telegram import group as telegram_group
 
-    sent = _capture_telegram(monkeypatch, telegram_group)
+    sent = _capture_telegram(monkeypatch)
     # XRayConfig names fallback inbounds "<inbound><=><fallback>".
     group = GroupResponse(id=1, name="all", inbound_tags=["VLESS TCP", "VLESS TCP<=>VLESS WS"])
     await telegram_group.create_group(group, "owner")
@@ -197,7 +234,7 @@ async def test_telegram_group_messages_escape_fallback_inbound_tags(monkeypatch)
 async def test_telegram_admin_messages_escape_role_name_and_client_ip(monkeypatch):
     from app.notification.telegram import admin as telegram_admin
 
-    sent = _capture_telegram(monkeypatch, telegram_admin)
+    sent = _capture_telegram(monkeypatch)
     admin = SimpleNamespace(
         username="reseller", role=SimpleNamespace(name="<b>Resellers & co"), status=AdminStatus.active, used_traffic=0
     )
@@ -215,7 +252,7 @@ async def test_telegram_admin_messages_escape_role_name_and_client_ip(monkeypatc
 async def test_telegram_node_messages_escape_reported_values(monkeypatch):
     from app.notification.telegram import node as telegram_node
 
-    sent = _capture_telegram(monkeypatch, telegram_node)
+    sent = _capture_telegram(monkeypatch)
     reported = NodeNotification(id=1, name="node", node_version="1.0 <beta>", xray_version="26 & up")
     await telegram_node.connect_node(reported)
     await telegram_node.recovered_node(reported)
@@ -271,7 +308,7 @@ def test_bot_client_user_details_escape_subscription_url():
 async def test_telegram_group_messages_accept_a_group_without_inbound_tags(monkeypatch):
     from app.notification.telegram import group as telegram_group
 
-    sent = _capture_telegram(monkeypatch, telegram_group)
+    sent = _capture_telegram(monkeypatch)
     group = GroupResponse(id=2, name="empty", inbound_tags=None)
     await telegram_group.create_group(group, "owner")
     await telegram_group.modify_group(group, "owner")

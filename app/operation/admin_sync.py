@@ -4,7 +4,12 @@ from collections.abc import Sequence
 from app.db import AsyncSession, GetDB
 from app.db.crud.admin import get_active_to_limited_admins, update_admin_status
 from app.db.crud.admin_role import get_role
-from app.db.crud.user import get_admin_users_for_node_sync, get_role_users_for_node_sync
+from app.db.crud.user import (
+    MovedUsers,
+    get_admin_users_for_node_sync,
+    get_role_users_for_node_sync,
+    get_users_for_node_sync_by_ids,
+)
 from app.db.models import Admin, AdminRole, AdminStatus, UserStatus
 from app.node.sync import remove_users as sync_remove_users, sync_users
 from app.utils.logger import get_logger
@@ -57,6 +62,56 @@ async def sync_admin_users_for_block_transition(
         await sync_users(users)
 
     return len(users)
+
+
+async def sync_users_for_owner_change(
+    db: AsyncSession,
+    user_ids: Sequence[int],
+    was_blocked: bool,
+    is_blocked: bool,
+) -> int:
+    """Dispatch removals or restorations for users whose new owner blocks node access differently."""
+    if was_blocked == is_blocked or not user_ids:
+        return 0
+
+    if is_blocked:
+        users = await get_users_for_node_sync_by_ids(db, user_ids, statuses=[UserStatus.active, UserStatus.on_hold])
+        await sync_remove_users(users)
+    else:
+        users = await get_users_for_node_sync_by_ids(db, user_ids)
+        await sync_users(users)
+    return len(users)
+
+
+async def limit_admin_if_exceeded(db: AsyncSession, admin: Admin) -> bool:
+    """Flip an active admin to limited right away when its usage reached its data limit."""
+    if admin.status != AdminStatus.active or not admin.data_limit or admin.used_traffic < admin.data_limit:
+        return False
+    await update_admin_status(db, admin, AdminStatus.limited)
+    logger.info(f'Admin "{admin.username}" status changed to limited')
+    return True
+
+
+async def sync_moved_users(
+    db: AsyncSession, target: Admin, moved: MovedUsers, blocked_before: dict[int | None, bool]
+) -> None:
+    """Bring nodes in line after users moved to ``target``. Call it once the move is committed.
+
+    ``blocked_before`` says for each admin whether its status and role policy kept its users off the nodes; users
+    without an admin were served.
+    """
+    await sync_remove_users(moved.disabled)
+    await db.refresh(target)
+    await limit_admin_if_exceeded(db, target)
+    is_blocked = await admin_users_sync_blocked(target)
+
+    was_blocked = blocked_before.get(target.id, False)
+    if is_blocked != was_blocked:
+        # The target crossed its limit: its policy now applies to all of its users, the moved ones included.
+        await sync_admin_users_for_block_transition(db, target, was_blocked)
+        return
+    for owner_id, user_ids in moved.ids_by_owner.items():
+        await sync_users_for_owner_change(db, user_ids, blocked_before.get(owner_id, False), is_blocked)
 
 
 async def sync_role_users_for_block_transition(

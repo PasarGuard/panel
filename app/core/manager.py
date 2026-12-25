@@ -10,6 +10,7 @@ from nats.js.kv import KeyValue
 
 from app import on_shutdown, on_startup
 from app.core.abstract_core import AbstractCore
+from app.core.mtproto import MtprotoConfig
 from app.core.wireguard import WireGuardConfig
 from app.core.xray import XRayConfig
 from app.db import GetDB
@@ -20,16 +21,18 @@ from app.nats import is_multi_worker, is_nats_enabled
 from app.nats.client import setup_nats_kv
 from app.nats.kv_cas import is_kv_miss
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from app.utils.logger import get_logger
 
 
 class CoreManager:
-    STATE_CACHE_KEY = "state"
+    # Rebuild inbound metadata for legacy Shadowsocks inbounds.
+    STATE_CACHE_KEY = "state_v3"
     KV_BUCKET_NAME = "core_manager_state"
     CORE_CLASSES: ClassVar[dict] = {
         CoreType.xray: XRayConfig,
         CoreType.wg: WireGuardConfig,
+        CoreType.mtproto: MtprotoConfig,
     }
 
     def __init__(self):
@@ -58,15 +61,21 @@ class CoreManager:
                 "inbounds_by_tag": dict(self._inbounds_by_tag),
             }
 
-    async def _persist_state(self):
+    async def _persist_state(self) -> bool:
+        """Write the KV snapshot; False when that failed."""
         if not self._kv:
-            return
+            return True
         state = await self._snapshot_state()
         try:
             state_bytes = json.dumps(state).encode("utf-8")
+            # Force older versions to load from the database after a rollback.
+            await self._kv.delete("state")
+            await self._kv.delete("state_v2")
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
         except Exception as exc:
             self._logger.warning(f"Failed to persist core state to NATS KV: {exc}")
+            return False
+        return True
 
     async def _load_state_from_cache(self) -> bool:
         if not self._kv:
@@ -197,6 +206,7 @@ class CoreManager:
     async def initialize(self, db):
         # Register handler with global router
         router.register_handler(MessageTopic.CORE, self._handle_core_message)
+        router.register_resync_handler(MessageTopic.CORE, self.resync_from_db)
 
         # Initialize NATS if enabled
         if self._nats_enabled:
@@ -206,6 +216,16 @@ class CoreManager:
         if cached_loaded:
             return
 
+        await self._replace_cores(await self._read_cores(db))
+
+    async def resync_from_db(self):
+        """Replace every core with the database state, without broadcasting it."""
+        async with GetDB() as db:
+            cores = await self._read_cores(db)
+        if not await self._replace_cores(cores):
+            raise SnapshotNotWritten("core snapshot")
+
+    async def _read_cores(self, db) -> dict[int, AbstractCore]:
         core_configs, _ = await get_core_configs(db, CoreListQuery())
         cores: dict[int, AbstractCore] = {}
         for config in core_configs:
@@ -227,12 +247,14 @@ class CoreManager:
                 )
                 continue
             cores[config.id] = core_config
+        return cores
 
+    async def _replace_cores(self, cores: dict[int, AbstractCore]) -> bool:
         async with self._lock:
             self._cores = cores
 
         await self.update_inbounds()
-        await self._persist_state()
+        return await self._persist_state()
 
     @staticmethod
     def _build_inbound_index(cores: dict[int, AbstractCore]) -> dict:

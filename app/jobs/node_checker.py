@@ -575,11 +575,11 @@ async def initialize_nodes():
     async with GetDB() as db:
         db_nodes, _ = await get_nodes(db=db, query=NodeListQuery(status=ACTIVE_NODE_STATUSES), load_usage_logs=False)
 
-        if not db_nodes:
-            logger.warning("Attention: You have no node, you need to have at least one node")
-        else:
-            await node_operator.connect_nodes_bulk(db, db_nodes)
-            startup_log("All nodes' cores have been started.")
+    if not db_nodes:
+        logger.warning("Attention: You have no node, you need to have at least one node")
+    else:
+        await node_operator.connect_nodes_bulk(None, db_nodes)
+        startup_log("All nodes' cores have been started.")
 
     set_on_leadership_lost(_reset_health_streaks)
 

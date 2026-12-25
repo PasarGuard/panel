@@ -43,7 +43,11 @@ if (
     os.environ["SQLALCHEMY_DATABASE_URL"] = _worker_database_url
 
 # Override settings for tests
+from app.models import admin as admin_models
 from config import auth_settings, runtime_settings, server_settings
+
+# bcrypt's lowest cost: the real one takes a few hundred ms for every admin the tests create or log in.
+admin_models.BCRYPT_ROUNDS = 4
 
 runtime_settings.testing = True
 runtime_settings.debug = True

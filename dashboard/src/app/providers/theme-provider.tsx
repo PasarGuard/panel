@@ -102,11 +102,6 @@ export function parseRadius(value: string | null, fallback: Radius = '0.5rem'): 
   return `${amount}rem`
 }
 
-export function formatRadius(value: number): Radius {
-  const amount = Math.round(Math.min(RADIUS_MAX, Math.max(RADIUS_MIN, value)) * 100) / 100
-  return amount === 0 ? '0' : `${amount}rem`
-}
-
 export function ThemeProvider({
   children,
   defaultTheme = 'system',
