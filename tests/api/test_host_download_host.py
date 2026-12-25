@@ -12,7 +12,17 @@ from app.core.hosts import host_manager
 from app.db.crud.host import get_hosts
 from app.subscription import config_cache
 from tests.api import GetTestDB, client
-from tests.api.helpers import auth_headers, create_group, create_user, delete_group, delete_user, unique_name
+from tests.api.helpers import (
+    auth_headers,
+    create_core,
+    create_group,
+    create_user,
+    delete_core,
+    delete_group,
+    delete_user,
+    get_inbounds,
+    unique_name,
+)
 
 
 def _xhttp_inbound(tag: str, port: int, path: str) -> dict:
@@ -278,3 +288,22 @@ def test_host_snapshot_written_before_the_download_host_checks_is_not_loaded():
 
     manager._kv = _FakeKV({hosts_module.HostManager.STATE_CACHE_KEY: b"{}"})
     assert asyncio.run(manager._load_state_from_cache()) is True
+
+
+def test_repeated_disable_repairs_the_served_hosts(access_token):
+    core = create_core(access_token)
+    headers = auth_headers(access_token)
+    body = {"remark": unique_name("again"), "address": ["a.example.com"], "priority": 1}
+    host_id = client.post(
+        "/api/host", headers=headers, json={**body, "inbound_tag": get_inbounds(access_token)[0]}
+    ).json()["id"]
+    try:
+        served = host_manager._hosts[host_id]
+        assert client.post("/api/hosts/bulk/disable", headers=headers, json={"ids": [host_id]}).status_code == 200
+        # As if the first request had failed after it changed the database
+        host_manager._hosts[host_id] = served
+        assert client.post("/api/hosts/bulk/disable", headers=headers, json={"ids": [host_id]}).status_code == 200
+        assert host_id not in host_manager._hosts
+    finally:
+        client.delete(f"/api/host/{host_id}", headers=headers)
+        delete_core(access_token, core["id"])

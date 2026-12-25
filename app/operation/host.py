@@ -306,10 +306,10 @@ class HostOperation(BaseOperation):
         for db_host in hosts_to_update:
             await db.refresh(db_host)
 
-        if hosts_to_update:
-            # Hosts that use a toggled host as their download host embed it, so rebuild them too
-            dependents = self._dependent_hosts(await get_hosts(db=db), {db_host.id for db_host in hosts_to_update})
-            await host_manager.add_hosts(db, [*hosts_to_update, *dependents])
+        # All of them, not only the changed ones: a request that failed after its commit is repaired by trying again.
+        # Hosts that use a toggled host as their download host embed it, so rebuild them too.
+        dependents = self._dependent_hosts(await get_hosts(db=db), found_ids)
+        await host_manager.add_hosts(db, [*db_hosts, *dependents])
 
         for db_host in hosts_to_update:
             host = HostResponse.from_stored(db_host)
