@@ -1,6 +1,5 @@
 import glob
-import importlib.util
-import sys
+import importlib
 from os.path import basename, dirname, join
 
 modules = glob.glob(join(dirname(__file__), "*.py"))
@@ -10,9 +9,6 @@ for file in modules:
     if name.startswith("_"):
         continue
 
-    # Load job modules under the proper package path so multiprocessing pickling works
-    module_name = f"{__name__}.{name}"
-    spec = importlib.util.spec_from_file_location(module_name, file)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    # Under the proper package path, so that multiprocessing pickling works, and only once: a job that another job
+    # imported already would get a second copy with its own state.
+    importlib.import_module(f"{__name__}.{name}")
