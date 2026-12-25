@@ -228,3 +228,12 @@ def test_shadowsocks_cipher_uses_mihomo_names(config_class, method, expected):
 
     node = config.data["proxies"][0]
     assert node["cipher"] == expected
+
+
+@pytest.mark.parametrize("config_class", CLASH_CLASSES)
+def test_http_opts_replace_request_headers_in_any_case(config_class):
+    # Mihomo sees two spellings as one header and keeps either of them
+    request = {"headers": {"user-agent": ["Fixed-UA"], "HOST": ["old.example.com"], "accept": ["*/*"]}}
+    opts = _http_opts(config_class, _tcp_http_inbound(host="cdn.example.com", request=request, random_user_agent=True))
+
+    assert opts["headers"] == {"accept": ["*/*"], "Host": ["cdn.example.com"], "User-Agent": ["UA-Test/1.0"]}

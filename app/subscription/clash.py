@@ -83,9 +83,10 @@ class ClashConfiguration(BaseSubscription):
 
         headers = {name: as_list(value) for name, value in (request.get("headers") or {}).items()}
         if host:
-            headers = {k: v for k, v in headers.items() if k not in ("Host", "host")}
+            headers = {k: v for k, v in headers.items() if k.lower() != "host"}
             headers["Host"] = [host]
         if random_user_agent:
+            headers = {k: v for k, v in headers.items() if k.lower() != "user-agent"}
             headers["User-Agent"] = [choice(self.user_agent_list)]
 
         request_path = request.get("path")
