@@ -4239,6 +4239,7 @@
     "operationSummary": "操作摘要",
     "settings": "设置",
     "targets": "目标",
+    "onOtherPages": "其他页面 {{count}} 个",
     "allTargets": "所有用户、管理员和用户组",
     "warning": "警告",
     "applyToAllWarning": "此操作将应用到系统中的所有用户、管理员和用户组。",

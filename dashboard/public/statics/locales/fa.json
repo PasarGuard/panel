@@ -4240,6 +4240,7 @@
     "operationSummary": "خلاصه عملیات",
     "settings": "تنظیمات",
     "targets": "هدف",
+    "onOtherPages": "{{count}} در صفحه‌های دیگر",
     "allTargets": "همه کاربران، مدیران و گروه‌ها",
     "warning": "هشدار",
     "applyToAllWarning": "این عملیات به همه کاربران، مدیران و گروه‌های سیستم اعمال خواهد شد.",
