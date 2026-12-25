@@ -116,7 +116,8 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId, p
   const { data: nodesResponse, isLoading: isLoadingNodes } = useGetNodes(
     {
       status: NodeStatus.connected,
-      core_id: coreId ?? undefined,
+      // Any node can run a live test; only the nodes of this core have a background result for it.
+      core_id: isLive ? undefined : (coreId ?? undefined),
       limit: 1000,
       offset: 0,
     },
@@ -132,8 +133,10 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId, p
   const nodes = useMemo(() => {
     if (!listsNodes) return []
     const list = nodesResponse?.nodes ?? []
-    return [...list].sort((a, b) => Number(a.id) - Number(b.id))
-  }, [listsNodes, nodesResponse?.nodes])
+    // The nodes that run this core come first; a node without a core runs core 1.
+    const runsOther = (node: (typeof list)[number]) => Number(coreId !== null && (node.core_config_id ?? 1) !== Number(coreId))
+    return [...list].sort((a, b) => runsOther(a) - runsOther(b) || Number(a.id) - Number(b.id))
+  }, [coreId, listsNodes, nodesResponse?.nodes])
   const mode = scope?.mode ?? 'single'
   const isSingleMode = mode === 'single'
   const outboundTag = scope?.mode === 'single' ? scope.outboundTag : ''
@@ -351,10 +354,10 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId, p
         {noConnectedNodes && (
           <Alert>
             <AlertDescription>
-              {coreId
-                ? t('coreEditor.outbound.latency.noConnectedNodesForCore', { defaultValue: 'No connected nodes are using this core.' })
-                : isLive
-                  ? t('coreEditor.outbound.latency.noConnectedNodes', { defaultValue: 'No connected nodes are available.' })
+              {isLive
+                ? t('coreEditor.outbound.latency.noConnectedNodes', { defaultValue: 'No connected nodes are available.' })
+                : coreId
+                  ? t('coreEditor.outbound.latency.noConnectedNodesForCore', { defaultValue: 'No connected nodes are using this core.' })
                   : t('coreEditor.outbound.latency.saveCoreFirst', { defaultValue: 'Save this core and connect a node to it before testing outbound latency.' })}
             </AlertDescription>
           </Alert>
