@@ -209,6 +209,21 @@ def test_unwritten_host_snapshot_is_reported_after_the_hosts_are_applied(access_
         delete_core(access_token, core["id"])
 
 
+def test_hosts_that_keep_changing_are_reloaded_later(access_token, fast_router, monkeypatch):
+    worker = HostManager()
+    worker._kv = _SnapshotKv()
+    real_read = worker._read_hosts_from_db
+
+    async def _read():
+        hosts = await real_read()
+        worker._generation += 1
+        return hosts
+
+    monkeypatch.setattr(worker, "_read_hosts_from_db", _read)
+    with pytest.raises(SnapshotNotWritten):
+        asyncio.run(worker.resync_from_db())
+
+
 def test_unwritten_core_snapshot_is_reported_after_the_cores_are_applied(access_token, monkeypatch):
     core = create_core(access_token)
     worker = CoreManager()

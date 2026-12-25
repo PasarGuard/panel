@@ -826,7 +826,7 @@ class HostManager:
                 return
             if await self._persist_state_if_unchanged(hosts, revision):
                 return
-        self._logger.warning("Hosts kept changing while they were reloaded, the KV snapshot was left as is")
+        raise SnapshotNotWritten("hosts kept changing while they were reloaded")
 
     async def setup(self, db: AsyncSession):
         # Register handler with global router
