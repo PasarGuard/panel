@@ -492,10 +492,10 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
     return getUsageTrend(
       processedChartData.map(point => ({ periodStart: String(point._period_start), usage: getTotalUsage(point) })),
       backendPeriod,
-      queryRange.startDate,
+      queryRange,
       dataUpdatedAt,
     )
-  }, [processedChartData, selectedNodeId, canReadAllUserUsage, backendPeriod, queryRange.startDate, dataUpdatedAt])
+  }, [processedChartData, selectedNodeId, canReadAllUserUsage, backendPeriod, queryRange, dataUpdatedAt])
 
   const seriesCount = allNodesSelected ? Math.max(nodeList.length, 1) : 1
   const xAxisInterval = useMemo(

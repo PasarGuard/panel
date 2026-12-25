@@ -205,10 +205,10 @@ const DataUsageChart = ({ adminUsername }: { adminUsername?: string }) => {
       getUsageTrend(
         chartData.map(point => ({ periodStart: point.period_start, usage: point.traffic })),
         activePeriod,
-        queryRange.startDate,
+        queryRange,
         dataUpdatedAt,
       ),
-    [chartData, activePeriod, queryRange.startDate, dataUpdatedAt],
+    [chartData, activePeriod, queryRange, dataUpdatedAt],
   )
 
   // Calculate total usage during period
