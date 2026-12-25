@@ -1,12 +1,24 @@
 from copy import deepcopy
 from enum import Enum
-from ipaddress import ip_network
-from typing import Any
+from ipaddress import ip_address, ip_network
+from string import Formatter
+from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_serializer,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.db.models import ProxyHostALPN, ProxyHostFingerprint, ProxyHostSecurity, UserStatus
-from app.utils.helpers import has_markup_unsafe_chars
+from app.utils.helpers import MAX_FORMAT_SPEC_NUMBER, has_oversized_format_spec
 
 from .validators import ListValidator, StringArrayValidator
 
@@ -58,15 +70,6 @@ class ECHSettings(BaseModel):
     sing_box: ClientECHSettings | None = Field(default=None)
 
 
-class XrayFragmentSettings(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    packets: str = Field(pattern=r"^(:?tlshello|[\d-]{1,16})$")
-    length: str = Field(pattern=r"^[\d-]{1,16}$")
-    interval: str = Field(pattern=r"^[\d-]{1,16}$", validation_alias=AliasChoices("interval", "delay"))
-    max_split: str | None = Field(default=None, alias="maxSplit")
-
-
 class SingBoxFragmentSettings(BaseModel):
     fragment: bool = Field(default=False)
     fragment_fallback_delay: str = Field("", pattern=r"^$|^\d+ms$")
@@ -74,22 +77,7 @@ class SingBoxFragmentSettings(BaseModel):
 
 
 class FragmentSettings(BaseModel):
-    xray: XrayFragmentSettings | None = Field(default=None)
     sing_box: SingBoxFragmentSettings | None = Field(default=None)
-
-
-class XrayNoiseSettings(BaseModel):
-    type: str = Field(pattern=r"^$|^(:?rand|str|base64|hex)$")
-    packet: str | list[int] | None = Field(default=None)
-    delay: str | int | None = Field(default=None)
-    apply_to: str = Field(default="ip", pattern=r"ip|ipv4|ipv6")
-    rand: int | str | None = Field(default=None)
-
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-
-class NoiseSettings(BaseModel):
-    xray: list[XrayNoiseSettings] | None = Field(default=None)
 
 
 class FinalMaskBaseModel(BaseModel):
@@ -131,6 +119,7 @@ class FinalMaskTcpType(str, Enum):
     fragment = "fragment"
     sudoku = "sudoku"
     xmc = "xmc"
+    proxy_protocol = "proxy-protocol"
 
 
 class FinalMaskUdpType(str, Enum):
@@ -140,6 +129,7 @@ class FinalMaskUdpType(str, Enum):
     salamander = "salamander"
     sudoku = "sudoku"
     xdns = "xdns"
+    turn = "turn"
     xicmp = "xicmp"
     realm = "realm"
     udphop = "udphop"
@@ -185,15 +175,84 @@ class FinalMaskNoiseMaskItem(FinalMaskNoiseItem):
         return self
 
 
+def _numeric_string_to_int(value: Any) -> Any:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.isdecimal():
+            return int(text)
+    return value
+
+
+def _parse_int_range(value: str, *, maximum: int) -> tuple[int, int]:
+    parts = value.split("-")
+    if len(parts) > 2 or not all(part.isdecimal() for part in parts):
+        raise ValueError(f"'{value}' is not an integer or a range like 5-10")
+    low, high = int(parts[0]), int(parts[-1])
+    if low > high:
+        raise ValueError(f"'{value}' has a lower bound above the upper bound")
+    if high > maximum:
+        raise ValueError(f"'{value}' is above the maximum of {maximum}")
+    return low, high
+
+
+class FinalMaskHeaderCustomItemBase(FinalMaskBaseModel):
+    type: str | None = Field(default=None, pattern=r"^$|^(?:array|str|base64|hex)$")
+    packet: str | list[int] | None = Field(default=None)
+    rand: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    rand_range: str | None = Field(default=None, alias="randRange", pattern=r"^\d{1,16}(-\d{1,16})?$")
+
+    @field_validator("rand", mode="before")
+    @classmethod
+    def normalize_rand(cls, value):
+        return _numeric_string_to_int(value)
+
+    @field_validator("rand_range")
+    @classmethod
+    def check_rand_range(cls, value: str | None):
+        """Xray converts both bounds of randRange to a byte."""
+        if value is not None:
+            _parse_int_range(value, maximum=255)
+        return value
+
+
+class FinalMaskUdpHeaderCustomItem(FinalMaskHeaderCustomItemBase):
+    @model_validator(mode="before")
+    @classmethod
+    def drop_delay(cls, value):
+        """Xray's UDP header-custom item has no delay field."""
+        if isinstance(value, dict) and "delay" in value:
+            return {key: item for key, item in value.items() if key != "delay"}
+        return value
+
+
+class FinalMaskTcpHeaderCustomItem(FinalMaskHeaderCustomItemBase):
+    delay: int | str | None = Field(default=None)
+
+    @field_validator("delay", mode="before")
+    @classmethod
+    def normalize_delay(cls, value):
+        return _numeric_string_to_int(value)
+
+    @field_validator("delay")
+    @classmethod
+    def check_delay(cls, value: int | str | None):
+        """A string delay is a range such as "5-10"; Xray cannot parse anything else."""
+        if isinstance(value, str):
+            _parse_int_range(value, maximum=2_147_483_647)
+        return value
+
+
 class FinalMaskTcpHeaderCustomSettings(FinalMaskBaseModel):
-    clients: list[list[FinalMaskNoiseItem]] | None = Field(default=None)
-    servers: list[list[FinalMaskNoiseItem]] | None = Field(default=None)
-    errors: list[list[FinalMaskNoiseItem]] | None = Field(default=None)
+    clients: list[list[FinalMaskTcpHeaderCustomItem]] | None = Field(default=None)
+    servers: list[list[FinalMaskTcpHeaderCustomItem]] | None = Field(default=None)
+    errors: list[list[FinalMaskTcpHeaderCustomItem]] | None = Field(default=None)
 
 
 class FinalMaskUdpHeaderCustomSettings(FinalMaskBaseModel):
-    client: list[FinalMaskNoiseItem] | None = Field(default=None)
-    server: list[FinalMaskNoiseItem] | None = Field(default=None)
+    client: list[FinalMaskUdpHeaderCustomItem] | None = Field(default=None)
+    server: list[FinalMaskUdpHeaderCustomItem] | None = Field(default=None)
 
 
 class FinalMaskPasswordSettings(FinalMaskBaseModel):
@@ -215,7 +274,80 @@ class FinalMaskXmcProfile(FinalMaskBaseModel):
     textures_signature: str = Field(alias="texturesSignature")
 
 
+class FinalMaskProxyProtocolSettings(FinalMaskBaseModel):
+    version: Literal[1, 2] = 2
+
+
+class FinalMaskTurnServer(FinalMaskBaseModel):
+    server: str = Field(min_length=1)
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+    @field_validator("server")
+    @classmethod
+    def validate_turn_address(cls, value: str):
+        from urllib.parse import parse_qs, urlsplit
+
+        address, _, query = value.strip().partition("?")
+        if address.lower().startswith("turn:"):
+            address = address[5:].removeprefix("//")
+        if (
+            not address
+            or "/" in address
+            or "@" in address
+            or any(t.lower() != "udp" for t in parse_qs(query, keep_blank_values=True).get("transport", []))
+        ):
+            raise ValueError("Expected a UDP TURN server address")
+        try:
+            ip_address(address)
+        except ValueError:
+            parsed = urlsplit("//" + address)
+            if not parsed.hostname or parsed.port == 0:
+                raise ValueError("Invalid TURN host or port")
+        return value
+
+
+class FinalMaskTurnSettings(FinalMaskBaseModel):
+    servers: list[FinalMaskTurnServer] = Field(min_length=1)
+    timeout: int | None = None
+    lifetime: int | None = None
+    idle: int | None = None
+    no_channel_bind: bool | None = Field(None, alias="noChannelBind")
+
+
+class FinalMaskXmcPadding(FinalMaskBaseModel):
+    direction: Literal["c2s", "s2c"]
+    length: str = Field(pattern=r"^\d+(-\d+)?$")
+    delay: str | None = Field(None, pattern=r"^\d+(-\d+)?$")
+
+
+class FinalMaskYggdrasil(FinalMaskBaseModel):
+    api: str = Field(pattern=r"^https?://[^/?#\s]+(/[^?#\s]*)?$")
+    username: str | None = None
+    password: str | None = None
+    player: str | None = None
+
+    @model_validator(mode="after")
+    def check_credentials(self):
+        if bool(self.username) != bool(self.password):
+            raise ValueError("Yggdrasil requires username and password together")
+        return self
+
+
 class FinalMaskXmcSettings(FinalMaskBaseModel):
+    paddings: list[FinalMaskXmcPadding] | None = None
+    no_padding: bool | None = Field(None, alias="noPadding")
+    protocol_version: int | None = Field(None, alias="protocolVersion", ge=0)
+    data_channel: str | None = Field(None, alias="dataChannel")
+    padding_channel: str | None = Field(None, alias="paddingChannel")
+    yggdrasil: FinalMaskYggdrasil | None = None
+
+    @model_validator(mode="after")
+    def check_padding(self):
+        if self.no_padding and self.paddings:
+            raise ValueError("noPadding conflicts with a nonempty XMC padding schedule")
+        return self
+
     hostname: str | None = Field(default=None)
     password: str | None = Field(default=None)
     profiles: list[FinalMaskXmcProfile] | None = Field(default=None)
@@ -226,17 +358,77 @@ class FinalMaskDomainSettings(FinalMaskBaseModel):
     domain: str | None = Field(default=None)
 
 
+class FinalMaskXdnsDomain(FinalMaskBaseModel):
+    alphabet: str | None = None
+
+    @field_validator("alphabet")
+    @classmethod
+    def validate_alphabet(cls, value: str | None):
+        if value and (len(value) != 32 or not value.isascii() or not value.isalnum() or len(set(value.lower())) != 32):
+            raise ValueError("XDNS alphabet must contain 32 unique case-insensitive ASCII letters or digits")
+        return value
+
+    names: list[str] = Field(default_factory=list)
+    len_limit: int | None = Field(default=None, alias="lenLimit")
+    label_limit: int | None = Field(default=None, alias="labelLimit")
+    types: list[int] | None = Field(default=None)
+    edns0: int | None = Field(default=None)
+
+    @model_serializer(mode="wrap")
+    def omit_unset_options(self, handler):
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
+class FinalMaskXdnsResolver(FinalMaskBaseModel):
+    addrs: list[str] = Field(default_factory=list)
+    worker: int | None = Field(default=None, ge=0)
+    tls_config: dict[str, Any] | None = Field(default=None, alias="tlsConfig")
+    quic_config: dict[str, Any] | None = Field(default=None, alias="quicConfig")
+
+    @model_validator(mode="after")
+    def ensure_doh_tls_config(self):
+        # Xray's DoH resolver requires a non-nil tlsConfig, including when its
+        # defaults are desired. An empty object enables the default fingerprint.
+        if any(addr.startswith("https://") for addr in self.addrs) and self.tls_config is None:
+            self.tls_config = {}
+        return self
+
+
 class FinalMaskXdnsSettings(FinalMaskBaseModel):
-    domains: list[str] | None = Field(default=None)
-    resolvers: list[str] | None = Field(default=None)
-    domain: str | None = Field(default=None)
+    domains: list[FinalMaskXdnsDomain] | None = Field(default=None)
+    resolvers: list[FinalMaskXdnsResolver] | None = Field(default=None)
+    extra_poll: int | None = Field(default=None, alias="extraPoll", ge=0, le=3)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_lists(cls, value):
+        if not isinstance(value, dict):
+            return value
+        result = {**value}
+        for key, member in (("domains", "names"), ("resolvers", "addrs")):
+            if isinstance(result.get(key), list):
+                result[key] = [{member: [item]} if isinstance(item, str) else item for item in result[key]]
+        return result
 
 
 class FinalMaskXicmpSettings(FinalMaskBaseModel):
     dgram: bool | None = Field(default=None)
     ips: list[str] | None = Field(default=None)
-    listen_ip: str | None = Field(default=None, alias="listenIp")
-    id: int | None = Field(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def remove_obsolete_fields(cls, value):
+        if not isinstance(value, dict):
+            return value
+        return {key: item for key, item in value.items() if key not in ("listenIp", "listen_ip", "id")}
+
+    @field_validator("ips")
+    @classmethod
+    def validate_ips(cls, value):
+        if value is not None:
+            for ip in value:
+                ip_address(ip)
+        return value
 
 
 class FinalMaskSalamanderSettings(FinalMaskPasswordSettings):
@@ -356,14 +548,16 @@ class FinalMaskQuicParams(FinalMaskBaseModel):
 
 
 FinalMaskTcpSettings = (
-    FinalMaskTcpHeaderCustomSettings
+    FinalMaskProxyProtocolSettings
+    | FinalMaskTcpHeaderCustomSettings
     | FinalMaskFragmentSettings
     | FinalMaskSudokuSettings
     | FinalMaskXmcSettings
     | dict[str, Any]
 )
 FinalMaskUdpSettings = (
-    FinalMaskUdpHeaderCustomSettings
+    FinalMaskTurnSettings
+    | FinalMaskUdpHeaderCustomSettings
     | FinalMaskPasswordSettings
     | FinalMaskSudokuSettings
     | FinalMaskDomainSettings
@@ -379,6 +573,7 @@ FinalMaskUdpSettings = (
 
 
 FINAL_MASK_TCP_SETTINGS_MODELS = {
+    FinalMaskTcpType.proxy_protocol: FinalMaskProxyProtocolSettings,
     FinalMaskTcpType.header_custom: FinalMaskTcpHeaderCustomSettings,
     FinalMaskTcpType.fragment: FinalMaskFragmentSettings,
     FinalMaskTcpType.sudoku: FinalMaskSudokuSettings,
@@ -386,9 +581,10 @@ FINAL_MASK_TCP_SETTINGS_MODELS = {
 }
 
 FINAL_MASK_UDP_SETTINGS_MODELS = {
+    FinalMaskUdpType.turn: FinalMaskTurnSettings,
     FinalMaskUdpType.header_custom: FinalMaskUdpHeaderCustomSettings,
     FinalMaskUdpType.mkcp_legacy: FinalMaskMkcpLegacySettings,
-    FinalMaskUdpType.header_dns: FinalMaskXdnsSettings,
+    FinalMaskUdpType.header_dns: FinalMaskDomainSettings,
     FinalMaskUdpType.header_dtls: FinalMaskPasswordSettings,
     FinalMaskUdpType.header_srtp: FinalMaskPasswordSettings,
     FinalMaskUdpType.header_utp: FinalMaskPasswordSettings,
@@ -461,9 +657,14 @@ class FinalMask(FinalMaskBaseModel):
 
     @model_validator(mode="after")
     def validate_udphop_layer(self):
-        """Xray applies UDP layers last to first and allows one dialing layer (udphop or xicmp), applied first."""
+        """Xray applies UDP layers last to first and allows one dialing layer."""
         layers = self.udp or []
         types = [layer.type for layer in layers]
+        if FinalMaskUdpType.turn in types:
+            if types[-1] != "turn" or types.count("turn") != 1 or {"xicmp", "udphop"}.intersection(types):
+                raise ValueError("TURN must be the only dialing layer and the last UDP layer")
+            if not getattr(layers[-1].settings, "servers", None):
+                raise ValueError("TURN requires at least one server")
         if FinalMaskUdpType.udphop not in types:
             return self
         if FinalMaskUdpType.xicmp in types:
@@ -477,10 +678,12 @@ class FinalMask(FinalMaskBaseModel):
 
 def dump_final_mask_for_xray(final_mask: FinalMask | dict[str, Any]) -> dict[str, Any]:
     """Serialize FinalMask with fragment keys understood by stable and newer Xray cores."""
-    if isinstance(final_mask, FinalMask):
-        result = final_mask.model_dump(exclude_none=True, by_alias=True, mode="json")
-    else:
+    try:
+        validated = final_mask if isinstance(final_mask, FinalMask) else FinalMask.model_validate(final_mask)
+    except ValidationError:
         result = deepcopy(final_mask)
+    else:
+        result = validated.model_dump(exclude_none=True, by_alias=True, mode="json")
 
     tcp_layers = result.get("tcp")
     if not isinstance(tcp_layers, list):
@@ -665,6 +868,11 @@ class ClashMuxSettings(SingBoxMuxSettings):
 
 
 class XrayMuxSettings(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    max_inner_conns: int | None = Field(None, alias="maxInnerConns", ge=0, le=32767)
+    xudp_max_inner_conns: int | None = Field(None, alias="xudpMaxInnerConns", ge=0, le=32767)
+    max_reuse_times: int | None = Field(None, alias="maxReuseTimes", ge=0, le=2147483647)
+    xudp_max_reuse_times: int | None = Field(None, alias="xudpMaxReuseTimes", ge=0, le=2147483647)
     enabled: bool = Field(default=False)
     concurrency: int | None = Field(default=None)
     xudp_concurrency: int | None = Field(None, serialization_alias="xudpConcurrency")
@@ -677,17 +885,68 @@ class MuxSettings(BaseModel):
     xray: XrayMuxSettings | None = Field(default=None)
 
 
+class MasqueHostSettings(BaseModel):
+    remote_dns: list[str] | None = Field(default=None)
+    xmux: XMuxSettings | None = Field(default=None)
+
+
+MtprotoLinkType = Literal["auto", "tls", "secure", "classic", "web"]
+
+
+class MtprotoHostSettings(BaseModel):
+    link_type: MtprotoLinkType = "auto"
+
+
+class XDriveHostSettings(BaseModel):
+    xmux: XMuxSettings | None = Field(default=None)
+
+
 class TransportSettings(BaseModel):
     xhttp_settings: XHttpSettings | None = Field(default=None)
     grpc_settings: GRPCSettings | None = Field(default=None)
     kcp_settings: KCPSettings | None = Field(default=None)
     tcp_settings: TcpSettings | None = Field(default=None)
     websocket_settings: WebSocketSettings | None = Field(default=None)
+    masque_settings: MasqueHostSettings | None = Field(default=None)
+    mtproto_settings: MtprotoHostSettings | None = Field(default=None)
+    xdrive_settings: XDriveHostSettings | None = Field(default=None)
 
 
 class FormatVariables(dict):
     def __missing__(self, key):
         return key.join("{}")
+
+
+def validate_format_variables(value: str, allow_quoting: bool = True) -> str:
+    """Reject a value that the subscription cannot render with ``str.format_map``.
+
+    Unbalanced braces and positional fields (``{}``, ``{0}``) always fail; attribute and index
+    fields (``{USERNAME.x}``, ``{USERNAME[9]}``) fail or not depending on the user, so only plain
+    variable names (with an optional format spec) are allowed. ``{{`` and ``}}`` stay literal braces.
+    Widths and precisions above ``MAX_FORMAT_SPEC_NUMBER`` are rejected before anything is formatted.
+    ``allow_quoting=False`` also rejects the ``!r`` and ``!a`` conversions, which wrap the value in quotes.
+    """
+    try:
+        fields = [(field, conversion) for _, field, _, conversion in Formatter().parse(value) if field is not None]
+    except ValueError:
+        raise ValueError(f'Invalid formatting variables in "{value}"')
+    if has_oversized_format_spec(value):
+        raise ValueError(
+            f'Invalid formatting variables in "{value}": width and precision must be numbers up to '
+            f"{MAX_FORMAT_SPEC_NUMBER}"
+        )
+    try:
+        value.format_map(FormatVariables())
+    except ValueError, AttributeError, IndexError, TypeError:
+        raise ValueError(f'Invalid formatting variables in "{value}"')
+    if any("." in field or "[" in field for field, _ in fields):
+        raise ValueError(f'Invalid formatting variables in "{value}"')
+    if not allow_quoting and any(conversion in ("r", "a") for _, conversion in fields):
+        raise ValueError(f'Invalid formatting variables in "{value}": !r and !a add quotes, use the plain field')
+    return value
+
+
+WIREGUARD_MAX_KEEPALIVE_SECONDS = 65535
 
 
 class WireGuardHostOverrides(BaseModel):
@@ -696,7 +955,7 @@ class WireGuardHostOverrides(BaseModel):
     allowed_ips: list[str] | None = None
     mtu: int | None = Field(default=None, ge=576, le=9000)
     reserved: str | None = Field(default=None, max_length=64)
-    keepalive_seconds: int | None = Field(default=None, ge=0, le=86400)
+    keepalive_seconds: int | None = Field(default=None, ge=0, le=WIREGUARD_MAX_KEEPALIVE_SECONDS)
     dns: list[str] | None = Field(default=None)
 
     @field_validator("reserved", mode="before")
@@ -719,6 +978,26 @@ class WireGuardHostOverrides(BaseModel):
                 continue
             normalized.append(str(ip_network(cidr.strip(), strict=False)))
         return normalized or None
+
+
+_STORED_KEEPALIVE = TypeAdapter(int)
+
+
+def _clamp_stored_wireguard_keepalive(value):
+    if not isinstance(value, dict):
+        return value
+    try:
+        keepalive = _STORED_KEEPALIVE.validate_python(value.get("keepalive_seconds"))
+    except ValidationError:
+        return value
+    if keepalive > WIREGUARD_MAX_KEEPALIVE_SECONDS:
+        return {**value, "keepalive_seconds": WIREGUARD_MAX_KEEPALIVE_SECONDS}
+    return value
+
+
+StoredWireGuardHostOverrides = Annotated[
+    WireGuardHostOverrides | None, BeforeValidator(_clamp_stored_wireguard_keepalive)
+]
 
 
 class SubscriptionTemplates(BaseModel):
@@ -750,7 +1029,6 @@ class BaseHost(BaseModel):
     transport_settings: TransportSettings | None = Field(default=None)
     mux_settings: MuxSettings | None = Field(default=None)
     fragment_settings: FragmentSettings | None = Field(default=None)
-    noise_settings: NoiseSettings | None = Field(default=None)
     random_user_agent: bool = Field(default=False)
     use_sni_as_host: bool = Field(default=False)
     vless_route: str | None = Field(default=None, pattern=r"^$|^[0-9a-fA-F]{4}$")
@@ -759,7 +1037,7 @@ class BaseHost(BaseModel):
     ech: ECHSettings | None = Field(default=None)
     pinned_peer_cert_sha256: str | None = Field(default=None)
     verify_peer_cert_by_name: set[str] | None = Field(default_factory=set)
-    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+    wireguard_overrides: StoredWireGuardHostOverrides = Field(None)
     subscription_templates: SubscriptionTemplates | None = Field(None)
     final_mask_settings: FinalMask | None = Field(None)
     cipher_suites: str | None = Field(None)
@@ -779,18 +1057,38 @@ class BaseHost(BaseModel):
             return None
         return value
 
+    @field_serializer("final_mask_settings")
+    def serialize_final_mask_settings(self, value: FinalMask | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return value.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+
+class HostResponse(BaseHost):
+    invalid_settings: list[str] = Field(
+        default_factory=list,
+        description="Stored fields that are not valid. They are shown empty, and the host is not served until it is saved again.",
+    )
+
+    @classmethod
+    def from_stored(cls, row) -> HostResponse:
+        """Read a host from the database, also when another version or a manual edit left an invalid value in it."""
+        try:
+            return cls.model_validate(row)
+        except ValidationError as exc:
+            invalid = sorted({str(error["loc"][0]) for error in exc.errors(include_input=False) if error["loc"]})
+            valid = {name: getattr(row, name) for name in BaseHost.model_fields if name not in invalid}
+            return cls.model_validate({**valid, "invalid_settings": invalid})
+
 
 class CreateHost(BaseHost):
+    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+
     @field_validator("remark", mode="after")
     def validate_remark(cls, v):
         if not v:
             raise ValueError("Remark cannot be empty")
-        try:
-            v.format_map(FormatVariables())
-        except ValueError:
-            raise ValueError("Invalid formatting variables")
-
-        return v
+        return validate_format_variables(v)
 
     @field_validator("alpn", mode="after")
     def remove_duplicates(cls, v):
@@ -803,16 +1101,21 @@ class CreateHost(BaseHost):
         if v:
             return sorted(v, key=lambda x: priority[x])
 
-    @field_validator("address", mode="after")
-    def validate_address(cls, v):
-        v = StringArrayValidator.len_check(v, 256)
-        if v and any(has_markup_unsafe_chars(address) for address in v):
-            raise ValueError("Address cannot contain quotes, angle brackets, backticks, backslashes or whitespace")
-        return v
-
     @field_validator("sni", "host", mode="after")
     def validate_sets(cls, v: set):
-        return StringArrayValidator.len_check(v, 1000)
+        v = StringArrayValidator.len_check(v, 1000)
+        for item in v or ():
+            validate_format_variables(item, allow_quoting=False)
+        return v
+
+    @field_validator("path", mode="after")
+    def validate_path(cls, v):
+        return validate_format_variables(v, allow_quoting=False) if v else v
+
+
+class HostPriorityUpdate(BaseModel):
+    id: int
+    priority: int
 
 
 class BulkHostSelection(BaseModel):

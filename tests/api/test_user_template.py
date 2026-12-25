@@ -43,6 +43,25 @@ def test_user_template_rejects_too_large_expire_duration(access_token):
         cleanup_groups(access_token, core, groups)
 
 
+def test_user_template_rejects_too_large_on_hold_timeout(access_token):
+    core, groups = setup_groups(access_token, 1)
+    try:
+        response = client.post(
+            "/api/user_template",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "name": unique_name("template_too_large_timeout"),
+                "group_ids": [groups[0]["id"]],
+                "status": "on_hold",
+                "expire_duration": 3600,
+                "on_hold_timeout": 10**13,
+            },
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    finally:
+        cleanup_groups(access_token, core, groups)
+
+
 def test_user_template_create(access_token):
     """Test that the user template create route is accessible."""
     core, groups = setup_groups(access_token, 1)
@@ -54,7 +73,7 @@ def test_user_template_create(access_token):
         assert template["expire_duration"] == 3600
         assert template["reset_usages"]
         assert template["status"] == "active"
-        assert template["extra_settings"] is None
+        assert "extra_settings" not in template
     finally:
         delete_user_template(access_token, template["id"])
         cleanup_groups(access_token, core, groups)
@@ -139,8 +158,7 @@ def test_user_template_update(access_token):
         assert response.json()["group_ids"] == [group["id"] for group in groups]
         assert response.json()["expire_duration"] == (86400 * 30)
         assert not response.json()["reset_usages"]
-        assert response.json()["extra_settings"]["method"] == "xchacha20-poly1305"
-        assert "flow" not in response.json()["extra_settings"]
+        assert "extra_settings" not in response.json()
     finally:
         delete_user_template(access_token, template["id"])
         cleanup_groups(access_token, core, groups)

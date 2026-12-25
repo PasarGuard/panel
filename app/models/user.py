@@ -6,7 +6,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, UserStatus
 from app.models.admin import AdminBase, AdminContactInfo
-from app.models.proxy import ProxyTable, ShadowsocksMethods
+from app.models.proxy import ProxyTable
 from app.models.stats import Period, PeriodStartStat, StatList
 from app.utils.helpers import fix_datetime_timezone
 
@@ -73,6 +73,25 @@ class UserWithValidator(User):
         if not value:
             return value
         return fix_datetime_timezone(value)
+
+    @field_validator("proxy_settings")
+    @classmethod
+    def validate_wireguard_keys(cls, value: ProxyTable | None):
+        # Strict on input only: responses load stored rows through ProxyTable, which may hold keys saved before this.
+        if value is not None:
+            value.wireguard.check_input_keys()
+        return value
+
+    @field_validator("next_plan")
+    @classmethod
+    def validate_next_plan(cls, value: NextPlanModel | None):
+        # Bound on input only: responses reuse NextPlanModel and must still load rows stored before this check.
+        if value is not None and value.data_limit is not None and value.data_limit < 0:
+            raise ValueError("next_plan data_limit must be 0 or greater")
+        expire = value.expire if value is not None else None
+        if expire is not None and not 0 <= expire <= MAX_ON_HOLD_EXPIRE_DURATION_SECONDS:
+            raise ValueError(f"next_plan expire must be between 0 and {MAX_ON_HOLD_EXPIRE_DURATION_SECONDS} seconds")
+        return value
 
 
 class UserCreate(UserWithValidator):
@@ -255,6 +274,7 @@ class UserListQuery(BaseModel):
     admin_ids: list[int] | None = Field(default=None, validation_alias=AliasChoices("admin_ids", "admin_id"))
     group_ids: list[int] | None = Field(default=None, alias="group")
     no_group: bool = Field(default=False)
+    no_admin: bool = Field(default=False)
     search: str | None = Field(default=None)
     status: UserStatus | list[UserStatus] | None = Field(default=None)
     sort: list[UserSortOption] = Field(default_factory=list)
@@ -313,9 +333,12 @@ class UsersUsageBreakdownQuery(UsersUsageQuery):
     group_by_admin: bool = Field(default=False)
 
 
+CleanupTarget = Literal["expired", "limited", "on_hold", "disabled", "inactive", "ownerless"]
+
+
 class ExpiredUsersQuery(BaseModel):
     admin_username: str | None = Field(default=None)
-    target: Literal["expired", "limited", "on_hold", "disabled", "inactive"] = Field(default="expired")
+    target: CleanupTarget = Field(default="expired")
     expired_after: OptionalAwareDatetime = Field(default=None, examples=["2024-01-01T00:00:00+03:30"])
     expired_before: OptionalAwareDatetime = Field(default=None, examples=["2024-01-31T23:59:59+03:30"])
     dry_run: bool = Field(
@@ -328,6 +351,25 @@ class ExpiredUsersQuery(BaseModel):
         if self.target == "inactive" and self.expired_before is None:
             raise ValueError("expired_before is required when target is inactive")
         return self
+
+    @model_validator(mode="after")
+    def validate_ownerless_filters(self):
+        # Ownerless users have no admin to filter by, and nothing records when they lost their owner.
+        if self.target == "ownerless":
+            if self.admin_username:
+                raise ValueError("admin_username cannot be used when target is ownerless")
+            if self.expired_after is not None or self.expired_before is not None:
+                raise ValueError("expired_after and expired_before cannot be used when target is ownerless")
+        return self
+
+
+class MoveOwnerlessUsers(BaseModel):
+    admin_id: int = Field(description="The admin that receives the users.")
+    disable_users: bool = Field(default=False, description="Also disable the active and on_hold users.")
+
+
+class MovedUsersResponse(BaseModel):
+    count: int
 
 
 class UserSubscriptionUpdateSchema(BaseModel):
@@ -444,10 +486,6 @@ class BulkUserFilter(BaseModel):
 
 class BulkUser(BulkUserFilter):
     amount: int
-
-
-class BulkUsersProxy(BulkUserFilter):
-    method: ShadowsocksMethods | None = Field(default=None)
 
 
 class BulkOperationDryRunResponse(BaseModel):

@@ -1,3 +1,4 @@
+from html import escape
 from io import BytesIO
 from urllib.parse import urlparse
 
@@ -10,6 +11,7 @@ from app.operation import OperatorType
 from app.operation.subscription import SubscriptionOperation
 from app.operation.user import UserOperation
 from app.telegram.utils.qr import send_subscription_qr
+from app.telegram.utils.shared import delete_messages
 from app.telegram.utils.texts import Message as Texts
 
 user_operations = UserOperation(OperatorType.TELEGRAM)
@@ -39,14 +41,15 @@ def _subscription_token(text: str) -> str:
 @router.message(F.text)
 async def get_user(event: Message, db: AsyncSession):
     """get exact user, otherwise not found"""
+    await delete_messages(event, message_ids=[event.message_id])
     token = _subscription_token(event.text)
     try:
         db_user = await user_operations.get_validated_sub(db, token)
         user = await user_operations.validate_user(db_user)
     except ValueError:
-        return await event.reply(Texts.user_not_found)
+        return await event.answer(Texts.user_not_found)
 
-    await event.reply(Texts.client_user_details(user))
+    await event.answer(Texts.client_user_details(user))
     await send_subscription_qr(event, user.subscription_url, user.username)
 
     try:
@@ -57,7 +60,7 @@ async def get_user(event: Message, db: AsyncSession):
 
     if configs:
         if len(configs) < 4085:  # Telegram message limit (including formatting)
-            await event.answer(f"<pre>{configs}</pre>")
+            await event.answer(f"<pre>{escape(configs)}</pre>")
         else:
             file = BytesIO(configs.encode("utf-8"))
             await event.answer_document(

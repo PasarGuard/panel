@@ -1,7 +1,8 @@
+import { isObservableOutbound } from '../../kit/xray-burst-observatory'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -11,41 +12,66 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { isBooleanParityField, XrayParityFormControl } from '@/features/core-editor/components/shared/xray-parity-form-control'
 import { OutboundSpecialProtocolSettings } from '@/features/core-editor/components/xray/outbound-special-protocol-settings'
+import { VlessReverseSettings } from '@/features/core-editor/components/xray/vless-reverse-settings'
+import { FieldMessages } from '@/features/core-editor/components/xray/stream-form-inputs'
+import { guardStreamFormsCommit } from '@/features/core-editor/components/xray/stream-form-validity'
+import { XdriveSettingsFields } from '@/features/core-editor/components/xray/xdrive-settings-fields'
 import { TcpHeaderObfuscationForm } from '@/features/core-editor/components/shared/tcp-header-obfuscation-form'
 import { CoreEditorDataTable } from '@/features/core-editor/components/shared/core-editor-data-table'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
 import { JsonCodeEditorPanel } from '@/features/core-editor/components/shared/json-code-editor-panel'
 import { OutboundLatencyTestDialog } from '@/features/core-editor/components/xray/outbound-latency-test-dialog'
+import { CertificateFingerprintButton } from '@/components/common/certificate-fingerprint-button'
+import { outboundCertificateFingerprintRequest } from '@/features/core-editor/kit/certificate-fingerprint'
 import { pruneSockoptObject, XrayStreamSockoptFields } from '@/features/core-editor/components/shared/xray-stream-sockopt-editor'
 import { XrayStreamFinalmaskFields } from '@/features/core-editor/components/shared/xray-stream-finalmask-editor'
 import { inferParityFieldMode, outboundScalarParityFieldPrefersFullGridWidth, outboundSettingToString, parseOutboundSettingValue } from '@/features/core-editor/kit/xray-parity-value'
 import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import { useSectionHeaderAddPulseEffect, type SectionHeaderAddPulse } from '@/features/core-editor/hooks/use-section-header-add-pulse'
 import { useXrayPersistModifyGuard } from '@/features/core-editor/hooks/use-xray-persist-modify-guard'
+import { MASQUE_OUTBOUND_FORM_KEYS } from '@/features/core-editor/kit/masque-fields'
 import {
   getOutboundStreamNetworkSelectValues,
+  getOutboundStreamSecuritySelectValues,
+  outboundMuxForProtocolSwitch,
   outboundStreamNetworkCompatibleWithReality,
+  outboundStreamSectionNetwork,
+  outboundStreamSettingsForProtocolSwitch,
+  outboundStreamTransportName,
   outboundVlessVisionFlowAllowed,
+  outboundWithStreamNetwork,
   vlessVisionFlowIncompatibleWithStreamSecurity,
 } from '@/features/core-editor/kit/outbound-stream-dynamic'
 import { profileDuplicateTagMessage, profileTagHasDuplicateUsage } from '@/features/core-editor/kit/profile-tag-uniqueness'
 import { remapIndexAfterArrayMove } from '@/features/core-editor/kit/remap-index-after-move'
 import {
+  isPlainObject,
+  outboundStreamAccordionBlockingIssues,
+  streamFieldIssuesForOutbound,
+  streamIssueSetGained,
+  streamIssueSetKey,
+  type StreamFieldIssue,
+} from '@/features/core-editor/kit/stream-form-fields'
+import { WIREGUARD_OUTBOUND_FORM_KEYS, wireguardOutboundIssueMessage, wireguardOutboundSettingsIssues } from '@/features/core-editor/kit/wireguard-outbound-settings'
+import { vlessFlowSelectValues, vlessVisionFlowHintShown } from '@/features/core-editor/kit/xdrive-fields'
+import {
   flattenOutboundSettings,
   mergeEditorBodyIntoOutbound,
   normalizeOutboundShareUriForImport,
   normalizeSettingsFromEditor,
+  normalizeVlessReverseSetting,
   outboundEditorBodyFromOutbound,
   stripEmptyStreamSettingsFromRecord,
   stripSparseOutboundEnvelope,
 } from '@/features/core-editor/kit/outbound-editor-json'
 import { createDefaultOutbound, generateXrayOutboundFromUri, getOutboundFieldVisibility, getOutboundFormCapabilities } from '@pasarguard/xray-config-kit'
-import type { JsonObject, JsonValue, Outbound, Profile } from '@pasarguard/xray-config-kit'
+import type { JsonObject, JsonValue, Outbound, Profile, StreamSettings } from '@pasarguard/xray-config-kit'
 import type { XrayGeneratedFormField } from '@pasarguard/xray-config-kit'
 import type { ColumnDef } from '@tanstack/react-table'
 import { arrayMove } from '@dnd-kit/sortable'
 import type { ReactElement, ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import RealityFingerprintWarning from '@/components/common/reality-fingerprint-warning'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import useDirDetection from '@/hooks/use-dir-detection'
@@ -55,7 +81,7 @@ import { toast } from 'sonner'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const proxyProtocols = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria', 'loopback'] as const
+const proxyProtocols = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria', 'masque', 'loopback'] as const
 
 const K_TAG = 'tag'
 const K_SEND = 'sendThrough'
@@ -71,7 +97,7 @@ const PROXY_ENDPOINT_PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsoc
 const OUTBOUND_NO_GENERIC_STREAM_UI = new Set<string>(['freedom', 'blackhole', 'dns'])
 
 /** Parity manifest noise (not user-facing Xray JSON) — omit from the outbound settings grid. */
-const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed'])
+const OUTBOUND_SETTINGS_KIT_BLOCKLIST = new Set(['testseed', 'multiplex'])
 
 /**
  * Kit parity keys to hide in the outbound form (we render dedicated controls instead), or omit from JSON.
@@ -82,23 +108,24 @@ const OUTBOUND_HIDDEN_SETTINGS_KEYS: Partial<Record<string, ReadonlySet<string>>
   hysteria: new Set(['version']),
   loopback: new Set(['inboundTag']),
   dns: new Set(['network', 'address', 'port', 'userLevel', 'rules']),
-  wireguard: new Set(['secretKey', 'address', 'peers', 'mtu', 'workers', 'reserved', 'domainStrategy', 'DNS', 'kernelMode']),
+  wireguard: new Set<string>(WIREGUARD_OUTBOUND_FORM_KEYS),
+  masque: new Set<string>(MASQUE_OUTBOUND_FORM_KEYS),
 }
 
 function outboundHiddenSettingsKeys(protocol: string): ReadonlySet<string> | undefined {
   return OUTBOUND_HIDDEN_SETTINGS_KEYS[protocol]
 }
 
-/** Scalars edited in `OutboundProxyEndpointSection` — hide from parity grid to avoid duplicates. */
-const ENDPOINT_SCALAR_KEYS_BY_PROTOCOL: Record<string, Set<string>> = {
-  vless: new Set(['address', 'port', 'id', 'encryption', 'flow']),
+/** Fields with dedicated controls in the outbound editor. */
+const DEDICATED_OUTBOUND_SETTINGS_KEYS: Record<string, Set<string>> = {
+  vless: new Set(['address', 'port', 'id', 'encryption', 'flow', 'reverse']),
   vmess: new Set(['address', 'port', 'id', 'alterId', 'security']),
   trojan: new Set(['address', 'port', 'password']),
   shadowsocks: new Set(['address', 'port', 'password', 'method']),
 }
 
 function filterKitSettingsKeys(protocol: string, keys: readonly string[]): string[] {
-  const flatSkip = ENDPOINT_SCALAR_KEYS_BY_PROTOCOL[protocol] ?? new Set<string>()
+  const flatSkip = DEDICATED_OUTBOUND_SETTINGS_KEYS[protocol] ?? new Set<string>()
   return keys.filter(k => !SETTINGS_NESTED_ENDPOINT_KEYS.has(k) && !flatSkip.has(k) && !OUTBOUND_SETTINGS_KIT_BLOCKLIST.has(k))
 }
 
@@ -214,29 +241,12 @@ function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function vlessReverseTagFromSettings(settings: Record<string, unknown>): string {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim()
-  if (!reverse || typeof reverse !== 'object' || Array.isArray(reverse)) return ''
-  const tag = (reverse as Record<string, unknown>).tag
-  return typeof tag === 'string' ? tag.trim() : ''
-}
-
-function hasVlessReverseSettings(settings: Record<string, unknown>): boolean {
-  const reverse = settings.reverse
-  if (typeof reverse === 'string') return reverse.trim().length > 0
-  return !!reverse && typeof reverse === 'object' && !Array.isArray(reverse)
-}
-
 function uniqueOutboundTags(outbounds: Outbound[] | undefined): string[] {
   return [...new Set((outbounds ?? []).map(outbound => String(outbound.tag ?? '').trim()).filter(Boolean))]
 }
 
-/** Outbound protocols that should never be auto-included as observation subjects (no useful probe target). */
-const OBSERVATION_EXCLUDED_PROTOCOLS = new Set(['blackhole', 'dns', 'loopback'])
-
 function uniqueObservableOutboundTags(outbounds: Outbound[] | undefined): string[] {
-  return uniqueOutboundTags((outbounds ?? []).filter(outbound => !OBSERVATION_EXCLUDED_PROTOCOLS.has(outbound.protocol as string)))
+  return uniqueOutboundTags((outbounds ?? []).filter(isObservableOutbound))
 }
 
 function readStringArray(value: unknown): string[] {
@@ -365,7 +375,7 @@ function simpleOutboundStreamSettingsForProtocolSwitch(ob: Outbound): Record<str
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** Merge into flattened settings, then canonicalize (`vnext` / `servers`) for storage. */
+/** Apply an endpoint edit to flat settings. */
 function patchOutboundWithSettingsMerge(ob: Outbound, patchOutbound: (next: Outbound) => void, mut: (flat: Record<string, unknown>) => Record<string, unknown>) {
   const flat = { ...flattenOutboundSettings(ob) }
   const merged = mut(flat)
@@ -390,19 +400,20 @@ function collectOutboundRequiredIssues(ob: Outbound, t: (key: string, opts?: Rec
   }
 
   const p = ob.protocol
-  if (PROXY_ENDPOINT_PROTOCOLS.has(p)) {
+  // MASQUE settings are { address, port, remoteDNS }, so only the address and port checks below apply to it.
+  if (PROXY_ENDPOINT_PROTOCOLS.has(p) || p === 'masque') {
     const s = flattenOutboundSettings(ob)
 
-    if (p === 'vless' && hasVlessReverseSettings(s)) {
-      if (!vlessReverseTagFromSettings(s)) {
+    if (p === 'vless') {
+      const reverse = normalizeVlessReverseSetting(s.reverse)
+      if (reverse && (typeof reverse.tag !== 'string' || !reverse.tag.trim())) {
         issues.push({
           field: 'reverse',
           message: t('coreEditor.outbound.validation.reverseTagRequired', {
-            defaultValue: 'Reverse outbound tag is required.',
+            defaultValue: 'Enter an inbound tag for the reverse proxy.',
           }),
         })
       }
-      return issues
     }
 
     const address = String(s.address ?? '').trim()
@@ -473,6 +484,9 @@ function collectOutboundRequiredIssues(ob: Outbound, t: (key: string, opts?: Rec
           defaultValue: 'WireGuard secret key is required.',
         }),
       })
+    }
+    for (const issue of wireguardOutboundSettingsIssues(s)) {
+      issues.push({ field: issue.field, message: wireguardOutboundIssueMessage(t, issue) })
     }
   }
 
@@ -558,6 +572,13 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
   const [latencyTestScope, setLatencyTestScope] = useState<LatencyTestScope | null>(null)
   /** Bumps when outbound settings shape changes without row identity changing (edit: protocol switch, URI import). */
   const [settingsFormSeed, setSettingsFormSeed] = useState(0)
+  /** Inputs of the MASQUE / XDrive boxes holding text that does not parse, per box; kept outside the form so its resets never clear it. */
+  const [invalidStreamInputs, setInvalidStreamInputs] = useState<Record<string, readonly string[]>>({})
+  const reportInvalidStreamInputs = useCallback(
+    (source: 'masque' | 'xdrive', fields: readonly string[]) => setInvalidStreamInputs(prev => ((prev[source] ?? []).join('|') === fields.join('|') ? prev : { ...prev, [source]: fields })),
+    [],
+  )
+  const hasInvalidStreamInputs = Object.values(invalidStreamInputs).some(list => list.length > 0)
 
   const outbounds = profile?.outbounds ?? []
   const hasOutbounds = outbounds.length > 0
@@ -588,7 +609,9 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
   const showOutboundStackedAccordions = useMemo(
     () =>
-      !!ob && ob.protocol !== 'unmanaged' && (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || 'mux' in ob || 'proxySettings' in ob),
+      !!ob &&
+      ob.protocol !== 'unmanaged' &&
+      (showOutboundStreamSettingsAccordion || showStandaloneOutboundSockoptAccordion || showOutboundFinalmaskAccordion || ob.protocol === 'vless' || ob.protocol === 'vmess' || 'proxySettings' in ob),
     [ob, showOutboundStreamSettingsAccordion, showStandaloneOutboundSockoptAccordion, showOutboundFinalmaskAccordion],
   )
 
@@ -619,6 +642,13 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
   }, [ob, outboundCaps])
 
   const obStreamSettings = useMemo(() => (ob ? getOutboundStreamSettingsRecord(ob) : null), [ob])
+  /** Kit issues the MASQUE and XDrive forms own (`[]` for other outbounds); the MASQUE box and the stream accordion share them. */
+  const outboundStreamIssues = useMemo(() => (ob ? streamFieldIssuesForOutbound(ob) : []), [ob])
+  /** Which blocking issues the "Stream & Security" accordion holds; a new one opens it (see `OutboundStackedAccordion`). */
+  const streamAccordionBlockingKey = useMemo(() => {
+    if (!ob || !showOutboundStreamSettingsAccordion) return ''
+    return streamIssueSetKey(outboundStreamAccordionBlockingIssues(outboundStreamIssues, ob.protocol, outboundStreamTransportName(obStreamSettings)))
+  }, [ob, showOutboundStreamSettingsAccordion, outboundStreamIssues, obStreamSettings])
 
   // ─── Form reset on open / row change ───────────────────────────────────────
 
@@ -687,6 +717,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
     setDialogMode('edit')
     setDraftOutbound(null)
     setEditOriginalOutbound(null)
+    setInvalidStreamInputs({})
     initialCapturedRef.current = false
   }
 
@@ -763,6 +794,13 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
     }
   }
 
+  /**
+   * Blocks Add/Modify while a MASQUE / XDrive input holds text that does not parse (the JSON tab unmounts the boxes,
+   * which then report nothing), or the kit reports an error those forms own. The guard and its toasts are shared with the
+   * inbound dialog (`guardStreamFormsCommit`).
+   */
+  const assertStreamFormsCommittable = (next: Outbound): boolean => guardStreamFormsCommit(t, hasInvalidStreamInputs, () => streamFieldIssuesForOutbound(next))
+
   // ─── Commit add ────────────────────────────────────────────────────────────
 
   const commitAddOutbound = () => {
@@ -791,6 +829,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
       applyOutboundValidationIssuesToForm(issues, form, t, { forceToast: outboundDialogTab === 'json' })
       return
     }
+    if (!assertStreamFormsCommittable(row)) return
     if (isTagDuplicate(tagTrim)) {
       const message = profileDuplicateTagMessage(t, tagTrim)
       if (outboundDialogTab === 'json') toast.error(message)
@@ -835,6 +874,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
       applyOutboundValidationIssuesToForm(issues, form, t, { forceToast: outboundDialogTab === 'json' })
       return
     }
+    if (!assertStreamFormsCommittable(toValidate)) return
     if (isTagDuplicate(tagTrim)) {
       const message = profileDuplicateTagMessage(t, tagTrim)
       if (outboundDialogTab === 'json') toast.error(message)
@@ -921,6 +961,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
         }}
         scope={latencyTestScope}
         coreId={coreId}
+        profile={profile}
       />
 
       <CoreEditorFormDialog
@@ -1025,7 +1066,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
               >
                 <Form {...form}>
                   <form className="flex flex-col gap-4" onSubmit={e => e.preventDefault()}>
-                    {/* ── Identity: Tag + Protocol ────────────────────────── */}
+                    {/* ── Outbound settings ──────────────────────────────── */}
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
@@ -1068,15 +1109,21 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                                 field.onChange(v)
                                 const protocol = v === 'direct' ? 'freedom' : v === 'block' ? 'blackhole' : (v as 'dns' | (typeof proxyProtocols)[number])
                                 const isSimpleEnvelope = protocol === 'freedom' || protocol === 'blackhole' || protocol === 'dns'
+                                // A streamSettings that is not a record (pasted on the JSON tab) is treated as none.
+                                const storedStream = getOutboundStreamSettingsRecord(ob) ?? undefined
+                                const storedMux = 'mux' in ob ? ob.mux : undefined
                                 const created = stripSparseOutboundEnvelope(
                                   createDefaultOutbound({
                                     protocol: protocol as 'freedom' | 'blackhole' | 'dns' | (typeof proxyProtocols)[number],
                                     tag: ob.tag,
                                     sendThrough: 'sendThrough' in ob ? ob.sendThrough : undefined,
-                                    streamSettings: isSimpleEnvelope ? simpleOutboundStreamSettingsForProtocolSwitch(ob) : 'streamSettings' in ob ? ob.streamSettings : undefined,
+                                    // To MASQUE: network masque and TLS only; from MASQUE: without the masque transport and its HTTP version ALPN.
+                                    streamSettings: isSimpleEnvelope
+                                      ? simpleOutboundStreamSettingsForProtocolSwitch(ob)
+                                      : (outboundStreamSettingsForProtocolSwitch(storedStream, protocol) as StreamSettings | undefined),
                                     ...(!isSimpleEnvelope
                                       ? {
-                                          mux: 'mux' in ob ? ob.mux : undefined,
+                                          mux: outboundMuxForProtocolSwitch(storedMux, protocol) as typeof storedMux,
                                           proxySettings: 'proxySettings' in ob ? ob.proxySettings : undefined,
                                         }
                                       : {}),
@@ -1108,37 +1155,55 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                         )}
                       />
 
-                      {'sendThrough' in ob && (
-                        <FormField
-                          control={form.control}
-                          name={K_SEND}
-                          render={({ field }) => (
-                            <FormItem className="sm:col-span-2">
-                              <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send Through (local IP)' })}</FormLabel>
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  dir="ltr"
-                                  className="h-10"
-                                  placeholder="0.0.0.0"
-                                  onChange={e => {
-                                    const v = e.target.value
-                                    field.onChange(v)
-                                    patchOutbound({ ...ob, sendThrough: v || undefined } as Outbound)
-                                  }}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      )}
+                      <FormField
+                        control={form.control}
+                        name={K_SEND}
+                        render={({ field }) => (
+                          <FormItem className="sm:col-span-2">
+                            <FormLabel>{t('coreEditor.field.sendThrough', { defaultValue: 'Send through' })}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                value={field.value ?? ''}
+                                dir="ltr"
+                                className="h-10"
+                                placeholder="0.0.0.0"
+                                onChange={e => {
+                                  const value = e.target.value.trim()
+                                  field.onChange(value)
+                                  patchOutbound({ ...ob, sendThrough: value || undefined })
+                                }}
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t('coreEditor.field.sendThroughHint', {
+                                defaultValue: 'IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).',
+                              })}
+                            </FormDescription>
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
-                    <OutboundSpecialProtocolSettings ob={ob} patchOutbound={patchOutbound} t={t} />
+                    {/* Keyed per outbound: the MASQUE box keeps its authentication choice in local state. */}
+                    <OutboundSpecialProtocolSettings
+                      key={`${dialogMode}:${selected}`}
+                      ob={ob}
+                      patchOutbound={patchOutbound}
+                      t={t}
+                      streamIssues={outboundStreamIssues}
+                      onInvalidInputsChange={fields => reportInvalidStreamInputs('masque', fields)}
+                    />
 
                     {/* ── Server / endpoint (replaces raw `vnext` / `servers` JSON) ── */}
                     {PROXY_ENDPOINT_PROTOCOLS.has(ob.protocol) && <OutboundProxyEndpointSection ob={ob} patchOutbound={patchOutbound} t={t} />}
+                    {ob.protocol === 'vless' && (
+                      <VlessReverseSettings
+                        reverse={normalizeVlessReverseSetting(flattenOutboundSettings(ob).reverse)}
+                        onChange={reverse => patchOutboundWithSettingsMerge(ob, patchOutbound, settings => ({ ...settings, reverse }))}
+                        t={t}
+                      />
+                    )}
 
                     {/* ── Protocol-specific settings ──────────────────────── */}
                     {visibility?.settings && ob.protocol !== 'freedom' && ob.protocol !== 'blackhole' && ob.protocol !== 'dns' && settingsOrder.length > 0 && (
@@ -1147,7 +1212,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
 
                     {/* ── Stream + mux + chain proxy: stacked accordions (stream hidden for freedom/blackhole/dns — dedicated UIs) ── */}
                     {showOutboundStackedAccordions && (
-                      <Accordion type="multiple" className="!mt-0 mb-4 flex w-full flex-col gap-y-3">
+                      <OutboundStackedAccordion streamBlockingKey={streamAccordionBlockingKey}>
                         {showOutboundStreamSettingsAccordion && (
                           <OutboundStreamSettingsAccordion
                             ob={ob}
@@ -1156,6 +1221,8 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                             patchOutbound={patchOutbound}
                             t={t}
                             dialerProxyTagOptions={outbounds.map(o => o.tag).filter((tag): tag is string => typeof tag === 'string' && tag !== ob.tag)}
+                            streamIssues={outboundStreamIssues}
+                            onInvalidInputsChange={fields => reportInvalidStreamInputs('xdrive', fields)}
                           />
                         )}
                         {showStandaloneOutboundSockoptAccordion && (
@@ -1168,7 +1235,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
                         )}
                         {showOutboundFinalmaskAccordion && <OutboundFinalmaskAccordion ob={ob} patchOutbound={patchOutbound} t={t} />}
                         <OutboundAdvancedAccordion ob={ob} patchOutbound={patchOutbound} t={t} />
-                      </Accordion>
+                      </OutboundStackedAccordion>
                     )}
                   </form>
                 </Form>
@@ -1232,6 +1299,12 @@ function outboundStreamNetworkSelectLabel(net: string): string {
       return 'XHTTP'
     case 'splithttp':
       return 'SplitHTTP'
+    case 'xdrive':
+      return 'XDrive'
+    case 'masque':
+      return 'MASQUE'
+    case 'raw':
+      return 'RAW (TCP)'
     default:
       return net
   }
@@ -1260,22 +1333,6 @@ function OutboundProxyEndpointSection({ ob, patchOutbound, t }: OutboundProxyEnd
     patchOutboundWithSettingsMerge(ob, patchOutbound, s => ({ ...s, flow: '' }))
   }, [p, ob, flowStr, streamSecForFlow, patchOutbound])
 
-  if (p === 'vless' && hasVlessReverseSettings(flat)) {
-    const reverseTag = vlessReverseTagFromSettings(flat)
-    return (
-      <div className="rounded-md border p-4">
-        <p className="text-sm font-medium">{t('coreEditor.outbound.reverseSection', { defaultValue: 'Reverse proxy' })}</p>
-        <p className="text-muted-foreground mt-2 text-xs">
-          {t('coreEditor.outbound.reverseHint', {
-            defaultValue: reverseTag
-              ? `Traffic routed to this outbound is forwarded through reverse tag "${reverseTag}".`
-              : 'Set a reverse tag below. VLESS reverse mode does not use address, port, UUID, or encryption fields.',
-          })}
-        </p>
-      </div>
-    )
-  }
-
   const address = String(flat.address ?? '')
   const portStr = flat.port != null && flat.port !== '' ? String(flat.port) : ''
   const id = String(flat.id ?? '')
@@ -1283,6 +1340,9 @@ function OutboundProxyEndpointSection({ ob, patchOutbound, t }: OutboundProxyEnd
   const method = String(flat.method ?? 'aes-256-gcm')
   const encryption = String(flat.encryption ?? 'none')
   const flow = typeof flat.flow === 'string' ? flat.flow : ''
+  // No flow on xdrive; a stored one stays visible next to the kit error until Default is picked.
+  const streamTransport = outboundStreamTransportName(streamRec)
+  const flowOptions = vlessFlowSelectValues(streamTransport, flow, vlessVisionFlowsOk ? VLESS_FLOW_OPTIONS : [])
   const alterIdStr = flat.alterId != null && flat.alterId !== '' ? String(flat.alterId) : '0'
   const security = typeof flat.security === 'string' && flat.security ? flat.security : 'auto'
 
@@ -1367,16 +1427,14 @@ function OutboundProxyEndpointSection({ ob, patchOutbound, t }: OutboundProxyEnd
                 </SelectTrigger>
                 <SelectContent dir="ltr">
                   <SelectItem value="__none">{t('coreEditor.outbound.flowDefault', { defaultValue: 'Default (none)' })}</SelectItem>
-                  {vlessVisionFlowsOk
-                    ? VLESS_FLOW_OPTIONS.map(f => (
-                        <SelectItem key={f} value={f}>
-                          {f}
-                        </SelectItem>
-                      ))
-                    : null}
+                  {flowOptions.map(f => (
+                    <SelectItem key={f} value={f}>
+                      {f}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
-              {!vlessVisionFlowsOk ? (
+              {vlessVisionFlowHintShown(streamTransport, vlessVisionFlowsOk) ? (
                 <p className="text-muted-foreground text-xs">
                   {t('coreEditor.outbound.flowVisionRequiresTls', {
                     defaultValue: 'Vision flows require stream security TLS or REALITY (not “none”).',
@@ -1532,6 +1590,29 @@ function ProtocolSettingsGrid({ ob, settingsOrder, outboundCaps, form, patchOutb
   )
 }
 
+// ─── Stacked accordions ───────────────────────────────────────────────────────
+
+/**
+ * The dialog's stacked accordions (stream, sockopt, finalmask, mux, chain proxy). "Stream & Security" starts open when
+ * it holds a blocking kit issue (`streamBlockingKey`, a `streamIssueSetKey`), the others closed. Later it opens again
+ * only when that set gains an issue, so such an error is never left in a collapsed section, while a section the user
+ * collapsed stays collapsed as issues get fixed.
+ */
+function OutboundStackedAccordion({ streamBlockingKey, children }: { streamBlockingKey: string; children: ReactNode }) {
+  const [openItems, setOpenItems] = useState<string[]>(() => (streamIssueSetGained('', streamBlockingKey) ? ['stream'] : []))
+  const previousBlockingKey = useRef(streamBlockingKey)
+  useEffect(() => {
+    const gained = streamIssueSetGained(previousBlockingKey.current, streamBlockingKey)
+    previousBlockingKey.current = streamBlockingKey
+    if (gained) setOpenItems(prev => (prev.includes('stream') ? prev : [...prev, 'stream']))
+  }, [streamBlockingKey])
+  return (
+    <Accordion type="multiple" value={openItems} onValueChange={setOpenItems} className="!mt-0 mb-4 flex w-full flex-col gap-y-3">
+      {children}
+    </Accordion>
+  )
+}
+
 // ─── Stream Settings Accordion ────────────────────────────────────────────────
 
 interface OutboundStreamSettingsAccordionProps {
@@ -1541,6 +1622,10 @@ interface OutboundStreamSettingsAccordionProps {
   patchOutbound: (next: Outbound) => void
   t: (key: string, opts?: Record<string, unknown>) => string
   dialerProxyTagOptions: readonly string[]
+  /** Kit issues the MASQUE and XDrive forms own (`streamFieldIssuesForOutbound`, `[]` for other outbounds). */
+  streamIssues: readonly StreamFieldIssue[]
+  /** Inputs of the XDrive box holding text that does not parse (`[]` once it unmounts). */
+  onInvalidInputsChange: (fields: readonly string[]) => void
 }
 
 /** Same ALPN editor as inbound stream/TLS (`XrayParityFormControl` treats `alpn` specially). */
@@ -1550,22 +1635,27 @@ const OUTBOUND_TLS_ALPN_PARITY_FIELD = {
   type: '[]string',
 } as XrayGeneratedFormField
 
-function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutbound, t, dialerProxyTagOptions }: OutboundStreamSettingsAccordionProps) {
+function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutbound, t, dialerProxyTagOptions, streamIssues, onInvalidInputsChange }: OutboundStreamSettingsAccordionProps) {
+  const realityFingerprintId = useId()
   const streamSecurity = normalizeOutboundStreamSecurity(obStreamSettings?.security)
   const sockoptValue =
     obStreamSettings && typeof obStreamSettings.sockopt === 'object' && obStreamSettings.sockopt !== null && !Array.isArray(obStreamSettings.sockopt)
       ? (obStreamSettings.sockopt as Record<string, unknown>)
       : undefined
-  const rawNetwork = typeof obStreamSettings?.network === 'string' ? obStreamSettings.network.trim().toLowerCase() : ''
+  const rawNetwork = outboundStreamTransportName(obStreamSettings)
 
-  const streamNetworkSelectValues = useMemo(() => getOutboundStreamNetworkSelectValues(streamSecurity, rawNetwork || 'tcp'), [streamSecurity, rawNetwork])
+  const streamNetworkSelectValues = useMemo(() => getOutboundStreamNetworkSelectValues(streamSecurity, rawNetwork || 'tcp', ob.protocol), [streamSecurity, rawNetwork, ob.protocol])
 
   const streamNetwork = useMemo(() => {
     if (rawNetwork && streamNetworkSelectValues.includes(rawNetwork)) return rawNetwork
     return streamNetworkSelectValues.includes('tcp') ? 'tcp' : (streamNetworkSelectValues[0] ?? 'tcp')
   }, [rawNetwork, streamNetworkSelectValues])
+  /** The network whose settings blocks show: a stored `raw` (Xray's name for tcp) keeps the TCP block. */
+  const streamSectionNetwork = outboundStreamSectionNetwork(streamNetwork)
 
   const realityTransportOk = outboundStreamNetworkCompatibleWithReality(streamNetwork)
+  const storedXdriveSettings = obStreamSettings?.xdriveSettings
+  const xdriveSettings = isPlainObject(storedXdriveSettings) ? storedXdriveSettings : {}
 
   /** Imported / hand-edited JSON can pair REALITY with ws/h2/etc.; kit rejects — coerce to TLS like inbound editor. */
   useEffect(() => {
@@ -1649,15 +1739,15 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
               dir="ltr"
               value={streamNetwork}
               onValueChange={v => {
+                // Writes the key in use (`method` or `network`), seeds `xdriveSettings` and an enabled mux when entering
+                // xdrive, and drops a stale `xdriveSettings` or `masqueSettings` block.
+                const next = outboundWithStreamNetwork(ob as Record<string, unknown>, v)
                 if (streamSecurity === 'reality' && !outboundStreamNetworkCompatibleWithReality(v)) {
-                  patchStreamSettings({
-                    network: v,
-                    security: 'tls',
-                    realitySettings: undefined,
-                  })
-                  return
+                  const nextStream: Record<string, unknown> = { ...(next.streamSettings as Record<string, unknown>), security: 'tls' }
+                  delete nextStream.realitySettings
+                  next.streamSettings = nextStream
                 }
-                patchStreamSettings({ network: v })
+                patchOutbound(stripEmptyStreamSettingsFromRecord(next) as Outbound)
               }}
             >
               <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
@@ -1671,6 +1761,7 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                 ))}
               </SelectContent>
             </Select>
+            <FieldMessages issues={streamIssues} field="transport" />
           </FieldRow>
 
           {/* Security layer */}
@@ -1717,19 +1808,36 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                 <SelectValue />
               </SelectTrigger>
               <SelectContent dir="ltr">
-                <SelectItem value="none">None</SelectItem>
-                <SelectItem value="tls">TLS</SelectItem>
-                {realityTransportOk ? (
-                  <SelectItem value="reality">Reality</SelectItem>
-                ) : (
-                  <SelectItem value="reality" disabled>
-                    {t('coreEditor.outbound.realityUnavailableTransport', {
-                      defaultValue: 'Reality (not available for this transport)',
-                    })}
-                  </SelectItem>
-                )}
+                {getOutboundStreamSecuritySelectValues(ob.protocol, streamSecurity).map(security => {
+                  if (security === 'none') {
+                    return (
+                      <SelectItem key={security} value="none">
+                        None
+                      </SelectItem>
+                    )
+                  }
+                  if (security === 'tls') {
+                    return (
+                      <SelectItem key={security} value="tls">
+                        TLS
+                      </SelectItem>
+                    )
+                  }
+                  return realityTransportOk ? (
+                    <SelectItem key={security} value="reality">
+                      Reality
+                    </SelectItem>
+                  ) : (
+                    <SelectItem key={security} value="reality" disabled>
+                      {t('coreEditor.outbound.realityUnavailableTransport', {
+                        defaultValue: 'Reality (not available for this transport)',
+                      })}
+                    </SelectItem>
+                  )
+                })}
               </SelectContent>
             </Select>
+            <FieldMessages issues={streamIssues} field="security" />
           </FieldRow>
 
           {/* ── TLS ─────────────────────────────────────────────────── */}
@@ -1740,6 +1848,18 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                 <Shield className="text-muted-foreground h-3.5 w-3.5 shrink-0" aria-hidden />
                 <p className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">{t('coreEditor.outbound.tlsSettings', { defaultValue: 'TLS Settings' })}</p>
               </div>
+
+              <FieldRow label={t('coreEditor.transportFields.pinnedpeercertsha256', { defaultValue: 'Pinned Peer Cert SHA256' })} wide>
+                <div className="flex flex-wrap items-start gap-2">
+                  <Input
+                    dir="ltr"
+                    className="h-10 min-w-0 flex-1 font-mono text-xs"
+                    value={typeof tlsSettings?.pinnedPeerCertSha256 === 'string' ? tlsSettings.pinnedPeerCertSha256 : ''}
+                    onChange={event => patchTls({ pinnedPeerCertSha256: event.target.value || undefined })}
+                  />
+                  <CertificateFingerprintButton request={outboundCertificateFingerprintRequest(ob)} onFingerprint={fingerprint => patchTls({ pinnedPeerCertSha256: fingerprint })} />
+                </div>
+              </FieldRow>
 
               <FieldRow label={t('coreEditor.field.serverName', { defaultValue: 'Server Name (SNI)' })}>
                 <Input
@@ -1772,23 +1892,26 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                 </Select>
               </FieldRow>
 
-              <FieldRow label={t('coreEditor.field.alpn', { defaultValue: 'ALPN Protocols' })} wide>
-                <XrayParityFormControl
-                  field={OUTBOUND_TLS_ALPN_PARITY_FIELD}
-                  value={outboundSettingToString(tlsSettings?.alpn, OUTBOUND_TLS_ALPN_PARITY_FIELD)}
-                  className="w-full"
-                  onChange={raw => {
-                    try {
-                      const parsed = parseOutboundSettingValue(OUTBOUND_TLS_ALPN_PARITY_FIELD, raw)
-                      patchTls({
-                        alpn: Array.isArray(parsed) && parsed.length > 0 ? (parsed as string[]) : undefined,
-                      })
-                    } catch {
-                      /* wait for valid selection */
-                    }
-                  }}
-                />
-              </FieldRow>
+              {/* The MASQUE box's HTTP version select owns the ALPN. */}
+              {ob.protocol !== 'masque' && (
+                <FieldRow label={t('coreEditor.field.alpn', { defaultValue: 'ALPN Protocols' })} wide>
+                  <XrayParityFormControl
+                    field={OUTBOUND_TLS_ALPN_PARITY_FIELD}
+                    value={outboundSettingToString(tlsSettings?.alpn, OUTBOUND_TLS_ALPN_PARITY_FIELD)}
+                    className="w-full"
+                    onChange={raw => {
+                      try {
+                        const parsed = parseOutboundSettingValue(OUTBOUND_TLS_ALPN_PARITY_FIELD, raw)
+                        patchTls({
+                          alpn: Array.isArray(parsed) && parsed.length > 0 ? (parsed as string[]) : undefined,
+                        })
+                      } catch {
+                        /* wait for valid selection */
+                      }
+                    }}
+                  />
+                </FieldRow>
+              )}
 
               <div className="flex items-center justify-between rounded-lg border px-3 py-2.5 sm:col-span-2">
                 <div>
@@ -1905,7 +2028,13 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                   value={typeof realitySettings?.fingerprint === 'string' ? realitySettings.fingerprint : '__none'}
                   onValueChange={v => patchReality({ fingerprint: v === '__none' ? undefined : v })}
                 >
-                  <SelectTrigger className="h-10 w-full min-w-0" dir="ltr">
+                  <SelectTrigger
+                    id={realityFingerprintId}
+                    aria-label={t('coreEditor.field.fingerprint', { defaultValue: 'TLS Fingerprint' })}
+                    aria-describedby={`${realityFingerprintId}-description`}
+                    className="h-10 w-full min-w-0"
+                    dir="ltr"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent dir="ltr">
@@ -1917,6 +2046,12 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                     ))}
                   </SelectContent>
                 </Select>
+                <RealityFingerprintWarning
+                  id={`${realityFingerprintId}-description`}
+                  controlId={realityFingerprintId}
+                  fingerprint={typeof realitySettings?.fingerprint === 'string' ? realitySettings.fingerprint : 'chrome'}
+                  onUseChrome={() => patchReality({ fingerprint: 'chrome' })}
+                />
               </FieldRow>
 
               <FieldRow label={t('coreEditor.field.publicKey', { defaultValue: 'Server Public Key' })} wide>
@@ -2036,7 +2171,7 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
           )}
 
           {/* ── TCP HTTP obfuscation ──────────────────────────────────── */}
-          {streamNetwork === 'tcp' && (
+          {streamSectionNetwork === 'tcp' && (
             <>
               <Separator className="sm:col-span-2" />
               <div className="flex flex-col gap-3 sm:col-span-2">
@@ -2081,6 +2216,21 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
                   />
                 )}
               </div>
+            </>
+          )}
+
+          {/* ── XDrive ───────────────────────────────────────────────── */}
+          {streamNetwork === 'xdrive' && (
+            <>
+              <Separator className="sm:col-span-2" />
+              <XdriveSettingsFields
+                value={xdriveSettings}
+                onChange={next => patchStreamSettings({ xdriveSettings: next })}
+                issues={streamIssues}
+                onInvalidInputsChange={onInvalidInputsChange}
+                t={t}
+                shownElsewhere={['transport', 'security']}
+              />
             </>
           )}
 
@@ -2182,13 +2332,16 @@ interface OutboundAdvancedAccordionProps {
 }
 
 function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAccordionProps) {
-  const mux = (ob as { mux?: Record<string, unknown> }).mux ?? null
+  const settings = flattenOutboundSettings(ob)
+  const mux = settings.multiplex as Record<string, unknown> | undefined
   const proxySettings = (ob as { proxySettings?: Record<string, unknown> }).proxySettings ?? null
 
   const patchMux = (patch: Record<string, unknown> | null) => {
     const base = { ...(ob as Record<string, unknown>) }
-    if (patch == null) delete base.mux
-    else base.mux = patch
+    delete base.mux
+    if (patch == null) delete settings.multiplex
+    else settings.multiplex = patch
+    base.settings = settings
     patchOutbound(stripSparseOutboundEnvelope(base) as Outbound)
   }
 
@@ -2207,13 +2360,13 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
   ]
 
   const muxBlock =
-    'mux' in ob ? (
-      <AccordionItem value="mux" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
+    ob.protocol === 'vless' || ob.protocol === 'vmess' ? (
+      <AccordionItem key="mux" value="mux" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
         <AccordionTrigger>
           <div className="flex flex-wrap items-center gap-2">
             <RefreshCw className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
             <span>{t('coreEditor.outbound.muxSection', { defaultValue: 'Multiplexing (Mux)' })}</span>
-            {mux?.enabled === true && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
+            {mux !== undefined && <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] font-medium">{t('enabled', { defaultValue: 'on' })}</span>}
           </div>
         </AccordionTrigger>
         <AccordionContent className="px-2 pb-4">
@@ -2223,47 +2376,26 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
                 <p className="text-sm font-medium">{t('coreEditor.outbound.mux.enabled', { defaultValue: 'Enable Mux' })}</p>
                 <p className="text-muted-foreground text-xs">{t('coreEditor.outbound.mux.enabledHint', { defaultValue: 'Multiplex multiple streams over one connection' })}</p>
               </div>
-              <Switch checked={mux?.enabled === true} onCheckedChange={checked => patchMux(checked ? { ...(mux ?? {}), enabled: true } : mux ? { ...mux, enabled: false } : null)} />
+              <Switch checked={mux !== undefined} onCheckedChange={checked => patchMux(checked ? { maxInnerConns: 128 } : null)} />
             </div>
 
-            {mux?.enabled === true && (
+            {mux !== undefined && (
               <>
                 <Separator />
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <FieldRow label={t('coreEditor.outbound.mux.concurrency', { defaultValue: 'Concurrency' })}>
-                    <Input
-                      key={String(mux.concurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.concurrency !== undefined ? String(mux.concurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, concurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
-                  <FieldRow label={t('coreEditor.outbound.mux.xudpConcurrency', { defaultValue: 'XUDP Concurrency' })}>
-                    <Input
-                      key={String(mux.xudpConcurrency ?? '')}
-                      type="number"
-                      dir="ltr"
-                      inputMode="numeric"
-                      className="h-10"
-                      placeholder="8"
-                      defaultValue={mux.xudpConcurrency !== undefined ? String(mux.xudpConcurrency) : ''}
-                      onBlur={e => {
-                        const v = e.target.value.trim()
-                        const n = Number(v)
-                        patchMux({ ...mux, xudpConcurrency: v === '' ? undefined : Number.isFinite(n) ? n : undefined })
-                      }}
-                    />
-                  </FieldRow>
-
+                  {(['maxInnerConns', 'xudpMaxInnerConns', 'maxReuseTimes', 'xudpMaxReuseTimes'] as const).map(key => (
+                    <FieldRow key={key} label={t('hostsDialog.' + key, { defaultValue: key })}>
+                      <Input
+                        type="number"
+                        dir="ltr"
+                        min={0}
+                        max={key.endsWith('Conns') ? 32767 : 2147483647}
+                        placeholder={key.endsWith('Conns') ? '0' : '1024'}
+                        value={String(mux[key] ?? '')}
+                        onChange={e => patchMux({ ...mux, [key]: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      />
+                    </FieldRow>
+                  ))}
                   <FieldRow label={t('coreEditor.outbound.mux.xudpProxyUDP443', { defaultValue: 'UDP Port 443 Handling' })} wide>
                     <Select
                       dir="ltr"
@@ -2292,7 +2424,7 @@ function OutboundAdvancedAccordion({ ob, patchOutbound, t }: OutboundAdvancedAcc
 
   const proxyBlock =
     'proxySettings' in ob ? (
-      <AccordionItem value="proxy" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
+      <AccordionItem key="proxy" value="proxy" className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
         <AccordionTrigger>
           <div className="flex flex-wrap items-center gap-2">
             <Shield className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />

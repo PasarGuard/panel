@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { useChartViewType } from '@/hooks/use-chart-view-type'
 import useDirDetection from '@/hooks/use-dir-detection'
+import { useChartPeriodLimit } from '@/hooks/use-chart-period-limit'
 import { Period, useGetUsersUsage, UserUsageStat } from '@/service/api'
 import {
   CHART_PERIOD_OVERRIDE_AUTO,
@@ -15,9 +16,11 @@ import {
   getChartQueryRangeFromShortcut,
   getChartXAxisInterval,
   resolvePeriodOverride,
+  USAGE_RECORD_BUCKET_MINUTES,
 } from '@/utils/chart-period-utils'
 import { getChartRenderFlags } from '@/utils/chart-performance'
 import { formatBytes } from '@/utils/formatByte'
+import { getUsageTrend } from '@/utils/usageTrend'
 import { SearchXIcon, TrendingDown, TrendingUp } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -138,7 +141,8 @@ const DataUsageChart = ({ adminUsername }: { adminUsername?: string }) => {
     [t],
   )
   const [periodOption, setPeriodOption] = useState<PeriodOption>(() => PERIOD_OPTIONS.find(opt => opt.value === '7d') ?? PERIOD_OPTIONS[0])
-  const [periodOverride, setPeriodOverride] = useState<ChartPeriodOverride>(CHART_PERIOD_OVERRIDE_AUTO)
+  const [selectedPeriodOverride, setPeriodOverride] = useState<ChartPeriodOverride>(CHART_PERIOD_OVERRIDE_AUTO)
+  const { allowedPeriods, periodOverride } = useChartPeriodLimit({ shortcut: periodOption.value }, selectedPeriodOverride, setPeriodOverride, { recordBucketMinutes: USAGE_RECORD_BUCKET_MINUTES })
 
   // Update periodOption when PERIOD_OPTIONS changes (e.g., language change)
   useEffect(() => {
@@ -169,7 +173,7 @@ const DataUsageChart = ({ adminUsername }: { adminUsername?: string }) => {
     [activePeriod, adminUsername, queryRange.startDate, queryRange.endDate],
   )
 
-  const { data, isLoading } = useGetUsersUsage(usersUsageParams, {
+  const { data, dataUpdatedAt, isLoading } = useGetUsersUsage(usersUsageParams, {
     query: {
       refetchInterval: 1000 * 60 * 5,
     },
@@ -196,14 +200,16 @@ const DataUsageChart = ({ adminUsername }: { adminUsername?: string }) => {
     [statsArr, activePeriod, i18n.language, periodOption],
   )
 
-  const trend = useMemo(() => {
-    if (!chartData || chartData.length < 2) return null
-    const last = (chartData[chartData.length - 1] as { traffic: number })?.traffic || 0
-    const prev = (chartData[chartData.length - 2] as { traffic: number })?.traffic || 0
-    if (prev === 0) return null
-    const percent = ((last - prev) / prev) * 100
-    return percent
-  }, [chartData])
+  const trend = useMemo(
+    () =>
+      getUsageTrend(
+        chartData.map(point => ({ periodStart: point.period_start, usage: point.traffic })),
+        activePeriod,
+        queryRange,
+        dataUpdatedAt,
+      ),
+    [chartData, activePeriod, queryRange, dataUpdatedAt],
+  )
 
   // Calculate total usage during period
   const totalUsageDuringPeriod = useMemo(() => {
@@ -254,7 +260,7 @@ const DataUsageChart = ({ adminUsername }: { adminUsername?: string }) => {
               ))}
             </SelectContent>
           </Select>
-          <PeriodSelector value={periodOverride} onValueChange={setPeriodOverride} />
+          <PeriodSelector value={periodOverride} onValueChange={setPeriodOverride} allowedPeriods={allowedPeriods} />
         </div>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col justify-center overflow-hidden p-2 sm:p-6">

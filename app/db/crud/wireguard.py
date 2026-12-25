@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import heapq
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -240,14 +241,32 @@ def _usable_capacity(ns: WgNamespace) -> int:
     return max(0, last_host - 1 - in_range_reserved)
 
 
-def _take_offset(ns: WgNamespace, row: WireGuardSubnet) -> int:
-    """Pop the lowest valid free offset, or advance the high-water mark. Mutates the row."""
-    free = list(row.free_offsets or [])
-    valid = [offset for offset in free if offset_valid(ns, offset)]
-    if valid:
-        offset = min(valid)
+def _take_offset(
+    ns: WgNamespace,
+    row: WireGuardSubnet,
+    valid_heaps: dict[str, tuple[list, list[int]]] | None = None,
+) -> int:
+    """Pop the lowest valid free offset, or advance the high-water mark. Mutates the row.
+
+    A batch passes one valid_heaps dict for all its takes: it keeps a min-heap of the valid free
+    offsets, so each take does not rescan the whole free-list. The heap belongs to the exact
+    free_offsets list object it was built from; any other write replaces that list (they all
+    assign a new one), and the heap is then rebuilt.
+    """
+    free = row.free_offsets or []
+    cached = valid_heaps.get(ns.key) if valid_heaps is not None else None
+    if cached is not None and cached[0] is free:
+        heap = cached[1]
+    else:
+        heap = [offset for offset in free if offset_valid(ns, offset)]
+        heapq.heapify(heap)
+    if heap:
+        offset = heapq.heappop(heap)
+        free = list(free)
         free.remove(offset)
         row.free_offsets = free
+        if valid_heaps is not None:
+            valid_heaps[ns.key] = (free, heap)
         return offset
     offset = row.next_offset
     while offset in ns.reserved:
@@ -391,9 +410,7 @@ async def get_users_accessible_tags(db: AsyncSession, user_ids: list[int]) -> di
     return tags_by_user
 
 
-async def get_users_accessible_tags_by_inbound_tags(
-    db: AsyncSession, tags: Iterable[str]
-) -> dict[int, set[str]]:
+async def get_users_accessible_tags_by_inbound_tags(db: AsyncSession, tags: Iterable[str]) -> dict[int, set[str]]:
     """Like get_users_accessible_tags but for all users that can reach any of `tags` (no giant IN)."""
     tag_list = list(tags)
     if not tag_list:
@@ -433,9 +450,7 @@ def _peer_ips_present_clause():
 
 async def _user_ids_with_peer_ips(db: AsyncSession) -> list[int]:
     """Return user ids that have a non-empty wireguard.peer_ips array."""
-    rows = (
-        await db.execute(select(User.id).where(_peer_ips_present_clause()).order_by(User.id))
-    ).scalars().all()
+    rows = (await db.execute(select(User.id).where(_peer_ips_present_clause()).order_by(User.id))).scalars().all()
     return list(rows)
 
 
@@ -462,6 +477,8 @@ async def ensure_wireguard_subnet_pools(db: AsyncSession) -> None:
 
     Used on core create so we do not run a full user reconcile; allocations happen when
     groups gain the inbound via sync_users_allocations.
+    The rows stay locked until commit: a transaction that locks user rows before it allocates
+    calls this first, to keep the pool -> users lock order of every other writer.
     """
     namespaces = wg_namespaces(await get_wg_cores(db))
     if not namespaces:
@@ -520,18 +537,14 @@ async def sync_users_allocations(
         tags_by_user = await get_users_accessible_tags(db, [user.id for user in users])
 
     targets_by_user = {
-        user.id: {ns.key for ns in namespaces.values() if ns.tags & tags_by_user.get(user.id, set())}
-        for user in users
+        user.id: {ns.key for ns in namespaces.values() if ns.tags & tags_by_user.get(user.id, set())} for user in users
     }
     candidate_keys = {
         candidate
         for user in users
-        if targets_by_user[user.id]
-        and (candidate := _wireguard_candidate_public_key(user.proxy_settings)) is not None
+        if targets_by_user[user.id] and (candidate := _wireguard_candidate_public_key(user.proxy_settings)) is not None
     }
-    outside_keys = await _stored_wireguard_keys_in_use(
-        db, candidate_keys, [user.id for user in users]
-    )
+    outside_keys = await _stored_wireguard_keys_in_use(db, candidate_keys, [user.id for user in users])
     by_candidate: dict[str, list[int]] = {}
     for user in users:
         if not targets_by_user[user.id]:
@@ -553,6 +566,7 @@ async def sync_users_allocations(
     rows = await _lock_subnet_rows(db, touched_keys)
 
     changed: list[User] = []
+    valid_heaps: dict[str, tuple[list, list[int]]] = {}
     for user in users:
         targets = targets_by_user[user.id]
         old_ips = _user_peer_ips(user.proxy_settings)
@@ -572,7 +586,7 @@ async def sync_users_allocations(
                 _give_back(rows[ns.key], [offset])
 
         for key in sorted(targets - set(kept)):
-            kept[key] = _take_offset(namespaces[key], rows[key])
+            kept[key] = _take_offset(namespaces[key], rows[key], valid_heaps)
 
         new_ips = sorted(
             (render_peer_ip(namespaces[key].subnet, offset) for key, offset in kept.items()),
@@ -582,9 +596,7 @@ async def sync_users_allocations(
         if new_ips != old_ips:
             _set_user_peer_ips(user, new_ips)
             user_changed = True
-        if targets and _ensure_wireguard_keys(
-            user, shared_keys=shared_keys, occupied_keys=occupied_keys
-        ):
+        if targets and _ensure_wireguard_keys(user, shared_keys=shared_keys, occupied_keys=occupied_keys):
             user_changed = True
         if user_changed:
             changed.append(user)
@@ -622,6 +634,20 @@ async def _release_proxy_settings(db: AsyncSession, settings_list: Iterable[dict
     await db.flush()
 
 
+async def lock_users_subnets(db: AsyncSession, settings_list: Iterable[dict | None]) -> None:
+    """Lock the subnet rows these users' peer IPs belong to. Callers that lock user rows take this first, in the
+    same order as the allocation paths (subnet rows, then users), so the two cannot deadlock."""
+    namespaces = wg_namespaces(await get_wg_cores(db))
+    keys = set()
+    for proxy_settings in settings_list:
+        for entry in _user_peer_ips(proxy_settings):
+            host = peer_host(entry)
+            if host is not None and (ns := match_namespace(namespaces, *host)):
+                keys.add(ns.key)
+    if keys:
+        await _lock_subnet_rows(db, keys)
+
+
 async def release_users_allocations(db: AsyncSession, users: list[User]) -> None:
     """Give the users' peer IPs back to the pool (called right before user deletion)."""
     if not users:
@@ -629,12 +655,15 @@ async def release_users_allocations(db: AsyncSession, users: list[User]) -> None
     await _release_proxy_settings(db, [user.proxy_settings for user in users])
 
 
-async def release_allocations_by_user_ids(db: AsyncSession, user_ids: list[int]) -> None:
-    """Same as release_users_allocations for delete paths that only hold user ids."""
-    if not user_ids:
-        return
-    settings_list = (await db.execute(select(User.proxy_settings).where(User.id.in_(user_ids)))).scalars().all()
-    await _release_proxy_settings(db, settings_list)
+async def lock_all_subnets(db: AsyncSession) -> None:
+    """Lock every subnet row, for callers that find out which users they delete only by locking them. As with
+    ``lock_users_subnets``, take this before any user row."""
+    await db.execute(select(WireGuardSubnet.network).order_by(WireGuardSubnet.network).with_for_update())
+
+
+async def release_allocations(db: AsyncSession, settings_list: Iterable[dict | None]) -> None:
+    """Same as release_users_allocations for delete paths that only hold the users' proxy settings."""
+    await _release_proxy_settings(db, list(settings_list))
 
 
 # --- full rebuild (core lifecycle & repair) ---------------------------------

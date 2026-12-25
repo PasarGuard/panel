@@ -22,7 +22,9 @@ class FakeDB:
 
 
 def setup_node(monkeypatch, *, health=Health.HEALTHY, state=None):
-    db_node = SimpleNamespace(id=91, name="node", status=NodeStatus.connected, core_config_id=1, keep_alive=60)
+    db_node = SimpleNamespace(
+        id=91, name="node", status=NodeStatus.connected, core_config_id=1, keep_alive=60, default_timeout=10
+    )
     core = SimpleNamespace(type=None, inbounds=["in"], protocols=frozenset(), to_str=lambda: "{}")
     info = SimpleNamespace(started=True, node_version="0.5.4", core_version="26.3.27")
     node = SimpleNamespace(
@@ -30,6 +32,7 @@ def setup_node(monkeypatch, *, health=Health.HEALTHY, state=None):
         get_versions=AsyncMock(return_value=(info.node_version, info.core_version)),
         get_lifecycle_state=AsyncMock(return_value=state),
         info=AsyncMock(return_value=info),
+        set_reported_versions=AsyncMock(),
         connect=AsyncMock(),
         _work_available=asyncio.Event(),
         _ensure_sync_worker_running=AsyncMock(),
@@ -44,7 +47,9 @@ def setup_node(monkeypatch, *, health=Health.HEALTHY, state=None):
     monkeypatch.setattr(node_operation.node_manager, "update_node", AsyncMock(return_value=node))
     monkeypatch.setattr(node_operation.node_manager, "get_node", AsyncMock(return_value=node))
     reads = AsyncMock(return_value=[object()])
-    monkeypatch.setattr(node_operation, "core_users", reads)
+    monkeypatch.setattr(node_operation, "GetDB", FakeDB)
+    monkeypatch.setattr(node_operation, "read_node_users", reads)
+    monkeypatch.setattr(node_operation, "core_users_from_rows", lambda rows, *_args: rows)
     monkeypatch.setattr(node_operation, "update_node_status", AsyncMock())
     monkeypatch.setattr(node_operation, "bulk_update_node_status", AsyncMock())
     monkeypatch.setattr(node_operation.notification, "connect_node", AsyncMock())
@@ -95,35 +100,13 @@ async def test_sibling_loads_users_when_remote_core_needs_start(monkeypatch):
 @pytest.mark.asyncio
 async def test_bulk_start_reuses_one_deferred_snapshot_per_core(monkeypatch):
     db_node, node, reads = setup_node(monkeypatch, health=Health.NOT_CONNECTED)
+    monkeypatch.setattr(node_operation, "needs_shared_bridge_memory", lambda: False)
     nodes = [SimpleNamespace(**(vars(db_node) | {"id": index})) for index in range(12)]
     operation = NodeOperation.__new__(NodeOperation)
     await operation._connect_nodes_bulk_local(FakeDB(), nodes)
     reads.assert_awaited_once()
     assert node.start.await_count == 12
     assert all(call.kwargs["users"] is reads.return_value for call in node.start.await_args_list)
-
-
-@pytest.mark.asyncio
-async def test_deferred_core_reads_do_not_overlap_on_shared_session(monkeypatch):
-    cores = {index: SimpleNamespace(inbounds=[str(index)], protocols=frozenset()) for index in (1, 2)}
-    monkeypatch.setattr(node_operation.core_manager, "get_cores", AsyncMock(return_value=cores))
-    active = 0
-
-    async def read(*, db, inbound_tags, allowed_protocols):
-        nonlocal active
-        assert active == 0
-        active += 1
-        await asyncio.sleep(0.01)
-        active -= 1
-        return inbound_tags
-
-    reads = AsyncMock(side_effect=read)
-    monkeypatch.setattr(node_operation, "core_users", reads)
-    _, loaders = await NodeOperation._get_core_users_map(FakeDB(), {1, 2}, lazy=True)
-    reads.assert_not_awaited()
-    result = await asyncio.gather(loaders[1](), loaders[2](), loaders[1](), loaders[2]())
-    assert result == [["1"], ["2"], ["1"], ["2"]]
-    assert reads.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -192,6 +175,7 @@ async def test_failed_sync_recovers_local_attachment_with_cooldown(monkeypatch):
 async def test_failed_sync_does_not_mask_dead_backend(monkeypatch):
     db_node, node, _ = setup_node(monkeypatch, health=Health.BROKEN)
     node.requires_hard_reset = MagicMock(return_value=True)
+    monkeypatch.setattr(node_checker, "_owns_health_checks", lambda: True)
     monkeypatch.setattr(node_checker, "GetDB", FakeDB)
     monkeypatch.setattr(node_checker, "get_bridge_memory", lambda: (None, None, None))
     monkeypatch.setattr(NodeOperation, "_update_single_node_status", AsyncMock())

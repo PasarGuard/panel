@@ -1,4 +1,4 @@
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -12,6 +12,8 @@ from app.models.user_template import (
     UserTemplateSimpleSortOption,
 )
 
+from .admin_role import remove_ids_from_role_access
+from .general import fetch_simple_list
 from .group import get_groups_by_ids
 
 
@@ -47,10 +49,10 @@ async def create_user_template(db: AsyncSession, user_template: UserTemplateCrea
         expire_duration=user_template.expire_duration,
         username_prefix=user_template.username_prefix,
         username_suffix=user_template.username_suffix,
+        extra_settings=None,
         groups=await get_groups_by_ids(db, user_template.group_ids, load_users=False, load_inbounds=False)
         if user_template.group_ids
         else None,
-        extra_settings=user_template.extra_settings.dict() if user_template.extra_settings else None,
         status=user_template.status,
         reset_usages=user_template.reset_usages,
         on_hold_timeout=user_template.on_hold_timeout,
@@ -95,8 +97,6 @@ async def modify_user_template(
         db_user_template.groups = await get_groups_by_ids(
             db, modified_user_template.group_ids, load_users=False, load_inbounds=False
         )
-    if modified_user_template.extra_settings is not None:
-        db_user_template.extra_settings = modified_user_template.extra_settings.dict()
     if modified_user_template.status is not None:
         db_user_template.status = modified_user_template.status
     if modified_user_template.reset_usages is not None:
@@ -122,6 +122,7 @@ async def remove_user_template(db: AsyncSession, db_user_template: UserTemplate)
         db (AsyncSession): Database session.
         db_user_template (UserTemplate): The user template object to be removed.
     """
+    await remove_ids_from_role_access(db, "allowed_template_ids", [db_user_template.id])
     await db.delete(db_user_template)
     await db.commit()
 
@@ -204,23 +205,13 @@ async def get_user_templates_simple(
     else:
         stmt = stmt.order_by(UserTemplate.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def remove_user_templates(db: AsyncSession, template_ids: list[int]) -> None:
@@ -237,6 +228,9 @@ async def remove_user_templates(db: AsyncSession, template_ids: list[int]) -> No
     await db.execute(
         delete(template_group_association).where(template_group_association.c.user_template_id.in_(template_ids))
     )
-    await db.execute(update(NextPlan).where(NextPlan.user_template_id.in_(template_ids)).values(user_template_id=None))
+    # A template next plan keeps its limits in the template, so it cannot outlive it: delete it like the
+    # single delete's ORM cascade does (with the reference nulled it would renew to unlimited, never expiring).
+    await db.execute(delete(NextPlan).where(NextPlan.user_template_id.in_(template_ids)))
     await db.execute(delete(UserTemplate).where(UserTemplate.id.in_(template_ids)))
+    await remove_ids_from_role_access(db, "allowed_template_ids", template_ids)
     await db.commit()

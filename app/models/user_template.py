@@ -1,21 +1,10 @@
-import json
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.models import DataLimitResetStrategy, UserStatusCreate
-from app.models.proxy import ShadowsocksMethods
 
 from .validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS, ListValidator, UserValidator
-
-
-class ExtraSettings(BaseModel):
-    method: ShadowsocksMethods | None = Field(ShadowsocksMethods.CHACHA20_POLY1305)
-
-    def dict(self, *, no_obj=True, **kwargs):
-        if no_obj:
-            return json.loads(self.model_dump_json())
-        return super().model_dump(**kwargs)
 
 
 class UserTemplate(BaseModel):
@@ -31,7 +20,6 @@ class UserTemplate(BaseModel):
     username_prefix: str | None = Field(max_length=20, default=None)
     username_suffix: str | None = Field(max_length=20, default=None)
     group_ids: list[int]
-    extra_settings: ExtraSettings | None = None
     status: UserStatusCreate | None = None
     reset_usages: bool | None = None
     on_hold_timeout: int | None = None
@@ -48,6 +36,14 @@ class UserTemplateWithValidator(UserTemplate):
     @classmethod
     def validate_username(cls, v):
         return UserValidator.validate_username(v, False, True)
+
+    @field_validator("on_hold_timeout", check_fields=False)
+    @classmethod
+    def validate_on_hold_timeout(cls, v):
+        # Bound on input only, like next_plan expire: UserTemplateResponse must still load stored rows.
+        if v is not None and not 0 <= v <= MAX_ON_HOLD_EXPIRE_DURATION_SECONDS:
+            raise ValueError(f"on_hold_timeout must be between 0 and {MAX_ON_HOLD_EXPIRE_DURATION_SECONDS} seconds")
+        return v
 
 
 class UserTemplateCreate(UserTemplateWithValidator):

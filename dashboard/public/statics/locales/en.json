@@ -1,4 +1,54 @@
 {
+  "usersView": {
+    "customize": "Customize view",
+    "description": "Add optional columns or mobile details while keeping the original layout. Changes are saved in this browser.",
+    "columnsHint": "Choose extra columns and drag their handles to reorder them. Usage and actions stay at the end.",
+    "dragField": "Drag to reorder {{field}}",
+    "desktop": "Desktop columns",
+    "mobile": "Mobile fields",
+    "expandedHint": "Choose extra properties below the original expanded details. Drag their handles to reorder them.",
+    "search": "Search properties…",
+    "preview": "Preview",
+    "fixedDesktop": "Username, ID, online indicator, status, expiry, usage and actions keep their original display and positions.",
+    "fixedMobile": "The compact row and expanded usage, expiry, online status, ID and actions keep their original display.",
+    "resetDefaults": "Reset to default",
+    "storageError": "Your view was applied, but this browser could not save it. It may reset after a reload.",
+    "unlimited": "Unlimited",
+    "pendingActivation": "Pending activation",
+    "carryOver": "Carry over",
+    "durationHours_one": "{{count}} hour",
+    "durationHours_other": "{{count}} hours",
+    "durationMinutes_one": "{{count}} minute",
+    "durationMinutes_other": "{{count}} minutes",
+    "durationSeconds_one": "{{count}} second",
+    "durationSeconds_other": "{{count}} seconds",
+    "durationDays_one": "{{count}} day",
+    "durationDays_other": "{{count}} days",
+    "template": "Template",
+    "actions": "User actions",
+    "fields": {
+      "creator": "Created by",
+      "created_at": "Created at",
+      "edit_at": "Edited at",
+      "remaining_traffic": "Remaining traffic",
+      "groups": "Groups",
+      "note": "Note",
+      "hwid_count": "Device count",
+      "hwid_limit": "Device limit",
+      "data_limit_reset_strategy": "Traffic reset",
+      "on_hold_timeout": "Activation deadline",
+      "on_hold_expire_duration": "Duration after activation",
+      "auto_delete_in_days": "Auto-delete delay",
+      "next_plan": "Next plan"
+    },
+    "reset": {
+      "no_reset": "Never",
+      "day": "Daily",
+      "week": "Weekly",
+      "month": "Monthly",
+      "year": "Yearly"
+    }
+  },
   "pasarguard": "PasarGuard",
   "dashboard": "Dashboard",
   "master": "Overall",
@@ -161,10 +211,6 @@
       "saveSuccess": "General settings saved successfully",
       "saveFailed": "Failed to save general settings",
       "cancelSuccess": "Changes cancelled and original settings restored",
-      "defaultMethod": {
-        "title": "Default Shadowsocks Method",
-        "description": "Autofill the encryption method for new Shadowsocks users"
-      },
       "onHoldTimeoutAction": {
         "title": "On-Hold Timeout Action",
         "description": "Choose what happens to an on-hold user when their on-hold timeout expires",
@@ -172,7 +218,51 @@
         "disable": "Disable user",
         "delete": "Delete user"
       },
-      "errorLoadingSettings": "Error loading settings"
+      "errorLoadingSettings": "Error loading settings",
+      "usage": {
+        "title": "Usage recording",
+        "description": "Choose which usage data the panel stores",
+        "recordNodeUsage": {
+          "title": "Record node usage",
+          "description": "Store traffic per node for users and nodes. User and admin usage is counted either way"
+        },
+        "recordNodeStats": {
+          "title": "Record node system stats",
+          "description": "Store CPU, memory and bandwidth history of nodes. PostgreSQL and TimescaleDB only"
+        },
+        "resetUsageCleanChartData": {
+          "title": "Clear charts on usage reset",
+          "description": "Delete a user's usage chart history when their data usage is reset"
+        },
+        "recordOutboundUsage": {
+          "title": "Record usage per outbound",
+          "description": "Store traffic per outbound tag for each node to show the Outbound Usage chart. Adds rows to the database, more with many outbounds."
+        }
+      },
+      "nodeHealth": {
+        "title": "Node health checks",
+        "description": "When a node is reported as down or back up",
+        "failThreshold": {
+          "title": "Failure threshold",
+          "description": "Failed checks in a row before a node is marked as error"
+        },
+        "recoverThreshold": {
+          "title": "Recovery threshold",
+          "description": "Good checks in a row before a node is marked as connected again"
+        },
+        "probeTimeout": {
+          "title": "Probe timeout (seconds)",
+          "description": "How long a health probe waits for a node, never longer than the node's own timeout"
+        },
+        "maxBackoff": {
+          "title": "Maximum backoff (seconds)",
+          "description": "Longest wait between probes of a node in error. 0 probes it on every check"
+        }
+      },
+      "stopNodesOnShutdown": {
+        "title": "Stop node cores on shutdown",
+        "description": "Stop the cores of all nodes when the panel shuts down. Only with a single worker"
+      }
     },
     "notifications": {
       "title": "Notifications",
@@ -194,8 +284,8 @@
         "node": "Nodes",
         "user": "Users",
         "userTemplate": "Templates",
-        "daysLeft": "Expirations",
-        "percentageReached": "Usage Limits"
+        "daysLeft": "Expiry reminders",
+        "percentageReached": "Usage reminders"
       },
       "subPermissions": {
         "create": "Create",
@@ -238,6 +328,12 @@
         "description": "Override the default destinations for specific notification events. Leave fields empty to inherit the global configuration.",
         "hint": "Leave these fields empty to fall back to the main notification settings for this event."
       },
+      "reminders": {
+        "expiryDescription": "Telegram and Discord summary when an active user has this many days left. Webhooks have their own list.",
+        "usageDescription": "Telegram and Discord summary when an active user reaches this usage. Webhooks have their own list.",
+        "days": "days",
+        "remove": "Remove"
+      },
       "usageLimitWarnings": {
         "thresholds": "Warning Thresholds",
         "description": "Send admin data-limit warnings when usage reaches these percentages.",
@@ -276,7 +372,11 @@
         "disableSubTemplate": "Disable Subscription Template",
         "disableSubTemplateDescription": "When disabled, browser requests will return API responses instead of HTML subscription pages",
         "randomizeOrder": "Randomize Subscription Order",
-        "randomizeOrderDescription": "Shuffle configuration order on each subscription request"
+        "randomizeOrderDescription": "Shuffle configuration order on each subscription request",
+        "externalLinks": "External Links",
+        "externalLinksDescription": "Share links (vmess, vless, trojan, ss), one per line, added to every subscription after the hosts. The links format gets each link as is; Xray JSON, sing-box and Clash get a configuration built from it. Links these formats cannot carry are left out of them.",
+        "clientsLimit": "Client updates kept per user",
+        "clientsLimitDescription": "How many recent subscription updates (client apps) are kept per user. 0 or less keeps all"
       },
       "responseHeaders": {
         "title": "Response Headers",
@@ -545,6 +645,76 @@
       "saveSuccess": "Cleanup operation completed successfully",
       "saveFailed": "Failed to complete cleanup operation",
       "cancelSuccess": "Cleanup operation cancelled",
+      "retention": {
+        "title": "Automatic retention",
+        "description": "Keep the recent data you need and remove older records in small, hardware-safe batches.",
+        "hourly": "Runs hourly",
+        "days": "days",
+        "purge": "Older data",
+        "forever": "Keep forever",
+        "today": "Today",
+        "cutoff": "Records older than {{days}} days are removed automatically.",
+        "disabledHint": "Automatic cleanup is disabled for this data.",
+        "cascadeWarning": "Deleting an expired account also removes its per-user traffic history. System and node totals remain available only for their configured retention window.",
+        "validation": "Expired accounts may use 0 days; other enabled rules require a whole number from 1 to 36,500.",
+        "save": "Save retention",
+        "saving": "Saving...",
+        "reset": "Discard changes",
+        "expiredUsers": {
+          "title": "Expired accounts",
+          "description": "Delete accounts after their expired status has been kept for this many days. Per-account overrides still apply.",
+          "includeLimited": "Also delete limited users",
+          "disabledHint": "No default rule. Users with their own auto delete days are still deleted."
+        },
+        "usageHistory": {
+          "title": "Traffic history",
+          "description": "Retention for user, node and outbound traffic charts."
+        },
+        "nodeStats": {
+          "title": "Node system metrics",
+          "description": "Retention for CPU, memory and bandwidth-speed samples."
+        }
+      },
+      "rollup": {
+        "title": "Usage history detail",
+        "description": "Merge older traffic rows into coarser time buckets so the usage tables stop growing at 10-minute detail.",
+        "off": "Off",
+        "hourlyStep": {
+          "title": "Hourly",
+          "description": "Rows older than this are merged into one row per hour."
+        },
+        "halfDayStep": {
+          "title": "12-hour",
+          "description": "Rows older than this are merged into one row per 12 hours."
+        },
+        "dailyStep": {
+          "title": "Daily",
+          "description": "Rows older than this are merged into one row per day."
+        },
+        "cutoff": "Whole days older than {{days}} days are merged.",
+        "disabledHint": "This step is off.",
+        "note": "Totals stay exact: only the time detail is reduced, and charts of old data show coarser steps. Buckets are cut in UTC. The merge runs hourly after the retention cleanup, for at most a couple of minutes each time.",
+        "validation": "Enabled steps need a whole number from 1 to 36,500.",
+        "orderValidation": "Days must increase from hourly to 12-hour to daily.",
+        "save": "Save detail settings",
+        "firstRun": "Turning this on for the first time: if the panel already has a lot of usage history, merging the older data can take from a few hours to several days. It works only a couple of minutes each hour, so the panel stays fast, and older charts keep their current detail until it reaches them."
+      },
+      "ownerless": {
+        "title": "Users without an admin",
+        "description": "Users left behind by a deleted admin, or created by an old version of the panel. No admin's limits apply to them.",
+        "none": "Every user has an admin.",
+        "count": "Users without an admin: {{count}}",
+        "show": "Show them",
+        "moveDescription": "From now on they follow the rules of that admin. Traffic they have already used is not added to that admin's usage.",
+        "moveButton": "Move users",
+        "deleteButton": "Delete users",
+        "confirmMove": "All {{count}} users without an admin will belong to {{admin}}.",
+        "confirmMoveDisable": "All {{count}} users without an admin will belong to {{admin}} and will be disabled.",
+        "confirmDelete": "All {{count}} users without an admin will be deleted. This cannot be undone.",
+        "moveSuccess": "Users moved to {{admin}}: {{count}}",
+        "deleteSuccess": "Users deleted: {{count}}",
+        "failed": "The users could not be changed"
+      },
       "expiredUsers": {
         "title": "Delete Accounts by Status",
         "description": "Remove accounts matching a specific status, optionally filtered by date",
@@ -630,7 +800,8 @@
         "warning": "Warning: This will permanently delete all usage data from the selected table. This action cannot be undone.",
         "tables": {
           "nodeUserUsages": "Node User Usages",
-          "nodeUsages": "Node Usages"
+          "nodeUsages": "Node Usages",
+          "nodeOutboundUsages": "Node Outbound Usages"
         }
       }
     },
@@ -723,6 +894,17 @@
     "editAdmin": "Modify Admin",
     "profileSection": "Profile & contact",
     "deleteAdmin": "Remove Admin",
+    "deleteUsers": {
+      "question": "This admin owns {{count}} users. What should happen to them?",
+      "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
+      "move": "Move to an admin",
+      "moveDescription": "Users stay with the selected admin, and their used traffic is added to that admin's usage.",
+      "selectTarget": "Select an admin",
+      "alsoDisable": "Also disable these users",
+      "delete": "Delete users",
+      "deleteDescription": "Users and their data are deleted permanently.",
+      "deleteConfirm": "I understand that {{count}} users will be deleted permanently."
+    },
     "username": "Username",
     "password": "Password",
     "dataLimit": "Admin data limit",
@@ -860,6 +1042,11 @@
     "inheritPermissions": "Inherit admin permissions",
     "inheritPermissionsDescription": "Use the owning admin's current role permissions. Disable to store custom permissions on this key.",
     "inherited": "Inherited",
+    "maxRequests": "Max Requests",
+    "maxRequestsDescription": "Maximum number of requests this key may make. Leave empty for unlimited.",
+    "requestCount": "Requests Used",
+    "deleteOnLimit": "Delete on limit reached",
+    "deleteOnLimitDescription": "Automatically delete this key once it reaches its request limit, instead of just disabling it.",
     "noKeys": "No API keys configured",
     "noKeysDescription": "Create an API key to allow programmatic access.",
     "noSearchResults": "No API keys match your search criteria. Try adjusting your search terms or filters.",
@@ -1127,7 +1314,6 @@
     "hwidLimitPlaceholder": "Empty = default, 0 = unlimited",
     "expire": "Expire duration",
     "onHoldTimeout": "OnHold Timeout",
-    "method": "Method",
     "flow": "Flow",
     "groups": "Groups",
     "userDataLimitStrategy": "Data Limit Reset Strategy",
@@ -1300,7 +1486,16 @@
     "cancelEdit": "Cancel edit",
     "clickToEdit": "Click to edit"
   },
+  "realityFingerprint": {
+    "title": "REALITY fingerprint compatibility",
+    "tls13": "This preset does not support the TLS 1.3 handshake required by Xray REALITY. Choose chrome or firefox.",
+    "modern": "This preset may not provide X25519MLKEM768, which newer Xray REALITY servers require. Use chrome or firefox with an up-to-date client.",
+    "random": "Random presets can produce handshakes that newer Xray REALITY servers reject. Use chrome or firefox for a consistent preset, and keep the client up to date.",
+    "unsafe": "The unsafe setting is not a uTLS preset and cannot be used with Xray REALITY. Choose chrome or firefox.",
+    "useChrome": "Use Chrome"
+  },
   "hostsDialog": {
+    "invalidSettings": "Not served, invalid stored settings: {{fields}}. Check the host and save it again.",
     "addHost": "Create Host",
     "selectInbound": "Select an inbound",
     "selectStatus": "Select Status",
@@ -1323,6 +1518,14 @@
     "path": "Path",
     "selectAlpn": "Select ALPN",
     "networkSettings": "Network Settings",
+    "masque": {
+      "remoteDns": "MASQUE remote DNS servers",
+      "remoteDnsHint": "Leave empty to use the inbound DNS servers",
+      "xmuxHint": "Requires Xray 26.10.21 or newer on the client. Leave all fields blank for Xray defaults: one tunnel, reusable for 1800-3000 seconds. Setting any field replaces those defaults. Max Connections and Max Concurrency cannot both be set."
+    },
+    "xdrive": {
+      "xmuxHint": "Connection reuse limits for XDrive. Set maxConnections or maxConcurrency, not both."
+    },
     "transportSettings": "Transport Settings",
     "transportType": "Transport Type",
     "selectTransport": "Select transport type",
@@ -1479,7 +1682,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "Duplicate Noise"
     },
-    "fragmentNoiseDeprecated": "`noise` and `fragment` are being removed in newer versions — use `finalMask` instead.",
     "finalmask": {
       "title": "FinalMask Settings",
       "enable": "Enable FinalMask",
@@ -1488,6 +1690,10 @@
       "invalidJson": "Invalid JSON: {{error}}",
       "tcpLayers": "TCP Layers",
       "addTcpLayer": "Add TCP Layer",
+      "filterHint": "Inbound only. Place filter last so it is the outermost TCP layer. Blocked IPs take precedence over allowed IPs.",
+      "allowedSourceIPs": "Allowed source IPs",
+      "blockedSourceIPs": "Blocked source IPs",
+      "sourceIPsPlaceholder": "Add CIDR or geoip:cn",
       "noTcpLayers": "No TCP layers configured",
       "udpLayers": "UDP Layers",
       "addUdpLayer": "Add UDP Layer",
@@ -1516,12 +1722,19 @@
       "serverDomainsPlaceholder": "e.g. t.example.com or t.example.com:txt",
       "clientResolvers": "Client Resolvers",
       "clientResolversPlaceholder": "e.g. t.example.com+udp://8.8.8.8:53",
+      "turnServers": "TURN servers",
+      "xmcPaddings": "XMC padding schedule",
+      "xdnsDomainsHint": "JSON objects, e.g. [{\"names\":[\"t.example.com\"]}]. Optional: lenLimit, labelLimit, types, edns0, alphabet.",
+      "xdnsResolversHint": "JSON objects, e.g. [{\"addrs\":[\"https://dns.example/dns-query\"],\"tlsConfig\":{}}]. Optional: worker, quicConfig. Use tlsConfig.alpn=[\"h3\"] for HTTP/3.",
+      "xdnsExtraPoll": "Extra Poll (0–3)",
+      "xdnsInvalidArray": "Enter a JSON array of objects",
       "domain": "Domain",
       "domainPlaceholder": "e.g. example.com",
       "password": "Password",
       "packetSize": "Packet Size (Gecko, max 2048)",
       "packetSizePlaceholder": "e.g. 512-1200",
       "dgramMode": "DGRAM Mode (client-only, Linux/macOS/iOS)",
+      "xicmpIpsHint": "Optional IP literals: client target addresses or server allowed source addresses. Supports multiple IPv4 and IPv6 addresses.",
       "ips": "IPs",
       "ipsPlaceholder": "Add IP (e.g. 1.1.1.1)",
       "reset": "Reset (seconds / range)",
@@ -1583,8 +1796,19 @@
       "keepAlivePeriodPlaceholder": "e.g. 0",
       "disablePmtuDiscovery": "Disable PMTU Discovery",
       "noiseRandPlaceholder": "e.g. 1-8192",
+      "noiseRandRange": "Random range",
       "noiseRandRangePlaceholder": "e.g. 0-255",
-      "noiseExpPlaceholder": "e.g. <b 0d0a><t><r 24-48>"
+      "noiseExpPlaceholder": "e.g. <b 0d0a><t><r 24-48>",
+      "noiseExpSyntaxTitle": "Expression packet syntax",
+      "noiseExpSyntaxIntro": "Join these parts in order to build one packet. The expression is evaluated again for every send.",
+      "noiseExpBytes": "fixed hex bytes (optional 0x prefix)",
+      "noiseExpRandom": "N random bytes, or a random count from A to B",
+      "noiseExpLetters": "random letters (a-zA-Z)",
+      "noiseExpDigits": "random digits (0-9)",
+      "noiseExpTime": "current Unix time in seconds, 4 bytes, big endian",
+      "noiseExpCounter": "4-byte counter, incremented for each send",
+      "noiseExpNonce": "8 random bytes",
+      "noiseExpExample": "Example:"
     },
     "muxSettings": "Mux Settings",
     "enableMux": "Enable Mux",
@@ -1602,6 +1826,10 @@
     "padding": "Enable Padding",
     "enabled": "Enabled",
     "concurrency": "Concurrency",
+    "maxInnerConns": "TCP connection limit",
+    "xudpMaxInnerConns": "XUDP connection limit",
+    "maxReuseTimes": "TCP reuse limit",
+    "xudpMaxReuseTimes": "XUDP reuse limit",
     "xudpConcurrency": "XUDP Concurrency",
     "xudpProxy443": "XUDP Proxy 443",
     "selectXudpProxy443": "Select XUDP Proxy 443",
@@ -1772,6 +2000,21 @@
       "reserved": "Reserved (e.g. 0,0,0)",
       "dns": "DNS servers",
       "dnsHint": "Leave empty to use system DNS"
+    },
+    "mtproto": {
+      "hint": "The subscription page and the dashboard show a Telegram proxy link for MTProto hosts; client apps never receive it.",
+      "linkType": "Link type",
+      "linkTypeHelp": "This only picks which links users get from this host. Every type uses the same user secret, so only the core's mode switches really turn a type off.",
+      "linkTypes": {
+        "auto": "Auto",
+        "tls": "Fake TLS",
+        "secure": "Secure",
+        "classic": "Classic",
+        "web": "WEB"
+      },
+      "fakeTlsDomain": "Fake TLS domain",
+      "fakeTlsDomainHelp": "Must be one of the core's fake TLS domains. Leave empty to use the core's main domain.",
+      "webAddressHelp": "Each address must be one of the core's WEB vhost domains. WEB links always use port 443, so the port is ignored."
     }
   },
   "inbound": "Inbound",
@@ -1826,6 +2069,8 @@
   "subscriptionModal.fetchError": "Failed to fetch configurations",
   "subscriptionModal.noConfigs": "No configurations found",
   "subscriptionModal.unknownConfig": "Unknown Config",
+  "subscriptionModal.telegramProxy": "Telegram proxy",
+  "subscriptionModal.telegramWebProxy": "Telegram WEB proxy",
   "subscriptionModal.qrFormat": "QR Code Format",
   "subscriptionModal.qrFormatConfig": "Config",
   "configActions.copyConfig": "Copy Config",
@@ -1979,13 +2224,27 @@
     "proxySettings.shadowsocks": "Shadowsocks",
     "proxySettings.id": "ID",
     "proxySettings.password": "Password",
-    "proxySettings.method": "Method",
     "proxySettings.hysteria": "Hysteria",
     "proxySettings.hysteriaAuth": "Hysteria Auth",
+    "proxySettings.masque": "MASQUE",
     "proxySettings.wireguardPrivateKey": "WireGuard Private key",
     "proxySettings.wireguardPublicKey": "WireGuard Public key",
     "proxySettings.generateWireGuardKeyPair": "WireGuard keypair",
     "proxySettings.wireguardGenerated": "WireGuard keypair generated",
+    "proxySettings.mtprotoSecret": "MTProto secret",
+    "proxySettings.mtprotoSecretPlaceholder": "32 hex characters, or empty to keep the current one",
+    "proxySettings.mtprotoSecretPlaceholderNew": "32 hex characters, or empty to generate one",
+    "proxySettings.generateMtprotoSecret": "Generate MTProto secret",
+    "proxySettings.mtprotoGenerated": "MTProto secret generated",
+    "proxySettings.mtprotoSecretInvalid": "Must be 32 hex characters",
+    "proxySettings.mtprotoAdTag": "MTProto ad tag",
+    "proxySettings.mtprotoAdTagPlaceholder": "32 hex characters, or empty for the core's ad tag",
+    "proxySettings.mtprotoAdTagInvalid": "Must be empty or 32 hex characters",
+    "proxySettings.mtprotoMaxTcpConns": "MTProto max connections",
+    "proxySettings.mtprotoMaxUniqueIps": "MTProto max IPs",
+    "proxySettings.mtprotoLimitPlaceholder": "Core's default",
+    "proxySettings.mtprotoLimitInvalid": "Must be a whole number from 0 to 4294967295",
+    "proxySettings.mtprotoLimitsHint": "Empty uses the MTProto core's settings. Limits apply on each node separately.",
     "proxySettings.desc": "Configure protocol-specific settings for this user.",
     "selectNode": "Select Node",
     "allNodes": "All Nodes",
@@ -2040,6 +2299,7 @@
     "refreshNow": "Refresh now"
   },
   "statistics.system": "System",
+  "statistics.periodTooFineForRange": "Too many points for this range. Pick a shorter range.",
   "statistics.totalTraffic": "Total Traffic",
   "statistics.ramUsage": "RAM Usage",
   "statistics.cpuUsage": "CPU Usage",
@@ -2058,7 +2318,7 @@
   "statistics.subscriptionDistribution": "Subscription Client Distribution",
   "statistics.subscriptionDistributionDetails": "Subscription Client Details",
   "statistics.subscriptionDistributionDescription": "Share of subscription updates across agents and applications.",
-  "statistics.subscriptionDistributionRetentionNote": "By default only the latest {{limit}} subscription updates are kept per user. Change this with {{env}} in your environment.",
+  "statistics.subscriptionDistributionRetentionNote": "By default only the latest {{limit}} subscription updates are kept per user. Change this in the subscription settings.",
   "statistics.totalSubscriptions": "Total subscription updates",
   "statistics.percentage": "Percentage",
   "statistics.adminFilterLabel": "Filter by admin",
@@ -2137,6 +2397,11 @@
   "searchInbounds": "Search inbounds...",
   "noInboundsFound": "No inbounds found",
   "nodeModal": {
+    "hardReset": "Hard Reset",
+    "hardResetPrompt": "Hard reset node «{{name}}»? This restarts the node container and temporarily interrupts connections.",
+    "hardResetting": "Restarting node...",
+    "hardResetSuccess": "Node restarted successfully. Reconnecting...",
+    "hardResetFailed": "Failed to restart node: {{message}}",
     "title": "Create Node",
     "description": "Create a new node to your network",
     "name": "Node Name",
@@ -2157,6 +2422,15 @@
     "seconds": "Seconds",
     "certificate": "Certificate",
     "certificatePlaceholder": "Enter certificate",
+    "generateApiKey": "Generate API key",
+    "verification": "Certificate verification",
+    "verificationTrusted": "Trusted certificate",
+    "verificationFingerprint": "SHA-256 fingerprint",
+    "verificationPem": "Legacy PEM certificate",
+    "legacyPemWarning": "PEM verification is deprecated. Use SHA-256 instead.",
+    "fetchFingerprint": "Fetch SHA256 from node",
+    "fingerprintHelp": "Paste or fetch the certificate’s SHA-256 fingerprint. Both node ports must use the same certificate.",
+    "systemTrust": "Verify using system-trusted certificate authorities.",
     "status": "Node Status",
     "statusCheckSuccess": "Node is connected successfully",
     "statusCheckFailed": "Failed to connect to node",
@@ -2430,7 +2704,7 @@
     "copyPublicKey": "Copy Public Key",
     "copyPrivateKey": "Copy Private Key",
     "copyShortId": "Copy Short ID",
-    "restartNodes": "Restart Nodes",
+    "restartNodes": "Sync Nodes",
     "generateShadowsocksPassword": "Shadowsocks Password",
     "generatingShadowsocksPassword": "Generating Password...",
     "shadowsocksPassword": "Shadowsocks Password",
@@ -2491,9 +2765,16 @@
     "shadowsocksPasswordGenerationFailed": "Failed to generate password",
     "discardChangesTitle": "Discard changes?",
     "discardChangesDescription": "Your unsaved kernel configuration changes will be lost if you close this editor.",
-    "scanRealityTarget": "Scan target"
+    "scanRealityTarget": "Scan target",
+    "mtprotoHint": "MTProto (telemt) core. Set censorship.tls_domain to a real domain before saving: changing it later breaks every ee link already shared. Give each MTProto core its own inbound_tag."
   },
   "coreEditor": {
+    "certificateFingerprint": {
+      "calculate": "Calculate SHA256",
+      "failed": "Could not retrieve the certificate fingerprint.",
+      "pathUnavailable": "This certificate path is unavailable on the panel server. Paste the PEM into the TLS certificate fields or enter the fingerprint manually.",
+      "missingSource": "Configure a TLS certificate for inbound, or a server address and port for outbound."
+    },
     "nameRequired": "Name is required",
     "fixValidation": "Fix validation errors before saving",
     "validationErrors": "Validation errors",
@@ -2534,8 +2815,11 @@
       "portListPlaceholder": "e.g. 53,443,1000-2000"
     },
     "section": {
+      "burstObservatory": "Burst Observatory",
+      "log": "Log",
       "label": "Section",
       "api": "API",
+      "geodata": "Geodata",
       "inbounds": "Inbounds",
       "outbounds": "Outbounds",
       "routing": "Routing",
@@ -2543,18 +2827,207 @@
       "dns": "DNS",
       "bindings": "Bindings",
       "advanced": "Advanced",
-      "interface": "Interface"
+      "interface": "Interface",
+      "mtproto": "MTProto proxy"
+    },
+    "burstObservatory": {
+      "enable": "Enable Burst Observatory",
+      "destinationHint": "Probe URL that returns HTTP 204.",
+      "connectivityHint": "Optional local connectivity check. Used when the destination probe fails."
+    },
+    "log": {
+      "configure": "Configure logging",
+      "access": "Access log path",
+      "error": "Error log path",
+      "pathHint": "Enter a path or use “none” to disable that log. Leave blank for stdout.",
+      "level": "Log level",
+      "defaultLevel": "Default (warning)",
+      "maskAddress": "IP address mask",
+      "maskAddressHint": "Use quarter, half, full, or a custom mask such as /16+/32. Leave blank to keep addresses visible.",
+      "dnsLog": "Log DNS queries"
     },
     "sectionDesc": {
+      "burstObservatory": "Configure health probes for outbound proxies",
+      "log": "Configure Xray access, error, and DNS logs",
       "wgInterface": "WireGuard interface and keys",
       "api": "Xray gRPC API services",
+      "geodata": "Schedule geodata downloads and reloads in Xray",
       "advanced": "JSON editing and diagnostics",
       "inbounds": "Inbound listeners and protocols",
       "outbounds": "Outbound connections and upstreams",
       "routing": "Traffic rules and routing",
       "balancers": "Outbound load balancing setup",
       "dns": "DNS resolver and server config",
-      "bindings": "Inbound tag fallbacks and exclusions"
+      "bindings": "Inbound tag fallbacks and exclusions",
+      "mtproto": "telemt settings for this core. The node manages users, the control API and metrics."
+    },
+    "mtproto": {
+      "inboundTag": "Inbound tag",
+      "inboundTagHint": "Unique across all cores. Hosts and groups refer to it.",
+      "port": "Port",
+      "tlsDomain": "TLS domain",
+      "tlsDomainHint": "The site fake TLS imitates. Changing it later breaks every ee link already shared.",
+      "modes": "Modes",
+      "modeTls": "Fake TLS (ee, recommended)",
+      "modeSecure": "Secure (dd)",
+      "modeClassic": "Classic",
+      "tlsDomains": "Extra fake TLS domains",
+      "tlsDomainsHint": "Optional. More sites fake TLS clients can present, next to the TLS domain above.",
+      "tlsDomainsAdd": "Add domain",
+      "remove": "Remove",
+      "webEnable": "WEB mode",
+      "webHint": "WEB carries MTProto over HTTPS. It needs an HTTPS front (Caddy or nginx) on the server that holds the certificate and forwards to the WEB listener.",
+      "webOneServer": "WEB settings are for one server; with several MTProto nodes, use one core per node.",
+      "webGuide": "How to set up WEB",
+      "webSetupWarning": "WEB mode requires a public domain and an HTTPS reverse proxy.",
+      "webDomainExample": "Example: point proxy.example.com to your server, then configure its TLS certificate and forward HTTPS traffic to the WEB listener. Replace the example with your own domain.",
+      "webListenerPort": "WEB listener port",
+      "webListenerPortHint": "The local port the front forwards to. It must differ from the MTProto port.",
+      "webVhosts": "Domains",
+      "webVhostAdd": "Add domain",
+      "webHost": "Domain",
+      "webBasePath": "Path (optional)",
+      "webPublicAddr": "Public address",
+      "webPublicAddrHint": "The server's public IP and port 443.",
+      "webDecoyUpstream": "Decoy site URL",
+      "webDecoyUpstreamHint": "Other visitors see this site. Its address must be a loopback or private IP.",
+      "webSecretMode": "Secret mode",
+      "webSecretModeDd": "dd (recommended)",
+      "webSecretModePlain": "Plain",
+      "adTagTemplateHint": "Use a 32-character tag or a custom variable such as {AD_TAG}. Each admin’s value must resolve to a 32-character hexadecimal tag. A user’s tag takes priority.",
+      "adTagTemplateInvalid": "Enter 32 hexadecimal characters or an uppercase custom variable such as {AD_TAG}.",
+      "settingsGroups": { "connection": "Connection", "traffic": "Traffic and identity", "limits": "User limits" },
+      "advancedHint": "JSON changes update the form when the configuration is valid.",
+      "diffInvalid": "Fix the JSON to compare configurations.",
+      "diffNew": "Compare with starting configuration",
+      "diffHint": "Green and red lines show additions and removals.",
+      "switchKindTitle": "Change core type?",
+      "switchKindDescription": "Your MTProto configuration changes will be discarded. The core name will be kept.",
+      "switchKindConfirm": "Discard and change type",
+      "disableWebTitle": "Turn off WEB mode?",
+      "disableWebDescription": "This removes the WEB configuration and listeners from this draft. Turning WEB back on will use new defaults.",
+      "disableWebConfirm": "Remove WEB settings",
+      "invalidJsonReadOnly": "The JSON is invalid. Fix it in Advanced to edit the form.",
+      "sniActions": { "drop": "Drop", "mask": "Mask", "accept": "Accept", "reject_handshake": "Reject handshake" },
+      "config": "Config (JSON)",
+      "invalidJson": "The config is not valid JSON.",
+      "issue": {
+        "inboundTag": "The inbound tag must not be empty or contain , or <=>.",
+        "port": "The port must be a whole number from 1 to 65535.",
+        "modes": "Enable at least one mode.",
+        "tlsDomain": "Fake TLS needs a TLS domain: a bare domain name, not the template placeholder.",
+        "listenerPort": "Every MTProxy listener port must equal the server port.",
+        "tlsDomains": "Each extra TLS domain must be a bare domain name, not the template placeholder.",
+        "webListener": "WEB needs web.enabled and one listener with transport \"web\" on a loopback or private IP, with its own port that differs from the server port.",
+        "webBasePath": "Each domain path must be empty or up to 128 characters of Latin letters, digits, \"-\" and \"_\" in parts separated by \"/\", each part starting with a letter or digit, with no \"/\" at the start or end (for example tg or my-app/web).",
+        "webVhost": "WEB needs at least one domain, each with a domain name and a decoy URL on a loopback or private IP."
+      },
+      "otherIssues": "Fix these in the JSON before saving:",
+      "tabHasIssues": "Has problems",
+      "fixSettings": "Fix the highlighted settings before saving.",
+      "addEntry": "Add",
+      "listeners": "Listen addresses",
+      "listenersEmpty": "Remove empty addresses or fill them in.",
+      "tab": {
+        "proxy": "Proxy",
+        "settings": "Settings",
+        "upstreams": "Upstreams"
+      },
+      "sectionDesc": {
+        "settings": "telemt settings for every user of this core. The rest are in the JSON.",
+        "upstreams": "How the node reaches Telegram"
+      },
+      "settingIssue": {
+        "type": "This value has the wrong type. Fix it in the JSON.",
+        "range": "Must be a whole number from {{min}} to {{max}}.",
+        "option": "Not one of the allowed values. Pick one from the list.",
+        "pattern": "Must be 32 hex characters."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "Use middle proxy",
+          "ad_tag": "Ad tag"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "Mask non-proxy traffic",
+          "unknown_sni_action": "Unknown SNI action"
+        },
+        "server": {
+          "proxy_protocol": "Accept PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "Max connections per user",
+          "user_max_unique_ips_global_each": "Max IPs per user"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "32 hex characters from @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "No limit",
+          "user_max_unique_ips_global_each": "No limit"
+        }
+      },
+      "upstreams": {
+        "empty": "No upstreams: the node connects to Telegram directly.",
+        "type": "Type",
+        "types": {
+          "direct": "Direct",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "Enabled",
+        "address": "Address (host:port)",
+        "userId": "User ID (optional)",
+        "username": "Username (optional)",
+        "password": "Password (optional)",
+        "url": "Shadowsocks URL",
+        "weight": "Weight",
+        "add": "Add upstream",
+        "issue": {
+          "list": "upstreams must be a list of objects. Fix it in the JSON.",
+          "type": "Pick a type: direct, socks4, socks5 or shadowsocks.",
+          "address": "SOCKS needs an address as host:port.",
+          "url": "Shadowsocks needs a URL starting with ss://.",
+          "weight": "The weight must be a whole number from 0 to 65535."
+        }
+      }
+    },
+    "geodata": {
+      "configure": "Configure geodata",
+      "cron": "Reload schedule",
+      "cronHint": "A five-field cron expression in the Xray node’s time zone. Leave blank to disable scheduled reloads.",
+      "cronMode": {
+        "disabled": "Disabled",
+        "daily": "Daily",
+        "weekly": "Weekly",
+        "hours": "Every N hours",
+        "custom": "Custom (cron)"
+      },
+      "cronDay": "Day of week",
+      "cronTime": "Time",
+      "cronHour": "Hour",
+      "cronMinute": "Minute",
+      "cronEveryHours_one": "Every {{count}} hour",
+      "cronEveryHours_other": "Every {{count}} hours",
+      "cronServerTime": "server time",
+      "cronInvalid": "Enter a valid Xray cron schedule.",
+      "cronFrequentWarning": "Runs more often than hourly. Reloading geodata uses memory, so be careful on low-RAM devices.",
+      "outbound": "Download outbound tag",
+      "outboundHint": "Leave blank to use Xray routing.",
+      "noOutbound": "No outbound tag",
+      "assets": "Download assets",
+      "assetsHint": "Use HTTPS URLs for .dat or .dat.gz files. Each target must already exist in the Xray resource directory. With no assets, Xray reloads the existing files.",
+      "addAsset": "Add custom asset",
+      "addPreset": "Add regional assets",
+      "url": "Download URL",
+      "file": "Target file",
+      "removeAsset": "Remove asset {{number}}"
     },
     "api": {
       "title": "API Services",
@@ -2594,6 +3067,7 @@
       "flow": "Flow",
       "sendThrough": "Send through",
       "sendThroughLabel": "Send Through (local IP)",
+      "sendThroughHint": "IPv4, IPv6, IPv6 CIDR, origin, or srcip. Leave blank for the default (0.0.0.0).",
       "serverAddress": "Address",
       "uuid": "UUID",
       "encryption": "Encryption",
@@ -2766,6 +3240,105 @@
       "customSockoptInvalid": "customSockopt must be valid JSON array.",
       "addCustomSockopt": "Add option"
     },
+    "masque": {
+      "title": "MASQUE",
+      "addressPool": "Server address pool",
+      "addressPoolHint": "The server's own address with its prefix, at most one IPv4 and one IPv6 (for example 10.14.0.1/16 and fd14::1/64). Clients get addresses from these subnets.",
+      "mtu": "MTU",
+      "mtuHint": "Empty or 0 means 1280. Otherwise 1280 to 65535.",
+      "mtuInvalid": "MTU must be 0 or a whole number from 1280 to 65535.",
+      "clientDns": "Client DNS",
+      "clientDnsHint": "DNS servers the panel puts in client configs. IP addresses only; Xray does not read this.",
+      "serverAddress": "Server address",
+      "serverPort": "Server port",
+      "portInvalid": "Enter one port from 1 to 65535.",
+      "remoteDns": "Remote DNS",
+      "remoteDnsHint": "IP addresses only. Empty uses {{servers}}.",
+      "httpVersion": "HTTP version",
+      "httpBoth": "HTTP/3 and HTTP/2 (h3, h2)",
+      "httpH3": "HTTP/3 over UDP (h3)",
+      "httpH2": "HTTP/2 over TCP (h2)",
+      "httpServerHint": "Saved as the TLS ALPN. h3 listens on UDP, h2 on TCP, and both listens on both.",
+      "httpClientHint": "Saved as the TLS ALPN. The server must accept the same version.",
+      "httpNeedsTls": "Set Security to TLS to choose the HTTP version.",
+      "pathHint": "Starts with /. Only the {target} and {ipproto} variables are allowed.",
+      "host": "Host",
+      "hostHint": "Optional host name or host:port, without scheme or path.",
+      "headers": "Headers (JSON object)",
+      "headersHint": "Host and Capsule-Protocol are not allowed, and Authorization is not allowed with a user or password.",
+      "headersInvalid": "Headers must be a JSON object with text values.",
+      "xmux": "XMUX (JSON object)",
+      "xmuxHint": "Optional connection reuse limits, as in XHTTP. Set maxConnections or maxConcurrency, not both.",
+      "xmuxInvalid": "XMUX must be a JSON object.",
+      "auth": "Authentication",
+      "authNone": "None",
+      "authBasic": "User and password",
+      "authWarp": "Cloudflare WARP keys",
+      "user": "User",
+      "userHint": "Sent as HTTP Basic auth, so it cannot contain a colon.",
+      "warpPrivateKey": "WARP private key",
+      "warpPublicKey": "WARP public key",
+      "warpKeysHint": "From your WARP MASQUE registration: P-256 keys as PEM or base64 DER.",
+      "warpAddress": "WARP tunnel addresses",
+      "warpAddressHint": "The addresses from the registration, at most one IPv4 and one IPv6.",
+      "warpDefaultsHint": "With WARP, an empty host means {{host}} and an empty path means {{path}}.",
+      "removeClientOnly": "Remove client-only settings"
+    },
+    "xdrive": {
+      "title": "XDrive",
+      "tlsHint": "With XDrive, TLS settings only shape the HTTPS client that talks to the storage API.",
+      "service": "Storage service",
+      "serviceLocal": "Local folder (local)",
+      "serviceTemplate": "Custom template (template)",
+      "serviceS3": "Amazon S3 / S3-compatible (s3)",
+      "folderLocal": "Folder path",
+      "folderLocalHint": "A directory both sides can reach, mostly for testing.",
+      "folderGoogleDrive": "Folder ID",
+      "folderGoogleDriveHint": "The ID of the Drive folder both sides share.",
+      "folderTemplate": "Folder",
+      "folderTemplateHint": "Optional. The template reads it as {folder}.",
+      "folderS3": "Bucket Path / Prefix",
+      "folderS3Hint": "Relative path or prefix inside the bucket.",
+      "s3Endpoint": "Endpoint URL",
+      "s3Region": "Region",
+      "s3Bucket": "Bucket Name",
+      "s3PathStyle": "Path-style addressing",
+      "s3PathStyleHint": "Use path-style URLs (endpoint/bucket) rather than virtual-hosted style.",
+      "s3AccessKeyId": "Access Key ID",
+      "s3SecretAccessKey": "Secret Access Key",
+      "s3SessionToken": "Session Token (optional)",
+      "s3Hint": "Provide credentials and bucket configuration for S3 storage.",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret",
+      "refreshToken": "Refresh token",
+      "googleDriveHint": "OAuth credentials of the Google account that owns the folder.",
+      "secrets": "Secrets",
+      "secretsHint": "The template reads them as {secret0}, {secret1} and so on.",
+      "template": "Template (JSON object)",
+      "templateHint": "Describes the storage API requests.",
+      "templateInvalid": "The template must be a JSON object.",
+      "xmux": "XMUX (JSON object)",
+      "xmuxHint": "Optional connection reuse limits, as in XHTTP. Set maxConnections or maxConcurrency, not both.",
+      "xmuxInvalid": "XMUX must be a JSON object.",
+      "tuning": "Tuning",
+      "tuningHint": "Empty or 0 uses the Xray default shown in each field.",
+      "segmentBytes": "Segment size (bytes)",
+      "flushIntervalMs": "Flush interval (ms)",
+      "pollIntervalMs": "Poll interval (ms)",
+      "maxPollIntervalMs": "Max poll interval (ms)",
+      "sessionTtlSeconds": "Session TTL (seconds)",
+      "concurrency": "Concurrency",
+      "eagerWindowMs": "Eager window (ms)",
+      "holeTimeoutMs": "Hole timeout (ms)",
+      "numberInvalid": "Enter a whole number from 0 to 4294967295.",
+      "capHint": "Xray caps this at {{max}}.",
+      "flowNotSupported": "XDrive does not support VLESS flow, and the users of this inbound inherit it. Set Flow to Default.",
+      "decryptionHint": "Use the VLESS Encryption button below to generate a matching encryption and decryption pair."
+    },
+    "streamForms": {
+      "invalidInputs": "Some fields have values that cannot be saved. Fix the ones marked in red.",
+      "blockingTitle": "Fix these MASQUE or XDrive settings first"
+    },
     "inbound": {
       "keepAtLeastOne": "At least one inbound is required.",
       "add": "Add inbound",
@@ -2857,9 +3430,21 @@
         "allowedIPsAddPlaceholder": "Add CIDR",
         "allowedIPsItems": "Allowed IPs",
         "noAllowedIPs": "No CIDR added.",
+        "publicKeyHint": "Derived from the secret key. The panel puts it in client configs.",
+        "publicKeyUnavailable": "Enter a valid secret key to see the public key.",
+        "addressPoolHint": "Clients get IPs from subnets with room for 4 or more addresses (IPv4 /30 or wider, IPv6 /126 or wider). Bare IPs and /31, /32, /127, /128 stay in the Xray config but give no client pool.",
+        "addressNoPool": "No client subnet: the panel will not manage this inbound, so users get no WireGuard config from it.",
+        "addressInvalid": "Not an IP address or CIDR: {{values}}",
+        "mtuHint": "576 to 9000. Leave empty for 1420.",
+        "reserved": "Reserved",
+        "reservedHint": "Optional. Three bytes from 0 to 255 that clients put in every packet, for example 1, 2, 3 or [1,2,3].",
         "validation": {
           "peerRequired": "At least one peer is required.",
-          "peerPublicKeyRequired": "Each peer must have a public key."
+          "peerPublicKeyRequired": "Each peer must have a public key.",
+          "secretKeyInvalid": "Secret key must be a 32-byte WireGuard key (base64 or 64 hex characters).",
+          "portSingle": "WireGuard needs one port from 1 to 65535.",
+          "mtuRange": "MTU must be a whole number from 576 to 9000.",
+          "reservedFormat": "Reserved must be three numbers from 0 to 255, for example 1, 2, 3."
         }
       },
       "hysteria": {
@@ -2930,7 +3515,44 @@
       "shadowsocks": {
         "network": "Network"
       },
+      "tun": {
+        "name": "Interface Name",
+        "mtu": "MTU",
+        "desc": "Adapter Description",
+        "userLevel": "User Level",
+        "gateway": "Gateway",
+        "gatewayHint": "One CIDR per line, e.g. 10.0.0.1/16",
+        "gatewayAddPlaceholder": "Add gateway CIDR",
+        "addItem": "Add",
+        "gatewayItems": "Gateway CIDRs",
+        "noGatewayItems": "No gateway CIDR added.",
+        "dns": "DNS",
+        "dnsHint": "One DNS server per line, e.g. 1.1.1.1",
+        "dnsAddPlaceholder": "Add DNS server",
+        "dnsItems": "DNS servers",
+        "noDnsItems": "No DNS server added.",
+        "autoSystemRoutingTable": "Auto System Routing Table",
+        "autoSystemRoutingTableHint": "One CIDR per line, e.g. 0.0.0.0/0",
+        "autoRouteAddPlaceholder": "Add route CIDR",
+        "autoRouteItems": "Route CIDRs",
+        "noAutoRouteItems": "No route CIDR added.",
+        "autoOutboundsInterface": "Auto Outbounds Interface",
+        "autoSystemDnsToGateway": "Auto System DNS to Gateway",
+        "autoSystemDnsToGatewayHint": "Point system DNS queries to the gateway address (Linux / FreeBSD).",
+        "autoSystemWfpBlockLeak": "WFP Leak Blocking Rules",
+        "autoSystemWfpBlockLeakHint": "Rules: dns, misconfigtun, windnsclient, tcp/853, udp/853, tcp/<port>, udp/<port>",
+        "autoSystemWfpBlockLeakAddPlaceholder": "Add rule (e.g. dns, tcp/853)",
+        "autoSystemWfpBlockLeakItems": "WFP Rules",
+        "noAutoSystemWfpBlockLeakItems": "No WFP rules added."
+      },
+      "xhttp": {
+        "h2Params": "HTTP/2 Parameters (h2Params)",
+        "h2ParamsHint": "Optional HTTP/2 server configuration JSON (e.g. maxConcurrentStreams, pingTimeout).",
+        "h2ParamsInvalid": "HTTP/2 parameters must be a valid JSON object."
+      },
       "sniffing": {
+        "domainsExcluded": "Excluded domains",
+        "ipsExcluded": "Excluded IPs",
         "section": "Sniffing",
         "enabled": "Enabled",
         "destOverride": "Dest override",
@@ -2941,6 +3563,8 @@
         "protocolInvalid": "Select a valid protocol.",
         "portRange": "Port must be a port number or list like 443, 1000-2000,444.",
         "destinationPortRange": "Destination port must be a whole number from 0 to 65535.",
+        "tunMtuRange": "MTU must be a positive whole number.",
+        "tunUserLevelInvalid": "User level must be a non-negative whole number.",
         "realityServerNamesRequired": "REALITY requires at least one server name.",
         "realityServerNamesFormat": "REALITY server names must be a list of non-empty strings.",
         "realityServerNamesNoEmpty": "Each REALITY server name must be non-empty; remove blank lines or extra commas.",
@@ -2959,6 +3583,8 @@
       "finishCurrentDescription": "Add it to the list, or close the dialog and discard the draft, before starting another inbound."
     },
     "outbound": {
+      "reverseSection": "Reverse proxy",
+      "reverseTag": "Reverse inbound tag",
       "keepAtLeastOne": "At least one outbound is required.",
       "add": "Add outbound",
       "addToList": "Add to list",
@@ -3008,7 +3634,23 @@
         "errorDescription": "Unable to retrieve outbound latency for this node.",
         "noConnectedNodes": "No connected nodes are available.",
         "noConnectedNodesForCore": "No connected nodes are using this core.",
-        "saveCoreFirst": "Save this core and connect a node to it before testing outbound latency."
+        "saveCoreFirst": "Save this core and connect a node to it before testing outbound latency.",
+        "testType": "Test type",
+        "background": "Background check",
+        "backgroundHint": "Shows what the observatory of the node measured last. Nothing new is tested.",
+        "tcpHint": "Only connects to the server, which does not prove that the proxy works. Outbounds without a TCP port get the HTTP test.",
+        "httpHint": "Times a request over an open connection, and asks cloudflare.com for the exit address.",
+        "real": "Real delay",
+        "realHint": "Times the first request, including everything it takes to connect.",
+        "liveHint": "The outbounds are tested as they are in this editor, saved or not.",
+        "url": "Test URL",
+        "failed": "Failed",
+        "httpStatus": "HTTP status",
+        "tlsDelay": "TLS handshake",
+        "firstByte": "First byte (new connection)",
+        "exitAddress": "Exit address",
+        "tunnelInUse": "This WireGuard tunnel is in use and a test would cut its traffic, so this is the last background check.",
+        "nothingToTest": "None of these outbounds connects to a server, so there is nothing to test."
       },
       "freedom": {
         "blurb": "Freedom forwards traffic as-is. Optional: domain strategy, redirect, PROXY protocol, TCP fragment, UDP noises, and final rules (see Xray docs). Use the JSON tab for uncommon shapes.",
@@ -3028,7 +3670,8 @@
         "addNoise": "Add noise",
         "removeNoise": "Remove noise",
         "fragmentNoiseDeprecated": "`noise` and `fragment` are being removed in newer versions — use `finalMask` instead.",
-        "finalRulesTitle": "Final rules",
+        "finalRulesTitle": "Firewall",
+        "reply": "Reply",
         "finalRulesHint": "Applied at Freedom’s final outbound stage. IP: one CIDR or geoip tag per line.",
         "addRule": "Add rule",
         "removeRule": "Remove rule"
@@ -3072,7 +3715,19 @@
         "allowedIPs": "Allowed IPs",
         "allowedIPsAddPlaceholder": "Add CIDR",
         "allowedIPsItems": "Allowed IPs",
-        "noAllowedIPs": "No CIDR added."
+        "noAllowedIPs": "No CIDR added.",
+        "kernelModeKernel": "Kernel TUN",
+        "kernelModeUserspace": "Userspace (gVisor)",
+        "kernelModeHint": "Saved as noKernelTun. Kernel TUN needs Linux and CAP_NET_ADMIN; otherwise Xray uses userspace. Default behaves like Kernel TUN: Xray uses kernel TUN when supported, otherwise userspace.",
+        "legacyFieldHint": "Only Xray {{lastRelease}} and older read this; {{removedIn}} removed it.",
+        "dnsHint": "IP addresses only. Read by Xray v26.9.8 and newer.",
+        "dnsAddPlaceholder": "Add DNS server",
+        "dnsItems": "DNS servers",
+        "noDns": "No DNS server added.",
+        "dnsInvalid": "DNS servers must be IP addresses: {{values}}",
+        "dnsNotList": "DNS servers must be a list of IP addresses. Edit the list to save it as one.",
+        "reservedHint": "Three bytes from 0 to 255, for example 1, 2, 3 or [1,2,3].",
+        "reservedInvalid": "Reserved must be three numbers from 0 to 255, for example 1, 2, 3."
       },
       "dns": {
         "blurb": "DNS outbound handles plaintext DNS from routing. Optional rewrites (transport, address, port) and ordered rules (action, qtype, domain). Use the JSON tab for edge cases.",
@@ -3122,6 +3777,7 @@
         "transportLayerHint": "Also proxy the transport layer stream"
       },
       "validation": {
+        "reverseTagRequired": "Enter an inbound tag for the reverse proxy.",
         "tagRequired": "Enter a tag for this outbound.",
         "addressRequired": "Server address is required.",
         "portInvalid": "Enter a valid port (1–65535).",
@@ -3413,6 +4069,10 @@
   "usersTable.delete": "Delete",
   "usersTable.cancel": "Cancel",
   "statistics.trafficUsage": "Traffic Usage",
+  "statistics.outboundUsage": "Outbound Usage",
+  "statistics.outboundUsageDescription": "Traffic per outbound tag (direct, warp, block, ...)",
+  "statistics.outboundUsageEmpty": "No outbound usage in this period. It is recorded only while \"Record usage per outbound\" is on in Settings > General.",
+  "statistics.outboundUsageOther": "Other",
   "statistics.trafficUsageDescription": "Total traffic usage across all servers",
   "statistics.usageDuringPeriod": "Usage During Period",
   "statistics.users": "Users",
@@ -3436,6 +4096,10 @@
   "statistics.coreStats": "Core Statistics",
   "statistics.coreTrafficDistribution": "Core Traffic Distribution",
   "statistics.coreStatsDescription": "Detailed traffic statistics for each core at this time period. Click on bars in the chart to view more details.",
+  "statistics.outboundStats": "Outbound Statistics",
+  "statistics.outboundTrafficDistribution": "Outbound Traffic Distribution",
+  "statistics.outboundStatsDescription": "Detailed traffic statistics for each outbound tag at this time period. Click on bars in the chart to view more details.",
+  "statistics.outboundNodeSplitError": "Could not load the per-node split",
   "statistics.adminStats": "Admin Statistics",
   "statistics.adminTrafficDistribution": "Admin Traffic Distribution",
   "statistics.adminStatsDescription": "Detailed traffic statistics for each admin at this time period. Click on bars in the chart to view more details.",
@@ -3478,6 +4142,8 @@
   "statistics.selectTimeRangeToView": "Please select a time range to view historical data",
   "statistics.noDataInRange": "No Data in Selected Range",
   "statistics.noDataInRangeDescription": "No traffic data found for the selected time period. Try selecting a different date range.",
+  "statistics.perNodeBreakdownUnavailable": "Per-node breakdown unavailable",
+  "statistics.perNodeBreakdownUnavailableDescription": "The usage API returned only a combined total for this range, so this traffic cannot be attributed to individual nodes. The combined total shown above is measured.",
   "statistics.selectNodeToView": "Select a node to view detailed statistics",
   "statistics.userStatisticsDescription": "Overview of user account status and activity",
   "statistics.date": "Date",
@@ -3524,6 +4190,11 @@
     "endDate": "End date"
   },
   "usersTable": {
+    "ownerless": {
+      "message": "Users without an admin: {{count}}. No admin's limits apply to them, so it is best to move them to an admin.",
+      "show": "Show them",
+      "manage": "Move or delete them"
+    },
     "usageChart": "Usage Chart",
     "noUsageData": "No usage data available for this period.",
     "tryDifferentRange": "Try a different time range.",
@@ -3576,7 +4247,6 @@
     "createUsers": "Create Users",
     "createUsersDesc": "Create multiple users at once from a template",
     "groups": "Groups",
-    "proxySettings": "Proxy Settings",
     "preview": "Preview",
     "previewing": "Previewing…",
     "previewTitle": "Preview",
@@ -3584,9 +4254,6 @@
     "previewToastWithInbounds": "{{count}} would be affected · {{inbounds}} inbounds (dry run)",
     "previewNoCount": "Dry run completed.",
     "applySuccessWithInbounds": "{{count}} updated · {{inbounds}} inbounds",
-    "proxySettingsDesc": "Configure the proxy settings to apply",
-    "applyToProxyDesc": "Select the groups, users, or admins you want to apply proxy settings to",
-    "flowMethod": "Flow: {{flow}} | Method: {{method}}",
     "expireDate": "Expire date",
     "expiredFilterAfter": "Expire on or after",
     "expiredFilterAfterPlaceholder": "Pick a date",
@@ -3620,14 +4287,7 @@
     "confirmApplyDataLimitDescription": "Are you sure you want to apply data limit of {{dataLimit}} GB to {{totalTargets}} target(s)? This action will update the data limit for all selected groups, users, and admins.",
     "insertDataLimitPlaceholder": "Insert data limit",
     "flowLabel": "Flow",
-    "methodLabel": "Method",
     "selectFlowPlaceholder": "Select flow",
-    "selectMethodPlaceholder": "Select method",
-    "proxySettingsRequired": "Please select at least one proxy setting (Flow or Method).",
-    "applyProxySettings": "Apply Proxy Settings",
-    "applyProxyDescription": "Apply the selected proxy settings to the selected groups, users, and admins.",
-    "confirmApplyProxyTitle": "Confirm Apply Proxy Settings",
-    "confirmApplyProxyDescription": "Are you sure you want to apply proxy settings to {{totalTargets}} target(s)? This action will update the proxy settings for all selected groups, users, and admins.",
     "noTargetsSelected": "Please select at least one target.",
     "selectedCount": "{{count}} selected",
     "groupsDescShort": "Select the groups you want to apply",
@@ -3647,6 +4307,7 @@
     "operationSummary": "Operation Summary",
     "settings": "Settings",
     "targets": "Targets",
+    "onOtherPages": "{{count}} on other pages",
     "allTargets": "All users, admins, and groups",
     "warning": "Warning",
     "applyToAllWarning": "This operation will apply to ALL users, admins, and groups in the system.",
@@ -3774,6 +4435,8 @@
     "onlineDescription": "Shows users active in the current online window.",
     "noExpire": "Only users with no expire date",
     "noExpireDescription": "Shows users whose account has no expire date.",
+    "noAdmin": "Only users with no admin",
+    "noAdminDescription": "Shows users that belong to no admin.",
     "noGroup": "Only users with no group",
     "noGroupDescription": "Shows users that are not assigned to any group.",
     "byAdmin": "Admin",
