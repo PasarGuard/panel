@@ -1,12 +1,14 @@
 """A host row that no longer validates (#975) is not served, and neither the panel nor the other hosts suffer."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.hosts import HostManager, host_manager
 from app.db.models import ProxyHost
+from app.models.host import BaseHost, HostResponse
 from tests.api import GetTestDB, client
 from tests.api.helpers import auth_headers, create_core, delete_core, get_inbounds, unique_name
 
@@ -93,3 +95,61 @@ def test_invalid_host_can_be_deleted(access_token, hosts, bulk):
         response = client.delete(f"/api/host/{bad}", headers=headers)
     assert response.is_success, response.text
     assert [host["id"] for host in client.get("/api/hosts", headers=headers).json() if host["id"] in hosts] == [good]
+
+
+def test_disabling_keeps_the_invalid_stored_settings(access_token, hosts):
+    headers = auth_headers(access_token)
+    _, bad = hosts
+
+    async def stored():
+        async with GetTestDB() as db:
+            row = (await db.execute(select(ProxyHost).where(ProxyHost.id == bad))).scalar_one()
+            return row.is_disabled, row.final_mask_settings
+
+    for action, disabled in (("disable", True), ("enable", False)):
+        response = client.post(f"/api/hosts/bulk/{action}", headers=headers, json={"ids": [bad]})
+        assert response.is_success, response.text
+        assert asyncio.run(stored()) == (disabled, INVALID)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("wireguard_overrides", {"allowed_ips": "10.0.0.0/8"}),
+        ("priority", "broken"),
+        ("remark", None),
+        ("transport_settings", "text"),
+        ("alpn", ["h9"]),
+    ],
+)
+def test_any_invalid_field_is_named_and_the_rest_is_kept(field, value):
+    valid = BaseHost(remark="host", priority=3, address={"a.example.com"}, port=443).model_dump()
+    host = HostResponse.from_stored(SimpleNamespace(**{**valid, field: value}))
+
+    assert host.invalid_settings == [field]
+    assert host.address == {"a.example.com"}
+    assert host.port == 443
+
+
+def test_invalid_download_host_does_not_put_its_values_in_the_log(hosts, monkeypatch):
+    _, bad = hosts
+    messages = []
+    manager = HostManager()
+    monkeypatch.setattr(manager, "_logger", SimpleNamespace(warning=messages.append, error=messages.append))
+    parent = BaseHost(
+        id=0,
+        remark="parent",
+        priority=1,
+        address={"p.example.com"},
+        transport_settings={"xhttp_settings": {"download_settings": bad}},
+    )
+
+    async def prepare():
+        async with GetTestDB() as db:
+            row = (await db.execute(select(ProxyHost).where(ProxyHost.id == bad))).scalar_one()
+            parent.inbound_tag = row.inbound_tag
+            await manager._prepare_host_entry(db, parent, [row.inbound_tag])
+
+    asyncio.run(prepare())
+    assert "final_mask_settings" in messages[0]
+    assert "secret-value" not in " ".join(messages)

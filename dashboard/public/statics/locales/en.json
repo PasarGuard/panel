@@ -1495,7 +1495,9 @@
     "useChrome": "Use Chrome"
   },
   "hostsDialog": {
-    "invalidSettings": "Not served, invalid stored settings: {{fields}}. Check the host and save it again.",
+    "invalidSettings": "Not served, invalid stored settings: {{fields}}. Edit the host to replace them.",
+    "invalidSettingsEdit": "These stored settings are invalid and shown empty here: {{fields}}. Saving permanently replaces the stored values with what you see.",
+    "invalidSettingsCopy": "This host cannot be duplicated, its stored settings are invalid: {{fields}}. Edit it first.",
     "addHost": "Create Host",
     "selectInbound": "Select an inbound",
     "selectStatus": "Select Status",

@@ -7,6 +7,7 @@ from aiocache import cached
 from nats.js.client import JetStreamContext
 from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -624,6 +625,14 @@ async def _prepare_subscription_inbound_data(
     )
 
 
+def _describe(exc: Exception) -> str:
+    """Error for the log; a validation error names its fields but not the rejected values."""
+    if isinstance(exc, ValidationError):
+        fields = {".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)}
+        return f"invalid {', '.join(sorted(fields))}"
+    return repr(exc)
+
+
 class HostManager:
     # setup() trusts a stored snapshot of prepared hosts over the DB. Bump the key when a release changes
     # what unchanged hosts prepare to, so NATS installs rebuild instead of serving the old data.
@@ -884,11 +893,13 @@ class HostManager:
                 )
             else:
                 try:
-                    downstream_base = BaseHost.model_validate(downstream)
+                    downstream_base = HostResponse.from_stored(downstream)
+                    if downstream_base.invalid_settings:
+                        raise ValueError(f"invalid stored settings {', '.join(downstream_base.invalid_settings)}")
                     downstream_data = await _prepare_subscription_inbound_data(downstream_base)
                 except Exception as exc:
                     self._logger.warning(
-                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {exc!r}'
+                        f'Download host "{ds_host}" of host "{host.id}" is invalid, serving the host without it: {_describe(exc)}'
                     )
 
         try:
@@ -897,7 +908,9 @@ class HostManager:
             )
         except Exception as exc:
             # One broken host must not abort a full refresh or the startup rebuild
-            self._logger.error(f'Skipping host "{host.id}", its subscription settings cannot be prepared: {exc!r}')
+            self._logger.error(
+                f'Skipping host "{host.id}", its subscription settings cannot be prepared: {_describe(exc)}'
+            )
             return None
 
         # Return subscription data directly

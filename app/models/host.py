@@ -971,7 +971,7 @@ class WireGuardHostOverrides(BaseModel):
         if value in (None, "", []):
             return None
         if not isinstance(value, list):
-            raise TypeError("allowed_ips must be a list of CIDR strings")
+            raise ValueError("allowed_ips must be a list of CIDR strings")  # noqa: TRY004 (pydantic reports only ValueError)
         normalized: list[str] = []
         for cidr in value:
             if not isinstance(cidr, str) or not cidr.strip():
@@ -1075,10 +1075,18 @@ class HostResponse(BaseHost):
         """Read a host from the database, also when another version or a manual edit left an invalid value in it."""
         try:
             return cls.model_validate(row)
-        except ValidationError as exc:
-            invalid = sorted({str(error["loc"][0]) for error in exc.errors(include_input=False) if error["loc"]})
-            valid = {name: getattr(row, name) for name in BaseHost.model_fields if name not in invalid}
-            return cls.model_validate({**valid, "invalid_settings": invalid})
+        except ValueError, TypeError, AttributeError:
+            # Field by field, because a validator can also fail in a way that does not name its field
+            fields = {"remark": "", "priority": 0}
+            invalid = []
+            for name in BaseHost.model_fields:
+                try:
+                    cls.model_validate({"remark": "", "priority": 0, name: getattr(row, name)})
+                except ValueError, TypeError, AttributeError:
+                    invalid.append(name)
+                else:
+                    fields[name] = getattr(row, name)
+            return cls.model_validate({**fields, "invalid_settings": invalid})
 
 
 class CreateHost(BaseHost):
