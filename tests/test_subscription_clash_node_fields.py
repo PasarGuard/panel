@@ -90,6 +90,42 @@ def test_links_keep_ipv6_brackets():
     assert urlparse(links.links[0]).netloc == f"{USER_ID}@[2001:db8::1]:443"
 
 
+@pytest.mark.parametrize("protocol", ["vless", "trojan"])
+def test_mihomo_reality_key_share(protocol):
+    tls = TLSConfig(tls="reality", fingerprint="chrome", reality_public_key="pk", reality_short_id="ab12")
+    inbound = _inbound(protocol=protocol, tls_config=tls)
+    node = _meta_node("edge.example.com", inbound, {"id": USER_ID, "password": "secret"})
+
+    assert node["client-fingerprint"] == "chrome"
+    assert node["reality-opts"] == {"public-key": "pk", "short-id": "ab12", "support-x25519mlkem768": True}
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_mihomo_xhttp_reality_download_key_share(linked):
+    if linked:
+        download = _inbound(
+            network="xhttp",
+            tls_config=TLSConfig(tls="reality", reality_public_key="pk"),
+            transport_config=XHTTPTransportConfig(path="/d"),
+        )
+    else:
+        download = {
+            "address": "download.example.com",
+            "streamSettings": {"security": "reality", "realitySettings": {"publicKey": "pk"}},
+        }
+
+    inbound = _inbound(
+        network="xhttp",
+        tls_config=TLSConfig(tls="tls"),
+        transport_config=XHTTPTransportConfig(path="/u", download_settings=download),
+    )
+    node = _meta_node("edge.example.com", inbound)
+
+    assert "reality-opts" not in node
+    opts = node["xhttp-opts"]["download-settings"]["reality-opts"]
+    assert opts["support-x25519mlkem768"] is True
+
+
 # --- client-fingerprint ---------------------------------------------------------------------------
 
 
