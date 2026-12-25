@@ -29,8 +29,10 @@ def test_a_value_that_parses_only_up_to_a_stray_brace_is_never_formatted(value):
     assert _format_dynamic_value(value, {"USERNAME": field}) == value
     assert field.formatted == 0
     assert has_oversized_format_spec(value)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as raised:
         validate_format_variables(value)
+    # The braces are the problem to report, not the width
+    assert "width" not in str(raised.value)
 
 
 def test_balanced_values_are_still_formatted():

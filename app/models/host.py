@@ -926,13 +926,16 @@ def validate_format_variables(value: str, allow_quoting: bool = True) -> str:
     Widths and precisions above ``MAX_FORMAT_SPEC_NUMBER`` are rejected before anything is formatted.
     ``allow_quoting=False`` also rejects the ``!r`` and ``!a`` conversions, which wrap the value in quotes.
     """
+    try:
+        fields = [(field, conversion) for _, field, _, conversion in Formatter().parse(value) if field is not None]
+    except ValueError:
+        raise ValueError(f'Invalid formatting variables in "{value}"')
     if has_oversized_format_spec(value):
         raise ValueError(
             f'Invalid formatting variables in "{value}": width and precision must be numbers up to '
             f"{MAX_FORMAT_SPEC_NUMBER}"
         )
     try:
-        fields = [(field, conversion) for _, field, _, conversion in Formatter().parse(value) if field is not None]
         value.format_map(FormatVariables())
     except ValueError, AttributeError, IndexError, TypeError:
         raise ValueError(f'Invalid formatting variables in "{value}"')
