@@ -1,6 +1,6 @@
 import { useFieldArray, type UseFormReturn, useForm, FormProvider } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import type { FinalMaskTcpType, FinalMaskUdpType, XrayNoiseSettings } from '@/service/api'
+import type { FinalMaskTcpType, FinalMaskUdpType, FinalMaskNoiseMaskItem } from '@/service/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -212,10 +212,12 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
         servers: [],
         errors: [],
       })
+    } else if (newType === 'proxy-protocol') {
+      form.setValue(`tcp.${index}.settings`, { version: 2 })
     } else if (newType === 'xmc') {
       form.setValue(`tcp.${index}.settings`, {
         hostname: '',
-        usernames: [],
+        profiles: [],
         password: '',
       })
     } else if (newType === 'filter') {
@@ -259,6 +261,7 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
                             <SelectItem value="fragment">fragment</SelectItem>
                             <SelectItem value="sudoku">sudoku</SelectItem>
                             <SelectItem value="header-custom">header-custom</SelectItem>
+                            <SelectItem value="proxy-protocol">PROXY protocol</SelectItem>
                             <SelectItem value="xmc">xmc</SelectItem>
                             {(allowServerOnlyMasks || selectField.value === 'filter') && <SelectItem value="filter">filter</SelectItem>}
                           </SelectContent>
@@ -284,6 +287,26 @@ function TcpLayersForm({ form, allowServerOnlyMasks }: { form: UseFormReturn<any
                 </div>
               )}
 
+              {type === 'proxy-protocol' && (
+                <FormField
+                  control={form.control}
+                  name={`tcp.${index}.settings.version`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>PROXY protocol</FormLabel>
+                      <Select value={String(field.value ?? 2)} onValueChange={v => field.onChange(Number(v))}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="1">v1</SelectItem>
+                          <SelectItem value="2">v2</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )}
+                />
+              )}
               {type === 'xmc' && <XmcSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
 
               {type === 'filter' && <TcpFilterSettingsForm prefix={`tcp.${index}.settings`} form={form} />}
@@ -376,6 +399,8 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
       form.setValue(`udp.${index}.settings`, { url: '', stunServers: [], tlsConfig: undefined })
     } else if (newType === 'udphop') {
       form.setValue(`udp.${index}.settings`, { mode: 'intervalRemote', interval: '30', remoteIPs: [], remotePorts: '' })
+    } else if (newType === 'turn') {
+      form.setValue(`udp.${index}.settings`, { servers: [] })
     } else if (newType === 'xdns') {
       form.setValue(`udp.${index}.settings`, { domains: [], resolvers: [] })
     } else if (newType === 'xicmp') {
@@ -435,6 +460,7 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
                             <SelectItem value="mkcp-legacy">mkcp-legacy</SelectItem>
                             <SelectItem value="realm">realm</SelectItem>
                             {(allowClientOnlyMasks || selectField.value === 'udphop') && <SelectItem value="udphop">udphop</SelectItem>}
+                            {allowClientOnlyMasks && <SelectItem value="turn">TURN</SelectItem>}
                             <SelectItem value="xdns">xdns</SelectItem>
                             <SelectItem value="xicmp">xicmp</SelectItem>
                             <SelectItem value="salamander">salamander</SelectItem>
@@ -629,6 +655,17 @@ function UdpLayersForm({ form, allowClientOnlyMasks }: { form: UseFormReturn<any
                 </div>
               )}
 
+              {type === 'turn' && (
+                <div className="space-y-3">
+                  <XdnsObjectArrayField
+                    form={form}
+                    name={`udp.${index}.settings.servers`}
+                    label={t('hostsDialog.finalmask.turnServers')}
+                    hint={'[{"server":"relay.example:3478","username":"user","password":"…"}]'}
+                  />
+                  <MaskOptions form={form} prefix={`udp.${index}.settings`} numbers={['timeout', 'lifetime', 'idle']} toggle="noChannelBind" />
+                </div>
+              )}
               {type === 'xdns' && (
                 <div className="bg-background space-y-3 rounded-md border p-3">
                   <XdnsObjectArrayField form={form} name={`udp.${index}.settings.domains`} label={t('hostsDialog.finalmask.serverDomains')} hint={t('hostsDialog.finalmask.xdnsDomainsHint')} />
@@ -1296,7 +1333,7 @@ function SudokuSettingsForm({ prefix, form }: { prefix: string; form: UseFormRet
 function XmcSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn<any> }) {
   const { t } = useTranslation()
   return (
-    <div className="space-y-3 bg-background p-3 rounded-md border">
+    <div className="bg-background space-y-3 rounded-md border p-3">
       <div className="grid grid-cols-2 gap-3">
         <FormField
           control={form.control}
@@ -1324,29 +1361,46 @@ function XmcSettingsForm({ prefix, form }: { prefix: string; form: UseFormReturn
         />
       </div>
       <JsonArrayField form={form} name={`${prefix}.profiles`} label={t('hostsDialog.finalmask.profilesJson')} />
+      <MaskOptions form={form} prefix={prefix} numbers={['protocolVersion']} strings={['dataChannel', 'paddingChannel']} toggle="noPadding" />
+      <XdnsObjectArrayField form={form} name={`${prefix}.paddings`} label={t('hostsDialog.finalmask.xmcPaddings')} hint={'[{"direction":"c2s","length":"32-64","delay":"5-15"}]'} />
+      <JsonObjectField form={form} name={`${prefix}.yggdrasil`} label="Yggdrasil (JSON)" />
+    </div>
+  )
+}
+
+function MaskOptions({ form, prefix, numbers, strings = [], toggle }: { form: UseFormReturn<any>; prefix: string; numbers: string[]; strings?: string[]; toggle: string }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {[...numbers, ...strings].map(key => (
+        <FormField
+          key={key}
+          control={form.control}
+          name={`${prefix}.${key}`}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{key}</FormLabel>
+              <FormControl>
+                <Input
+                  dir="ltr"
+                  type={numbers.includes(key) ? 'number' : 'text'}
+                  value={field.value ?? ''}
+                  onChange={event => {
+                    const value = event.target.value
+                    field.onChange(value === '' ? undefined : numbers.includes(key) ? Number(value) : value)
+                  }}
+                />
+              </FormControl>
+            </FormItem>
+          )}
+        />
+      ))}
       <FormField
         control={form.control}
-        name={`${prefix}.usernames`}
-        render={({ field: inputField }) => (
-          <FormItem className="col-span-2">
-            <FormLabel className="text-xs">{t('hostsDialog.finalmask.legacyUsernames')}</FormLabel>
-            <FormControl>
-              <StringArrayPopoverInput
-                value={Array.isArray(inputField.value) ? inputField.value : []}
-                onChange={(next: string[]) => inputField.onChange(next)}
-                placeholder={t('hostsDialog.finalmask.usernamesPlaceholder')}
-                addPlaceholder={t('arrayInput.addPlaceholder')}
-                addButtonLabel={t('arrayInput.addButton')}
-                itemsLabel={t('arrayInput.items')}
-                emptyMessage={t('arrayInput.noItems')}
-                duplicateErrorMessage={t('arrayInput.duplicateError')}
-                clickToEditTitle={t('arrayInput.clickToEdit')}
-                editItemTitle={t('arrayInput.editItem')}
-                removeItemTitle={t('arrayInput.removeItem')}
-                saveEditTitle={t('arrayInput.saveEdit')}
-                cancelEditTitle={t('arrayInput.cancelEdit')}
-              />
-            </FormControl>
+        name={`${prefix}.${toggle}`}
+        render={({ field }) => (
+          <FormItem className="flex items-center justify-between">
+            <FormLabel>{toggle}</FormLabel>
+            <Switch checked={!!field.value} onCheckedChange={field.onChange} />
           </FormItem>
         )}
       />
@@ -1463,7 +1517,7 @@ function JsonObjectEditor({ label, value, onChange }: { label: string; value: un
   )
 }
 
-function JsonArrayEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (value: XrayNoiseSettings[][]) => void }) {
+function JsonArrayEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (value: FinalMaskNoiseMaskItem[][]) => void }) {
   const serializedValue = JSON.stringify(Array.isArray(value) ? value : [], null, 2)
   const [text, setText] = useState(serializedValue)
 
@@ -1483,7 +1537,7 @@ function JsonArrayEditor({ label, value, onChange }: { label: string; value: unk
             try {
               const parsed = JSON.parse(val)
               if (Array.isArray(parsed)) {
-                onChange(parsed as XrayNoiseSettings[][])
+                onChange(parsed as FinalMaskNoiseMaskItem[][])
               }
             } catch {
               return
@@ -1762,7 +1816,7 @@ export function XrayStreamFinalmaskInboundAccordion({ accordionItemClassName, va
               }}
             />
           </div>
-          {enabled && <XrayStreamFinalmaskFields value={value} onChange={onChange} t={t} allowServerOnlyMasks />}
+          {enabled && <XrayStreamFinalmaskFields value={value} onChange={onChange} t={t} allowServerOnlyMasks allowClientOnlyMasks={false} />}
         </AccordionContent>
       </AccordionItem>
     </Accordion>

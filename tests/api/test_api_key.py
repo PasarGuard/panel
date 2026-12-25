@@ -118,16 +118,75 @@ def test_api_key_authenticates_protected_requests(access_token):
         assert user["admin"]["username"] == admin["username"]
 
         delete_user_response = client.delete(
-            f"/api/user/{username}",
+            f"/api/user/{user['id']}",
             headers={"Authorization": f"ApiKey {raw_api_key}"},
         )
         assert delete_user_response.status_code == status.HTTP_204_NO_CONTENT
 
         delete_again_response = client.delete(
-            f"/api/user/{username}",
+            f"/api/user/{user['id']}",
             headers={"Authorization": f"ApiKey {raw_api_key}"},
         )
         assert delete_again_response.status_code == status.HTTP_404_NOT_FOUND
+    finally:
+        delete_admin(access_token, admin["username"])
+
+
+def test_api_key_request_limit_deletes_key_when_exhausted(access_token):
+    admin = create_admin(access_token, role_id=2)
+    admin_token = _login(admin["username"], admin["password"])
+
+    try:
+        create_response = client.post(
+            "/api/api_key",
+            headers=auth_headers(admin_token),
+            json={"name": unique_name("api_key"), "role_id": 2, "max_requests": 2, "delete_on_limit": True},
+        )
+        assert create_response.status_code == status.HTTP_201_CREATED
+        created = create_response.json()
+        assert created["max_requests"] == 2
+        assert created["request_count"] == 0
+        assert created["delete_on_limit"] is True
+        raw_api_key = created["api_key"]
+        key_id = created["id"]
+
+        first_response = client.get("/api/admin", headers={"X-Api-Key": raw_api_key})
+        assert first_response.status_code == status.HTTP_200_OK
+        assert _api_key_exists(key_id)
+
+        second_response = client.get("/api/admin", headers={"X-Api-Key": raw_api_key})
+        assert second_response.status_code == status.HTTP_200_OK
+        assert not _api_key_exists(key_id)
+
+        third_response = client.get("/api/admin", headers={"X-Api-Key": raw_api_key})
+        assert third_response.status_code == status.HTTP_401_UNAUTHORIZED
+    finally:
+        delete_admin(access_token, admin["username"])
+
+
+def test_api_key_request_limit_disables_without_deleting_by_default(access_token):
+    admin = create_admin(access_token, role_id=2)
+    admin_token = _login(admin["username"], admin["password"])
+
+    try:
+        create_response = client.post(
+            "/api/api_key",
+            headers=auth_headers(admin_token),
+            json={"name": unique_name("api_key"), "role_id": 2, "max_requests": 1},
+        )
+        assert create_response.status_code == status.HTTP_201_CREATED
+        created = create_response.json()
+        assert created["delete_on_limit"] is False
+        raw_api_key = created["api_key"]
+        key_id = created["id"]
+
+        first_response = client.get("/api/admin", headers={"X-Api-Key": raw_api_key})
+        assert first_response.status_code == status.HTTP_200_OK
+        assert _api_key_exists(key_id)
+
+        second_response = client.get("/api/admin", headers={"X-Api-Key": raw_api_key})
+        assert second_response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert _api_key_exists(key_id)
     finally:
         delete_admin(access_token, admin["username"])
 
@@ -434,3 +493,64 @@ def test_session_and_keys_still_manage_keys_within_their_permissions(access_toke
             delete_admin(access_token, admin["username"])
         if role_id is not None:
             client.delete(f"/api/admin-role/{role_id}", headers=auth_headers(access_token))
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/admin/{id}", "/api/admin/by-id/{id}", "/api/admin/by-username/{username}"],
+    ids=["id", "by-id", "name"],
+)
+def test_custom_key_cannot_modify_its_own_admin(access_token, path):
+    admin = create_admin(access_token, role_id=2)
+    try:
+        session_headers = auth_headers(_login(admin["username"], admin["password"]))
+        key = _create_key(session_headers, permissions={"admins": {"update": True}})
+        url = path.format(id=admin["id"], username=admin["username"])
+
+        for body in ({"password": strong_password("KeyChanged")}, {"telegram_id": 987654321}, {"note": "changed"}):
+            response = client.put(url, headers=_key_headers(key["api_key"]), json=body)
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+
+        # Nothing was written: the original password still works and the profile is unchanged.
+        current = client.get("/api/admin", headers=auth_headers(_login(admin["username"], admin["password"]))).json()
+        assert current["telegram_id"] is None
+        assert current["note"] is None
+    finally:
+        delete_admin(access_token, admin["username"])
+
+
+@pytest.mark.parametrize("kind", ["session", "inheriting"])
+def test_session_and_inheriting_key_still_modify_their_own_admin(access_token, kind):
+    admin = create_admin(access_token, role_id=2)
+    try:
+        headers = auth_headers(_login(admin["username"], admin["password"]))
+        if kind == "inheriting":
+            headers = _key_headers(_create_key(headers)["api_key"])
+        new_password = strong_password("KeyChanged")
+        response = client.put(f"/api/admin/{admin['id']}", headers=headers, json={"password": new_password})
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert _login(admin["username"], new_password)
+    finally:
+        delete_admin(access_token, admin["username"])
+
+
+def test_custom_key_still_modifies_a_weaker_admin(access_token):
+    role = client.post(
+        "/api/admin-role",
+        headers=auth_headers(access_token),
+        json={"name": unique_name("no_permissions"), "permissions": {}, "limits": {}, "features": {}, "access": {}},
+    ).json()
+    admin = create_admin(access_token, role_id=2)
+    target = create_admin(access_token, role_id=role["id"])
+    try:
+        session_headers = auth_headers(_login(admin["username"], admin["password"]))
+        key = _create_key(session_headers, permissions={"admins": {"update": True}})
+        response = client.put(
+            f"/api/admin/{target['id']}", headers=_key_headers(key["api_key"]), json={"note": "changed"}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert response.json()["note"] == "changed"
+    finally:
+        delete_admin(access_token, target["username"])
+        delete_admin(access_token, admin["username"])
+        client.delete(f"/api/admin-role/{role['id']}", headers=auth_headers(access_token))

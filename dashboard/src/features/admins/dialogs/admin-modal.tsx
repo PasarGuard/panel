@@ -3,7 +3,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DecimalInput } from '@/components/common/decimal-input'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { LoaderButton } from '@/components/ui/loader-button'
@@ -161,7 +161,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
   // Watch notification enable fields
   const watchedNotificationEnable = useWatch({ control: form.control, name: 'notification_enable' })
   const watchedPermissionOverrides = useWatch({ control: form.control, name: 'permission_overrides' })
-  const NOTIFICATION_KEYS = ['create', 'modify', 'delete', 'status_change', 'reset_data_usage', 'data_reset_by_next', 'subscription_revoked'] as const
+  const NOTIFICATION_KEYS = ['create', 'modify', 'delete', 'status_change', 'reset_data_usage', 'data_reset_by_next', 'subscription_revoked', 'percentage_reached', 'days_left'] as const
   const notificationEnabledCount = useMemo(() => NOTIFICATION_KEYS.reduce((sum, key) => sum + ((watchedNotificationEnable as any)?.[key] ? 1 : 0), 0), [watchedNotificationEnable])
   const allNotificationsEnabled = notificationEnabledCount === NOTIFICATION_KEYS.length
   const permissionOverridesCount = useMemo(
@@ -349,7 +349,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
 
   return (
     <Dialog open={isDialogOpen} onOpenChange={handleClose}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] h-auto max-w-[calc(100vw-1rem)] overflow-hidden p-4 sm:max-w-160 sm:p-6" onOpenAutoFocus={e => e.preventDefault()}>
+      <DialogContent className="max-h-[calc(100dvh-1rem)] h-auto max-w-[calc(100vw-1rem)] overflow-hidden sm:max-w-160" onOpenAutoFocus={e => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingAdmin ? <Pencil className="h-5 w-5" /> : <UserCog className="h-5 w-5" />}
@@ -732,7 +732,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                     <div className="flex items-center gap-2">
                       <Bell className="h-4 w-4" />
                       <span>{t('settings.notifications.filterTitle')}</span>
-                      <span className="text-muted-foreground text-xs">{notificationEnabledCount}/7</span>
+                      <span className="text-muted-foreground text-xs">{notificationEnabledCount}/{NOTIFICATION_KEYS.length}</span>
                     </div>
                   </AccordionTrigger>
                   <AccordionContent className="px-1 pt-1">
@@ -751,6 +751,8 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                               reset_data_usage: checked,
                               data_reset_by_next: checked,
                               subscription_revoked: checked,
+                              percentage_reached: checked,
+                              days_left: checked,
                             },
                             { shouldDirty: true },
                           )
@@ -843,6 +845,30 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                           </FormItem>
                         )}
                       />
+                      <FormField
+                        control={form.control}
+                        name="notification_enable.percentage_reached"
+                        render={({ field }) => (
+                          <FormItem className="hover:bg-muted/40 flex items-center space-y-0 gap-x-2 rounded-sm px-2 py-1.5 transition-colors">
+                            <FormControl>
+                              <Checkbox checked={field.value || false} onCheckedChange={field.onChange} className="h-4 w-4" />
+                            </FormControl>
+                            <FormLabel className="cursor-pointer text-xs leading-none font-normal">{t('settings.notifications.types.percentageReached')}</FormLabel>
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="notification_enable.days_left"
+                        render={({ field }) => (
+                          <FormItem className="hover:bg-muted/40 flex items-center space-y-0 gap-x-2 rounded-sm px-2 py-1.5 transition-colors">
+                            <FormControl>
+                              <Checkbox checked={field.value || false} onCheckedChange={field.onChange} className="h-4 w-4" />
+                            </FormControl>
+                            <FormLabel className="cursor-pointer text-xs leading-none font-normal">{t('settings.notifications.types.daysLeft')}</FormLabel>
+                          </FormItem>
+                        )}
+                      />
                     </div>
                   </AccordionContent>
                 </AccordionItem>
@@ -864,14 +890,14 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                 </AccordionItem>
               </Accordion>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <DialogFooter className="pt-2">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t('cancel')}
               </Button>
               <LoaderButton type="submit" isLoading={addAdminMutation.isPending || modifyAdminMutation.isPending} loadingText={editingAdmin ? t('modifying') : t('creating')}>
                 {editingAdmin ? t('modify') : t('create')}
               </LoaderButton>
-            </div>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>

@@ -84,6 +84,10 @@ const matchesUserFilters = (user: UserResponse, params?: GetUsersParams): boolea
     }
   }
 
+  if (params.no_admin && user.admin) {
+    return false
+  }
+
   if (params.group && params.group.length > 0) {
     const groupIds = user.group_ids ?? []
     const hasAnyGroup = params.group.some(groupId => groupIds.includes(groupId))
