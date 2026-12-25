@@ -106,8 +106,8 @@ def has_oversized_format_spec(value: str) -> bool:
     try:
         specs = [spec for _, field, spec, _ in Formatter().parse(value) if field is not None and spec]
     except ValueError:
-        # Unbalanced braces: str.format_map rejects the value before it formats anything
-        return False
+        # Unbalanced braces: str.format_map formats every field before the stray brace, and only then fails
+        return True
     for spec in specs:
         if "{" in spec:
             return True
