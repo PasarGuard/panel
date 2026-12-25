@@ -13,6 +13,7 @@ from app.db import GetDB
 from app.db.crud.node import get_node_by_id, get_nodes
 from app.db.models import NodeStatus
 from app.models.node import NodeCoreUpdate, NodeGeoFilesUpdate, NodeListQuery
+from app.models.stats import NodeOutboundTestRequest
 from app.nats.proto_utils import deserialize_proto_message, deserialize_proto_messages
 from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
@@ -55,6 +56,7 @@ class NodeWorkerService(BaseRpcService):
         self.register_rpc_handler("get_node_system_stats", self._get_node_system_stats)
         self.register_rpc_handler("get_nodes_system_stats", self._get_nodes_system_stats)
         self.register_rpc_handler("get_outbounds_latency", self._get_outbounds_latency)
+        self.register_rpc_handler("test_outbounds", self._test_outbounds)
         self.register_rpc_handler("get_user_online_stats", self._get_user_online_stats_by_node)
         self.register_rpc_handler("get_user_ip_list", self._get_user_ip_list_by_node)
         self.register_rpc_handler("get_user_ip_list_all", self._get_user_ip_list_all_nodes)
@@ -237,6 +239,15 @@ class NodeWorkerService(BaseRpcService):
             timeout=data.get("timeout"),
         )
         return latency.model_dump()
+
+    async def _test_outbounds(self, data: dict) -> dict:
+        node_id = data.get("node_id")
+        request = data.get("request")
+        if not node_id or request is None:
+            raise RuntimeError("node_id and request are required")
+
+        response = await self._node_operator.test_outbounds(node_id, NodeOutboundTestRequest.model_validate(request))
+        return response.model_dump()
 
     async def _get_user_online_stats_by_node(self, data: dict) -> dict:
         node_id = data.get("node_id")

@@ -2031,6 +2031,68 @@ export interface NodeOutboundLatency {
   source: string;
 }
 
+export type NodeOutboundTestRequestOutboundsItem = { [key: string]: unknown };
+
+/**
+ * DNS section of the core config
+ */
+export type NodeOutboundTestRequestDns = { [key: string]: unknown } | null;
+
+export type OutboundTestMode = typeof OutboundTestMode[keyof typeof OutboundTestMode];
+
+
+export const OutboundTestMode = {
+  tcp: 'tcp',
+  http: 'http',
+  real: 'real',
+} as const;
+
+export interface NodeOutboundTestRequest {
+  /** All outbounds of the core config, saved or not. One outbound can connect through another. */
+  outbounds: NodeOutboundTestRequestOutboundsItem[];
+  /**
+     * Outbounds to test
+     * @minItems 1
+     * @maxItems 16
+     */
+  tags: string[];
+  mode?: OutboundTestMode;
+  /**
+     * @minLength 1
+     * @maxLength 2083
+     */
+  url?: string;
+  /** DNS section of the core config */
+  dns?: NodeOutboundTestRequestDns;
+  /**
+     * Seconds per outbound
+     * @minimum 1
+     * @maximum 30
+     */
+  timeout?: number;
+}
+
+/**
+ * Delays are in milliseconds. A value the test did not measure is 0 or empty.
+ */
+export interface NodeOutboundTestResult {
+  tag: string;
+  success: boolean;
+  error: string;
+  /** Test that ran: http instead of tcp when the outbound has no TCP port to dial, background when this is the last observatory result because a live test would cut a WireGuard tunnel of the running core */
+  mode: string;
+  delay: number;
+  tls_delay: number;
+  first_byte_delay: number;
+  http_status: number;
+  exit_ip: string;
+  exit_country: string;
+}
+
+export interface NodeOutboundTestResponse {
+  results: NodeOutboundTestResult[];
+}
+
 export interface NodeOutboundUsageStat {
   period_start: string;
   uplink: number;
@@ -14163,6 +14225,79 @@ export function useNodeOutboundsLatency<TData = Awaited<ReturnType<typeof nodeOu
 
 
 
+
+export const getTestNodeOutboundsUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/outbounds_test`
+}
+
+/**
+ * Test outbounds live from a node, in a temporary core. They do not have to be saved.
+ * @summary Test Node Outbounds
+ */
+export const testNodeOutbounds = async (nodeId: number,
+    nodeOutboundTestRequest: NodeOutboundTestRequest, options?: RequestInit): Promise<NodeOutboundTestResponse> => {
+
+  return orvalFetcher<NodeOutboundTestResponse>(getTestNodeOutboundsUrl(nodeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nodeOutboundTestRequest)
+  }
+);}
+
+
+
+
+
+export const getTestNodeOutboundsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext> => {
+
+const mutationKey = ['testNodeOutbounds'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testNodeOutbounds>>, {nodeId: number;data: BodyType<NodeOutboundTestRequest>}> = (props) => {
+          const {nodeId,data} = props ?? {};
+
+          return  testNodeOutbounds(nodeId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestNodeOutboundsMutationResult = NonNullable<Awaited<ReturnType<typeof testNodeOutbounds>>>
+    export type TestNodeOutboundsMutationBody = BodyType<NodeOutboundTestRequest>
+    export type TestNodeOutboundsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Test Node Outbounds
+ */
+export const useTestNodeOutbounds = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof testNodeOutbounds>>,
+        TError,
+        {nodeId: number;data: BodyType<NodeOutboundTestRequest>},
+        TContext
+      > => {
+      return useMutation(getTestNodeOutboundsMutationOptions(options), queryClient);
+    }
 
 export const getRealtimeNodesStatsUrl = () => {
 
