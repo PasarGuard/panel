@@ -343,6 +343,7 @@ async def test_bulk_connect_writes_other_nodes_before_slow_mtproto_start(monkeyp
         writes.append({result["node_id"]: result["status"] for result in results})
         if any(result["node_id"] == 61 for result in results):
             xray_written.set()
+        return {result["node_id"]: NodeStatus.connecting for result in results}
 
     monkeypatch.setattr(node_operation_module.node_manager, "update_node", AsyncMock())
     monkeypatch.setattr(
