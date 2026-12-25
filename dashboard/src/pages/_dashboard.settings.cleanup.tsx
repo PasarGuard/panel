@@ -37,6 +37,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { hasScopeAll, isOwner, roleLabel } from '@/utils/rbac'
+import { OwnerlessUsersCard } from '@/features/cleanup/components/ownerless-users-card'
 import { RetentionSettingsCard } from '@/features/cleanup/components/retention-settings-card'
 import { RollupSettingsCard } from '@/features/cleanup/components/rollup-settings-card'
 import { useSettingsContext } from './_dashboard.settings'
@@ -334,6 +335,8 @@ export default function CleanupSettings() {
           <RollupSettingsCard value={settings?.cleanup} isLoading={isSettingsLoading} isSaving={isSaving} onSave={saveCleanup} />
         </>
       )}
+
+      <OwnerlessUsersCard />
 
       {/* Delete Expired Users Section */}
       <Card>

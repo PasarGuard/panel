@@ -7,6 +7,7 @@ import { Separator } from '@/components/ui/separator'
 import { toast } from 'sonner'
 import AdminsTable from '@/features/admins/components/admins-table'
 import AdminModal from '@/features/admins/dialogs/admin-modal'
+import type { AdminRemovalChoice } from '@/features/admins/dialogs/delete-admins-dialog'
 import { adminFormDefaultValues, adminFormSchema, adminPermissionOverridesDefaultValues, type AdminFormValuesInput } from '@/features/admins/forms/admin-form'
 import { useModifyAdminById, useRemoveAdminById, useResetAdminUsageById } from '@/service/api'
 import type { AdminDetails } from '@/service/api'
@@ -56,13 +57,14 @@ export default function AdminsPage() {
 
   const isAdminDisabled = (admin: AdminDetails) => (admin.status || (admin.is_disabled ? 'disabled' : 'active')) === 'disabled'
 
-  const handleDelete = async (admin: AdminDetails) => {
+  const handleDelete = async (admin: AdminDetails, choice: AdminRemovalChoice) => {
     const adminId = getAdminId(admin)
     if (adminId == null) return
 
     try {
       await removeAdminMutation.mutateAsync({
         adminId,
+        params: choice,
       })
       toast.success(t('success', { defaultValue: 'Success' }), {
         description: t('admins.deleteSuccess', {
@@ -71,6 +73,11 @@ export default function AdminsPage() {
         }),
       })
       removeAdminFromAdminsCache(queryClient, adminId)
+      if (choice.users_action !== 'keep') {
+        // Users moved, were disabled or were deleted: other admins' counters and the users list changed.
+        queryClient.invalidateQueries({ queryKey: ['/api/admins'] })
+        queryClient.invalidateQueries({ queryKey: ['/api/users'] })
+      }
     } catch (error) {
       handleError({
         error,

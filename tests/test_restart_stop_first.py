@@ -121,18 +121,32 @@ async def test_connect_node_passes_stop_first(monkeypatch: pytest.MonkeyPatch):
     ],
 )
 async def test_worker_bulk_connect_reads_stop_first(monkeypatch: pytest.MonkeyPatch, payload, expected):
+    db_open = False
+
     @asynccontextmanager
     async def fake_db():
-        yield "db"
+        nonlocal db_open
+        db_open = True
+        try:
+            yield "db"
+        finally:
+            db_open = False
 
     nodes = [SimpleNamespace(id=1)]
+    seen_db_open_during_connect = []
+
+    async def fake_connect_nodes_bulk(db, passed_nodes, *, force_start=False, stop_first=True):
+        seen_db_open_during_connect.append(db_open)
+
+    connect_mock = AsyncMock(side_effect=fake_connect_nodes_bulk)
     monkeypatch.setattr(worker_module.core_manager, "_reload_from_cache", AsyncMock())
     monkeypatch.setattr(worker_module, "GetDB", fake_db)
     monkeypatch.setattr(worker_module, "get_nodes", AsyncMock(return_value=(nodes, 1)))
-    service = SimpleNamespace(_node_operator=SimpleNamespace(connect_nodes_bulk=AsyncMock()))
+    service = SimpleNamespace(_node_operator=SimpleNamespace(connect_nodes_bulk=connect_mock))
 
     await NodeWorkerService._connect_nodes_bulk(service, payload)
 
+    assert seen_db_open_during_connect == [False]
     service._node_operator.connect_nodes_bulk.assert_awaited_once_with(
-        "db", nodes, force_start=True, stop_first=expected
+        None, nodes, force_start=True, stop_first=expected
     )
