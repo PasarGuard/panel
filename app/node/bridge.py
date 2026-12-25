@@ -51,6 +51,9 @@ BULK_RETRY_MAX_SECONDS = 30.0
 
 # Node v0.5.8 must ship PasarGuard/node#142 before this panel is deployed.
 MIN_INBOUND_SHADOWSOCKS_NODE_VERSION = Version("0.5.8")
+# From this version (PasarGuard/node#151) a node applies the users of a Start or a full sync to its running core.
+# Older ones ignore them in a Start, or restart the core and cut every connection.
+MIN_LIVE_FULL_SYNC_NODE_VERSION = Version("0.5.8")
 
 RefreshHandler = Callable[[str, list[str]], Awaitable[list[User]]]
 _refresh_handler: RefreshHandler | None = None
@@ -67,6 +70,13 @@ def require_inbound_shadowsocks_support(node_version: str) -> None:
         f"Classic Shadowsocks inbounds require node v{MIN_INBOUND_SHADOWSOCKS_NODE_VERSION} or newer "
         f"(reported: {node_version or 'unknown'}). Upgrade the node first.",
     )
+
+
+def supports_live_full_sync(node_version: str) -> bool:
+    try:
+        return Version(node_version) >= MIN_LIVE_FULL_SYNC_NODE_VERSION
+    except InvalidVersion:
+        return False
 
 
 def register_refresh_handler(handler: RefreshHandler | None) -> None:

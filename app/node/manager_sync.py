@@ -81,6 +81,10 @@ async def handle_node_message(data: dict) -> None:
 async def resync_nodes() -> None:
     """Attach, update and drop nodes to match the database after node sync messages were lost."""
     from app.jobs.node_checker import ACTIVE_NODE_STATUSES
+    from app.jobs.node_refresh import node_refresh
+
+    # An update that could not be queued during the outage is gone, only the database has it
+    node_refresh.request_users()
 
     # Taken before the database is read: a node attached on this worker in between is then active in
     # the read and kept, instead of being dropped as missing from it
