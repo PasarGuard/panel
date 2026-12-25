@@ -1,8 +1,8 @@
 from fastapi import status
 
 from tests.api import client
-from tests.api.test_bulk import cleanup, setup_groups
 from tests.api.helpers import create_user, unique_name
+from tests.api.test_bulk import cleanup, setup_groups
 
 
 def _listed(access_token: str, user_ids: list[int]) -> dict[int, dict]:
