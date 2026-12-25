@@ -23,7 +23,8 @@ def build_engine_options(settings: DatabaseSettings) -> dict[str, Any]:
     options: dict[str, Any] = {
         "connect_args": connect_args,
         "echo": settings.echo_queries,
-        "hide_parameters": True,
+        # Keep values such as passwords out of logged errors, unless the admin asked to see the queries
+        "hide_parameters": not settings.echo_queries,
     }
     if not settings.is_sqlite:
         options.update(

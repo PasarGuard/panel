@@ -24,3 +24,12 @@ async def test_a_failed_statement_does_not_carry_its_bind_values_into_the_error(
         await engine.dispose()
 
     assert SECRET not in str(raised.value)
+
+
+@pytest.mark.parametrize("echo", [False, True])
+def test_the_query_log_still_shows_the_values(echo):
+    options = build_engine_options(
+        DatabaseSettings(SQLALCHEMY_DATABASE_URL="sqlite+aiosqlite:///:memory:", ECHO_SQL_QUERIES=echo)
+    )
+
+    assert options["hide_parameters"] is not echo
