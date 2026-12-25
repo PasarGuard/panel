@@ -15,13 +15,7 @@ class OutlineConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks outbound with 2022 support"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            inbound.password,
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         return {
             "method": method,

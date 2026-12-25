@@ -15,6 +15,7 @@ from app.models.subscription import (
 from app.templates import render_template_string
 
 from . import BaseSubscription
+from .base import SHADOWSOCKS_IETF_METHODS
 
 
 class ClashConfiguration(BaseSubscription):
@@ -59,9 +60,11 @@ class ClashConfiguration(BaseSubscription):
         }
 
     def render(self):
+        # An empty group (`proxies:` -> null) makes Mihomo/Clash reject the whole profile;
+        # the built-in DIRECT policy keeps it loadable when the user has no usable host.
         return render_template_string(
             self.clash_template_content,
-            {"conf": self.data, "proxy_remarks": self.proxy_remarks},
+            {"conf": self.data, "proxy_remarks": self.proxy_remarks or ["DIRECT"]},
         )
 
     def __str__(self) -> str:
@@ -71,19 +74,27 @@ class ClashConfiguration(BaseSubscription):
         return self.render()
 
     def _transport_http(self, config: TCPTransportConfig, path: str, random_user_agent: bool = False):
-        """Build HTTP transport config"""
+        """Build HTTP transport config (http-opts: method string, path and every header value are lists)"""
         host = config.host if isinstance(config.host, str) else ""
-        result = {
-            "path": [path] if path else None,
-            "Host": host,
-            "headers": {},
-        }
-        if config.request:
-            result.update(config.request)
+        request = config.request or {}
 
+        def as_list(value) -> list[str]:
+            return [str(item) for item in value] if isinstance(value, list) else [str(value)]
+
+        headers = {name: as_list(value) for name, value in (request.get("headers") or {}).items()}
+        if host:
+            headers = {k: v for k, v in headers.items() if k.lower() != "host"}
+            headers["Host"] = [host]
         if random_user_agent:
-            result["headers"]["User-Agent"] = choice(self.user_agent_list)
+            headers = {k: v for k, v in headers.items() if k.lower() != "user-agent"}
+            headers["User-Agent"] = [choice(self.user_agent_list)]
 
+        request_path = request.get("path")
+        result = {
+            "method": request.get("method"),
+            "path": [path] if path else (as_list(request_path) if request_path else None),
+            "headers": headers,
+        }
         return self._normalize_and_remove_none_values(result)
 
     def _transport_ws(
@@ -587,7 +598,7 @@ class ClashConfiguration(BaseSubscription):
             "network": inbound.network,
             "udp": True,
             "password": settings["password"],
-            "cipher": settings["method"],
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(inbound.method, inbound.method),
         }
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
             node["plugin"] = "obfs"
@@ -736,13 +747,7 @@ class ClashMetaConfiguration(ClashConfiguration):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks node with 2022 support"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            inbound.password,
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         node = {
             "name": remark,
@@ -752,7 +757,7 @@ class ClashMetaConfiguration(ClashConfiguration):
             "network": inbound.network,
             "udp": True,
             "method": method,
-            "cipher": method,
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
@@ -775,7 +780,7 @@ class ClashMetaConfiguration(ClashConfiguration):
         udp_hop = quic_params.get("udpHop") or {}
         node["ports"] = udp_hop.get("ports", "")
         hop_interval = udp_hop.get("interval")
-        node["hop-interval"] = f"{str(hop_interval).rstrip('s')}s" if hop_interval not in (None, "") else None
+        node["hop-interval"] = self._mihomo_hop_interval(hop_interval)
 
         if obfs_password:
             node["obfs"] = "salamander"
@@ -787,6 +792,17 @@ class ClashMetaConfiguration(ClashConfiguration):
         self._apply_mux(node, inbound.mux_settings)
 
         return self._normalize_and_remove_none_values(node)
+
+    @staticmethod
+    def _mihomo_hop_interval(interval) -> int | None:
+        """Seconds as a plain number: a "s" suffix breaks the profile in every Mihomo, a range in older ones (v1.19.21 and before).
+
+        A "min-max" range becomes its lower bound. Anything else is left out, Mihomo then uses its default.
+        """
+        value = str(interval or "").strip().removesuffix("s").strip()
+        low, dash, high = value.partition("-")
+        bounds = [low, high] if dash else [low]
+        return int(low) if all(bound.isascii() and bound.isdigit() for bound in bounds) else None
 
     def _build_wireguard(
         self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict

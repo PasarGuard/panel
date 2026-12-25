@@ -43,12 +43,6 @@ export const canReadResourcePage = (admin: AdminDetails | null | undefined, reso
   return hasPermission(admin, resource, 'read')
 }
 
-export const canManageResource = (admin: AdminDetails | null | undefined, resource: string, mutationActions: readonly string[] = ['create', 'update', 'delete']) => {
-  if (isOwner(admin)) return true
-  if (!hasPermission(admin, resource, 'read')) return false
-  return mutationActions.some(action => hasPermission(admin, resource, action))
-}
-
 export const roleLabel = (admin: AdminDetails | null | undefined) => admin?.role?.name || 'operator'
 
 export const firstAllowedRoute = (admin: AdminDetails | null | undefined) => {
@@ -96,6 +90,6 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   }
   if (pathname.startsWith('/bulk/create') || pathname === '/bulk') return hasPermission(admin, 'users', 'create') && canReadResourcePage(admin, 'templates')
   if (pathname.startsWith('/bulk/groups')) return hasScopeAll(admin, 'users', 'update') && hasPermission(admin, 'groups', 'read')
-  if (pathname.startsWith('/bulk/expire') || pathname.startsWith('/bulk/data') || pathname.startsWith('/bulk/proxy')) return hasScopeAll(admin, 'users', 'update')
+  if (pathname.startsWith('/bulk/expire') || pathname.startsWith('/bulk/data')) return hasScopeAll(admin, 'users', 'update')
   return true
 }
