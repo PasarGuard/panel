@@ -296,7 +296,7 @@ async def test_sync_node_users_still_marks_the_node_on_a_node_error(monkeypatch:
     operator = NodeOperation(operator_type=OperatorType.API)
     db_node = SimpleNamespace(id=5, status=NodeStatus.connected, core_config_id=None)
     monkeypatch.setattr(operator, "get_validated_node", AsyncMock(return_value=db_node))
-    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({}, {1: []})))
+    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({1: object()}, {1: []})))
     monkeypatch.setattr(node_operation_module.node_manager, "get_node", AsyncMock(return_value=object()))
     # A gRPC ABORTED from the node also maps to 409; it is still a node failure.
     monkeypatch.setattr(
@@ -320,7 +320,7 @@ async def test_sync_node_users_keeps_503_when_delivery_claims_outlive_the_lease(
     operator = NodeOperation(operator_type=OperatorType.API)
     db_node = SimpleNamespace(id=6, status=NodeStatus.connected, core_config_id=None)
     monkeypatch.setattr(operator, "get_validated_node", AsyncMock(return_value=db_node))
-    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({}, {1: []})))
+    monkeypatch.setattr(operator, "_get_core_users_map", AsyncMock(return_value=({1: object()}, {1: []})))
     monkeypatch.setattr(node_operation_module.node_manager, "get_node", AsyncMock(return_value=object()))
     # What capture_queued_work raises when claims are still active after the lease.
     stuck = FullSyncConflictError(
