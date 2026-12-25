@@ -1,11 +1,11 @@
 import json
 from asyncio import Lock
 from copy import deepcopy
-from uuid import uuid4
 
 import nats
 from aiocache import cached
 from nats.js.client import JetStreamContext
+from nats.js.errors import KeyWrongLastSequenceError
 from nats.js.kv import KeyValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +38,7 @@ from app.nats import is_multi_worker, is_nats_enabled
 from app.nats.client import setup_nats_kv
 from app.nats.kv_cas import is_kv_miss
 from app.nats.message import MessageTopic
-from app.nats.router import router
+from app.nats.router import SnapshotNotWritten, router
 from app.subscription.base import normalize_and_remove_none_values
 from app.subscription.config_cache import clear_sub_config_cache
 from app.utils.logger import get_logger
@@ -109,7 +109,17 @@ def _client_finalmask(finalmask):
         if not isinstance(layers, list):
             continue
         kept = [layer for layer in layers if not _is_server_only_finalmask_layer(layer)]
-        if len(kept) == len(layers):
+        # Server authorization and login data must never be copied into a client subscription.
+        changed = len(kept) != len(layers)
+        for i, layer in enumerate(kept):
+            if not isinstance(layer, dict) or layer.get("type") != "xmc":
+                continue
+            settings = layer.get("settings")
+            if isinstance(settings, dict) and isinstance(settings.get("yggdrasil"), dict):
+                client = {"api": settings["yggdrasil"].get("api")}
+                kept[i] = {**layer, "settings": {**settings, "yggdrasil": client}}
+                changed = True
+        if not changed:
             continue
         if result is None:
             result = dict(finalmask)
@@ -140,6 +150,12 @@ def _normalize_finalmask_link(final_mask_settings: FinalMask | dict | str | None
             fms = dump_final_mask_for_xray(fms)
 
     if isinstance(fms, dict):
+        # Empty paddings explicitly disables the XMC preset, unlike an absent list.
+        for layer in fms.get("tcp") or []:
+            if isinstance(layer, dict) and layer.get("type") == "xmc":
+                settings = layer.get("settings")
+                if isinstance(settings, dict) and settings.get("paddings") == []:
+                    settings["noPadding"] = True
         fms = normalize_and_remove_none_values(fms)
 
     if fms:
@@ -232,7 +248,6 @@ async def _prepare_subscription_inbound_data(
             wireguard_reserved=reserved,
             wireguard_dns=dns,
             fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-            noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
             finalmask=final_mask_settings,
             finalmask_link=finalmask_link,
             priority=host.priority,
@@ -528,7 +543,9 @@ async def _prepare_subscription_inbound_data(
             hole_timeout_ms=inbound_config.get("xdrive_hole_timeout_ms"),
             template=inbound_config.get("xdrive_template"),
             s3=inbound_config.get("xdrive_s3"),
-            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True) if xs and xs.xmux else inbound_config.get("xdrive_xmux"),
+            xmux=xs.xmux.model_dump(by_alias=True, exclude_none=True)
+            if xs and xs.xmux
+            else inbound_config.get("xdrive_xmux"),
         )
     elif network in ("ws", "websocket", "httpupgrade"):
         ws = ts.websocket_settings if ts else None
@@ -596,7 +613,6 @@ async def _prepare_subscription_inbound_data(
         random_user_agent=host.random_user_agent,
         use_sni_as_host=host.use_sni_as_host,
         fragment_settings=host.fragment_settings.model_dump() if host.fragment_settings else None,
-        noise_settings=host.noise_settings.model_dump() if host.noise_settings else None,
         finalmask=final_mask_settings,
         finalmask_link=finalmask_link,
         priority=host.priority,
@@ -614,22 +630,28 @@ class HostManager:
     # v4: a disabled, deleted or unserved xHTTP download host is no longer embedded in its parent.
     # v5: a disabled xHTTP download host can still supply settings to its parent.
     # v6: rebuild shared inbound metadata using stable core ID precedence.
-    STATE_CACHE_KEY = "state_v6"
+    # v8: rebuild prepared hosts after removing legacy Xray fragment and noise output.
+    # v9: rebuild prepared hosts with the default method for classic Shadowsocks.
+    # v10: rebuild prepared hosts for legacy Shadowsocks inbounds.
+    # v11: rebuild prepared hosts with native multiplex and client-only FinalMask projection.
+    STATE_CACHE_KEY = "state_v11"
+    LEGACY_STATE_CACHE_KEYS = ("state_v8", "state_v9", "state_v10")
     KV_BUCKET_NAME = "host_manager_state"
+    RESYNC_ATTEMPTS = 3
 
     def __init__(self):
         self._hosts = {}
+        # Bumped on every change of _hosts, so a rebuild can tell a change landed while it read the database
+        self._generation = 0
         self._lock = Lock()
-        self._publish_lock = Lock()
+        # Held from reading hosts in the database until they are applied and published
+        self._write_lock = Lock()
         self._nats_enabled = is_nats_enabled()
         self._multi_worker = is_multi_worker()
         self._nc: nats.NATS | None = None
         self._js: JetStreamContext | None = None
         self._kv: KeyValue | None = None
         self._logger = get_logger("host-manager")
-        self._stamp = 0
-        self._host_stamps: dict[int, int] = {}
-        self._origin = uuid4().hex
         self._add_hosts_impl = (
             self._add_hosts_nats if (self._nats_enabled and self._multi_worker) else self._add_hosts_local
         )
@@ -641,22 +663,56 @@ class HostManager:
         async with self._lock:
             return dict(self._hosts)
 
-    async def _persist_state(self):
-        if not self._kv:
-            return
-        state = await self._snapshot_state()
+    @staticmethod
+    def _serialize_state(state: dict) -> bytes:
         # Serialize state to JSON using Pydantic model_dump
         serializable_state = {
             str(host_id): (host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data)
             for host_id, host_data in state.items()
         }
-        state_bytes = json.dumps(serializable_state).encode("utf-8")
+        return json.dumps(serializable_state).encode("utf-8")
+
+    async def _persist_state(self):
+        if not self._kv:
+            return
+        state_bytes = self._serialize_state(await self._snapshot_state())
         try:
+            # Keep evidence of rollback writes until the replacement snapshot is stored.
             await self._kv.put(self.STATE_CACHE_KEY, state_bytes)
+            # Force older versions to load current hosts from the database on rollback.
+            for key in self.LEGACY_STATE_CACHE_KEYS:
+                await self._kv.delete(key)
         except Exception as exc:
             self._logger.warning(f"Failed to persist host state to NATS KV: {exc}")
 
-    async def _load_state_from_cache(self) -> bool:
+    async def _state_revision(self) -> int | None:
+        """Revision of the KV snapshot (0 when there is none); None without KV or when it cannot be read."""
+        if not self._kv:
+            return None
+        try:
+            entry = await self._kv.get(self.STATE_CACHE_KEY)
+            return entry.revision or 0
+        except Exception as exc:
+            if is_kv_miss(exc):
+                return 0
+            self._logger.warning(f"Failed to read host state revision from NATS KV: {exc}")
+            return None
+
+    async def _persist_state_if_unchanged(self, state: dict, revision: int) -> bool:
+        """Write the snapshot only if nobody wrote one after ``revision`` was read."""
+        try:
+            if revision == 0:
+                await self._kv.create(self.STATE_CACHE_KEY, self._serialize_state(state))
+            else:
+                await self._kv.update(self.STATE_CACHE_KEY, self._serialize_state(state), last=revision)
+            return True
+        except KeyWrongLastSequenceError as exc:
+            self._logger.debug(f"Host state snapshot changed meanwhile, not overwriting it: {exc!r}")
+            return False
+        except Exception as exc:
+            raise SnapshotNotWritten("host snapshot") from exc
+
+    async def _load_state_from_cache(self, *, check_legacy: bool = False) -> bool:
         if not self._kv:
             return False
 
@@ -664,6 +720,18 @@ class HostManager:
             entry = await self._kv.get(self.STATE_CACHE_KEY)
             if not entry or not entry.value:
                 return False
+
+            if check_legacy:
+                # JetStream revisions are ordered across keys in the same bucket.
+                for key in self.LEGACY_STATE_CACHE_KEYS:
+                    try:
+                        legacy_entry = await self._kv.get(key)
+                    except Exception as exc:
+                        if is_kv_miss(exc):
+                            continue
+                        raise
+                    if legacy_entry and (legacy_entry.revision or 0) > (entry.revision or 0):
+                        return False
 
             value = entry.value
             # Deserialize state using JSON
@@ -688,6 +756,7 @@ class HostManager:
 
             async with self._lock:
                 self._hosts = converted_state
+                self._generation += 1
             await self._reset_cache()
             return True
         except Exception as exc:
@@ -704,13 +773,11 @@ class HostManager:
 
     async def _handle_host_message(self, data: dict):
         """Handle incoming host messages from router."""
-        if data.get("origin") == self._origin:
-            return
         action = data.get("action")
         if action == "remove":
             host_id = data.get("host_id")
             if host_id:
-                await self._drop_host(host_id, None)
+                await self._remove_host_local(host_id)
             else:
                 await self._reload_from_cache()
         elif action == "add":
@@ -724,47 +791,64 @@ class HostManager:
 
     async def _publish(self, message: dict):
         """Publish host update message via global router."""
-        await router.publish(MessageTopic.HOST, {**message, "origin": self._origin})
+        await router.publish(MessageTopic.HOST, message)
+
+    async def _read_hosts_from_db(self) -> dict:
+        async with GetDB() as db:
+            db_hosts = await get_hosts(db)
+            inbounds_list = await core_manager.get_inbounds()
+            hosts = {}
+            for host in db_hosts:
+                result = await self._prepare_host_entry(db, BaseHost.model_validate(host), inbounds_list)
+                if result:
+                    hosts[result[0]] = result[1]
+        return hosts
+
+    async def resync_from_db(self):
+        """Replace every host with the database state, without broadcasting it."""
+        for attempt in range(self.RESYNC_ATTEMPTS):
+            # Both are taken before the database is read: a change committed after the read shows up
+            # as a newer generation (made on this worker) or a newer KV revision (made on any worker)
+            revision = await self._state_revision()
+            generation = self._generation
+            hosts = await self._read_hosts_from_db()
+
+            async with self._lock:
+                raced = self._generation != generation
+                # The last attempt applies the read anyway: the change it may miss comes back as a message
+                if not raced or attempt == self.RESYNC_ATTEMPTS - 1:
+                    self._hosts = hosts
+                    await self._reset_cache()
+            if raced:
+                continue
+            # A snapshot write made during the outage may be lost too; a starting worker loads it.
+            # Not written over a newer snapshot, which may hold a change this read missed.
+            if revision is None:
+                if self._kv:
+                    raise SnapshotNotWritten("host snapshot revision is unreadable")
+                return
+            if await self._persist_state_if_unchanged(hosts, revision):
+                return
+        raise SnapshotNotWritten("hosts kept changing while they were reloaded")
 
     async def setup(self, db: AsyncSession):
-        self._origin = uuid4().hex
         # Register handler with global router
         router.register_handler(MessageTopic.HOST, self._handle_host_message)
+        router.register_resync_handler(MessageTopic.HOST, self.resync_from_db)
 
         # Initialize NATS if enabled
         if self._nats_enabled:
             self._nc, self._js, self._kv = await setup_nats_kv(self.KV_BUCKET_NAME)
 
-        if await self._load_state_from_cache():
+        if await self._load_state_from_cache(check_legacy=True):
             return
 
         db_hosts = await get_hosts(db)
         await self.add_hosts(db, db_hosts)
 
     async def setup_local(self, db: AsyncSession):
-        stamp = self._next_stamp()
         db_hosts = await get_hosts(db)
-        await self._add_hosts_local(db, db_hosts, stamp=stamp)
-
-    def _next_stamp(self) -> int:
-        self._stamp += 1
-        return self._stamp
-
-    def _claim_host(self, host_id: int, stamp: int | None) -> bool:
-        if stamp is None:
-            self._host_stamps.pop(host_id, None)
-            return True
-        if stamp < self._host_stamps.get(host_id, 0):
-            return False
-        self._host_stamps[host_id] = stamp
-        return True
-
-    @staticmethod
-    async def _read_hosts(db: AsyncSession, host_ids: list[int]) -> list[ProxyHost]:
-        if not host_ids:
-            return []
-        stmt = select(ProxyHost).where(ProxyHost.id.in_(host_ids)).execution_options(populate_existing=True)
-        return list((await db.execute(stmt)).scalars().all())
+        await self._add_hosts_local(db, db_hosts)
 
     async def _reset_cache(self):
         await self.get_hosts.cache.clear()
@@ -817,113 +901,99 @@ class HostManager:
     async def add_host(self, db: AsyncSession, host: BaseHost):
         await self.add_hosts(db, [host])
 
-    async def add_hosts(self, db: AsyncSession, hosts: list[BaseHost]):
-        await self._add_hosts_impl(db, hosts)
+    @staticmethod
+    async def _read_hosts(db: AsyncSession, host_ids: list[int]) -> list[ProxyHost]:
+        """Read hosts from the database, also when the session already holds older copies of them."""
+        stmt = select(ProxyHost).where(ProxyHost.id.in_(host_ids)).execution_options(populate_existing=True)
+        return list((await db.execute(stmt)).scalars())
 
-    async def _add_prepared_hosts_local(
-        self,
-        prepared_hosts: list[tuple[int, SubscriptionInboundData | dict]],
-        stamp: int | None = None,
-        removed_ids: list[int] | None = None,
-    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
-        applied_hosts = []
-        applied_removals = []
+    async def add_hosts(self, db: AsyncSession, hosts: list[BaseHost]):
+        """Serve these hosts as the database holds them now, which may be newer than what the caller read."""
+        host_ids = list(dict.fromkeys(host.id for host in hosts))
+        # Nobody waits for the lock with an open transaction: it would keep a connection and an old snapshot
+        await db.commit()
+        async with self._write_lock:
+            current = {host.id: host for host in await self._read_hosts(db, host_ids)}
+            await self._add_hosts_impl(db, [current[host_id] for host_id in host_ids if host_id in current])
+            for host_id in host_ids:
+                if host_id not in current:
+                    await self._remove_host_impl(host_id)
+
+    async def _add_prepared_hosts_local(self, prepared_hosts: list[tuple[int, SubscriptionInboundData | dict]]):
         async with self._lock:
             for host_id, host_data in prepared_hosts:
-                if not self._claim_host(host_id, stamp):
-                    continue
                 self._hosts.pop(host_id, None)
                 # Ensure we store SubscriptionInboundData models, not dicts
                 if isinstance(host_data, dict):
                     self._hosts[host_id] = SubscriptionInboundData.model_validate(host_data)
                 else:
                     self._hosts[host_id] = host_data
-                applied_hosts.append((host_id, self._hosts[host_id]))
-            for host_id in removed_ids or ():
-                if self._claim_host(host_id, stamp):
-                    self._hosts.pop(host_id, None)
-                    applied_removals.append(host_id)
+            self._generation += 1
             await self._reset_cache()
-        return applied_hosts, applied_removals
 
-    async def _prepare_hosts(
-        self, db: AsyncSession, hosts: list[BaseHost], stamp: int | None
-    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int], int]:
-        reread = stamp is None
-        if reread:
-            host_ids = list(dict.fromkeys(host.id for host in hosts if host.id is not None))
-            await db.commit()
-            stamp = self._next_stamp()
-
+    async def _prepare_host_updates(
+        self, db: AsyncSession, hosts: list[BaseHost]
+    ) -> tuple[list[tuple[int, SubscriptionInboundData]], list[int]]:
+        serialized_hosts = [BaseHost.model_validate(host) for host in hosts]
         inbounds_list = await core_manager.get_inbounds()
         await upsert_inbounds(db, inbounds_list)
         await db.commit()
 
-        if reread:
-            fresh_hosts = {db_host.id: db_host for db_host in await self._read_hosts(db, host_ids)}
-            hosts = [fresh_hosts[host_id] for host_id in host_ids if host_id in fresh_hosts]
-            hosts_to_remove = [host_id for host_id in host_ids if host_id not in fresh_hosts]
-        else:
-            hosts_to_remove = []
-
         prepared_hosts = []
-        for host in [BaseHost.model_validate(host) for host in hosts]:
+        hosts_to_remove = []
+        for host in serialized_hosts:
             result = await self._prepare_host_entry(db, host, inbounds_list)
             if result:
                 prepared_hosts.append(result)
             else:
                 hosts_to_remove.append(host.id)
-        return prepared_hosts, hosts_to_remove, stamp
+        return prepared_hosts, hosts_to_remove
 
-    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost], stamp: int | None = None):
-        prepared_hosts, hosts_to_remove, stamp = await self._prepare_hosts(db, hosts, stamp)
-        await self._add_prepared_hosts_local(prepared_hosts, stamp, hosts_to_remove)
+    async def _apply_host_updates(
+        self, prepared_hosts: list[tuple[int, SubscriptionInboundData]], hosts_to_remove: list[int]
+    ):
+        await self._add_prepared_hosts_local(prepared_hosts)
+
+        async with self._lock:
+            for host_id in hosts_to_remove:
+                self._hosts.pop(host_id, None)
+            self._generation += 1
+
         await self._persist_state()
 
-    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost], stamp: int | None = None):
-        prepared_hosts, hosts_to_remove, stamp = await self._prepare_hosts(db, hosts, stamp)
+    async def _add_hosts_local(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
 
-        async with self._publish_lock:
-            # Keep local state in sync immediately, while still broadcasting via NATS.
-            applied_hosts, applied_removals = await self._add_prepared_hosts_local(
-                prepared_hosts, stamp, hosts_to_remove
-            )
+    async def _add_hosts_nats(self, db: AsyncSession, hosts: list[BaseHost]):
+        prepared_hosts, hosts_to_remove = await self._prepare_host_updates(db, hosts)
 
-            # Publish messages - all workers will process via listener
-            for host_id, host_data in applied_hosts:
-                # Convert model to dict for JSON serialization
-                serialized_data = host_data.model_dump()
-                await self._publish({"action": "add", "host": {"id": host_id, "data": serialized_data}})
-            for host_id in applied_removals:
-                await self._publish({"action": "remove", "host_id": host_id})
+        # Publish messages - all workers will process via listener
+        for host_id, host_data in prepared_hosts:
+            # Convert model to dict for JSON serialization
+            serialized_data = host_data.model_dump()
+            await self._publish({"action": "add", "host": {"id": host_id, "data": serialized_data}})
+        for host_id in hosts_to_remove:
+            await self._publish({"action": "remove", "host_id": host_id})
 
-        # Persist state to NATS KV
-        await self._persist_state()
+        # Keep local state in sync immediately, while still broadcasting via NATS.
+        await self._apply_host_updates(prepared_hosts, hosts_to_remove)
         await self._reset_cache()
 
     async def remove_host(self, id: int):
-        await self._remove_host_impl(id)
+        async with self._write_lock:
+            await self._remove_host_impl(id)
 
     async def _remove_host_local(self, id: int):
-        await self._drop_host(id, self._next_stamp())
-
-    async def _drop_host(self, id: int, stamp: int | None):
-        await self._add_prepared_hosts_local([], stamp, [id])
+        async with self._lock:
+            self._hosts.pop(id, None)
+            self._generation += 1
+            await self._reset_cache()
         await self._persist_state()
 
     async def _remove_host_nats(self, id: int):
-        async with self._publish_lock:
-            await self._add_prepared_hosts_local([], self._next_stamp(), [id])
-            await self._publish({"action": "remove", "host_id": id})
-        await self._persist_state()
-
-    async def get_host(self, id: int) -> dict | None:
-        async with self._lock:
-            host_data = self._hosts.get(id)
-            if host_data is None:
-                return None
-            # Convert model to dict for API compatibility
-            return host_data.model_dump() if isinstance(host_data, SubscriptionInboundData) else host_data
+        await self._publish({"action": "remove", "host_id": id})
+        await self._remove_host_local(id)
 
     @cached(ttl=10)
     async def get_hosts(self) -> dict[int, SubscriptionInboundData]:

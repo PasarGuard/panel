@@ -1,7 +1,9 @@
+import asyncio
 from datetime import UTC, datetime
+from operator import itemgetter
 
 from sqlalchemy import and_, bindparam, case, delete, func, literal_column, or_, select, update
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, with_expression
 from sqlalchemy.sql.functions import coalesce
@@ -18,6 +20,7 @@ from app.db.models import (
     NodeUsageResetLogs,
     NodeUserUsage,
 )
+from app.db.retry import DEADLOCK_MAX_RETRIES, is_retriable_db_error
 from app.models.node import (
     NodeCreate,
     NodeListQuery,
@@ -43,6 +46,8 @@ from .general import (
     _build_trunc_expression,
     _get_next_period_boundary,
     attach_timezone_to_period_start,
+    fetch_simple_list,
+    reorder_rows,
     to_utc_for_filter,
 )
 
@@ -154,7 +159,13 @@ async def get_nodes(
         search_value = params.search.strip()
         if search_value:
             like_expression = f"%{search_value}%"
-            stmt = stmt.where(or_(Node.name.ilike(like_expression), Node.api_key.ilike(like_expression)))
+            stmt = stmt.where(
+                or_(
+                    Node.name.ilike(like_expression),
+                    Node.address.ilike(like_expression),
+                    Node.api_key.ilike(like_expression),
+                )
+            )
 
     # Get count before applying offset/limit
     count_query = select(func.count()).select_from(stmt.subquery())
@@ -214,24 +225,13 @@ async def get_nodes_simple(
     else:
         stmt = stmt.order_by(Node.sort_order.asc(), Node.id.asc())
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def get_limited_nodes(db: AsyncSession) -> list[Node]:
@@ -483,28 +483,7 @@ async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
 
 async def reorder_nodes(db: AsyncSession, ordered_ids: list[int]) -> bool:
     """Reorder a page-sized subset while preserving every other node's position."""
-    await begin_immediate_if_sqlite(db)
-    locked_ids = list(
-        (
-            await db.execute(select(Node.id).where(Node.id.in_(ordered_ids)).order_by(Node.id.asc()).with_for_update())
-        ).scalars()
-    )
-    if len(locked_ids) != len(ordered_ids):
-        return False
-
-    current_sort_orders = list(
-        (
-            await db.execute(
-                select(Node.id, Node.sort_order)
-                .where(Node.id.in_(ordered_ids))
-                .order_by(Node.sort_order.asc(), Node.id.asc())
-            )
-        ).all()
-    )
-    ordering = dict(zip(ordered_ids, (sort_order for _, sort_order in current_sort_orders), strict=True))
-    await db.execute(update(Node).where(Node.id.in_(ordered_ids)).values(sort_order=case(ordering, value=Node.id)))
-    await db.commit()
-    return True
+    return await reorder_rows(db, Node, ordered_ids)
 
 
 async def remove_node(db: AsyncSession, db_node: Node) -> None:
@@ -541,9 +520,17 @@ async def modify_node(db: AsyncSession, db_node: Node, modify: NodeModify) -> No
         Node: The modified Node object.
     """
 
-    node_data = modify.model_dump(exclude_none=True)
+    node_data = modify.model_dump(exclude_none=True, exclude_unset=True)
+    if "certificate_sha256" in modify.model_fields_set:
+        node_data["certificate_sha256"] = modify.certificate_sha256
     if "proxy_url" in modify.model_fields_set and modify.proxy_url is None:
         node_data["proxy_url"] = None
+
+    # Validate the effective configuration, retaining the legacy null-PEM no-op.
+    NodeModify(
+        server_ca=node_data.get("server_ca", db_node.server_ca),
+        certificate_sha256=node_data.get("certificate_sha256", db_node.certificate_sha256),
+    )
 
     for key, value in node_data.items():
         setattr(db_node, key, value)
@@ -623,25 +610,45 @@ def _table_model(table: UsageTable):
     raise ValueError("Invalid table enum")
 
 
+def _same_timestamp(actual: datetime | None, expected: datetime | None) -> bool:
+    if actual is None or expected is None:
+        return actual is expected
+    if actual.tzinfo is not None:
+        actual = actual.astimezone(UTC).replace(tzinfo=None)
+    if expected.tzinfo is not None:
+        expected = expected.astimezone(UTC).replace(tzinfo=None)
+    return actual == expected
+
+
+def _same_row(row, seen) -> bool:
+    return (
+        seen is not None
+        and (row.status, row.message) == (seen.status, seen.message)
+        and _same_timestamp(row.last_status_change, seen.last_status_change)
+    )
+
+
 async def bulk_update_node_status(
     db: AsyncSession,
     updates: list[dict],
-) -> None:
+) -> dict[int, NodeStatus]:
     """
     Update multiple node statuses in a single query using bindparam.
 
+    Locks the target rows in ascending node_id order on every attempt, skips any row
+    that became disabled/limited or changed since this call began, and returns
+    the status each updated row had before.
+
     Args:
         db (AsyncSession): The database session.
-        updates (list[dict]): List of updates with keys: node_id, status, message, xray_version, node_version.
+        updates (list[dict]): List of updates with keys: node_id, status, message,
+            xray_version, node_version.
 
-    Example:
-        updates = [
-            {"node_id": 1, "status": NodeStatus.connected, "message": "", "xray_version": "1.8.0", "node_version": "0.1.0"},
-            {"node_id": 2, "status": NodeStatus.error, "message": "Connection failed", "xray_version": "", "node_version": ""},
-        ]
+    Returns:
+        dict[int, NodeStatus]: Replaced status by node ID, only for rows that were actually updated.
     """
     if not updates:
-        return
+        return {}
 
     stmt = (
         update(Node)
@@ -659,15 +666,65 @@ async def bulk_update_node_status(
         )
     )
 
-    # Add timestamp to each update
-    now = datetime.now(UTC)
-    for upd in updates:
-        upd["now"] = now
+    # Workers updating the same nodes must lock the rows in the same order, or the database ends one of them
+    # as a deadlock.
+    ordered_updates = sorted(updates, key=itemgetter("node_id"))
+    node_ids = [upd["node_id"] for upd in ordered_updates]
 
-    # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
-    conn = await db.connection()
-    await conn.execute(stmt, updates)
-    await db.commit()
+    lock_stmt = (
+        select(
+            Node.id,
+            Node.status,
+            Node.last_status_change,
+            Node.message,
+        )
+        .where(Node.id.in_(node_ids))
+        .order_by(Node.id)
+        .with_for_update(key_share=True)
+    )
+
+    # What the rows held when the caller had its results: a write that lands while this one waits or retries is newer.
+    snapshot = select(Node.id, Node.status, Node.last_status_change, Node.message).where(Node.id.in_(node_ids))
+    seen = None
+
+    for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
+        try:
+            if seen is None:
+                seen = {row.id: row for row in (await db.execute(snapshot)).all()}
+                await db.rollback()
+            await begin_immediate_if_sqlite(db)
+            locked_rows = (await db.execute(lock_stmt)).all()
+            rows_by_id = {row.id: row for row in locked_rows}
+
+            now = datetime.now(UTC)
+            matched_updates = [
+                {
+                    "node_id": upd["node_id"],
+                    "status": upd["status"],
+                    "message": upd["message"],
+                    "xray_version": upd["xray_version"],
+                    "node_version": upd["node_version"],
+                    "now": now,
+                }
+                for upd in ordered_updates
+                if (row := rows_by_id.get(upd["node_id"])) is not None
+                and row.status not in (NodeStatus.disabled, NodeStatus.limited)
+                and _same_row(row, seen.get(row.id))
+            ]
+
+            if matched_updates:
+                # Execute using connection-level execute (bypasses ORM, allows bindparam with WHERE)
+                conn = await db.connection()
+                await conn.execute(stmt, matched_updates)
+            await db.commit()
+            return {upd["node_id"]: rows_by_id[upd["node_id"]].status for upd in matched_updates}
+        except DBAPIError as err:
+            await db.rollback()
+            if attempt == DEADLOCK_MAX_RETRIES or not is_retriable_db_error(err):
+                raise
+            await asyncio.sleep(0.1 * attempt)
+
+    return {}
 
 
 async def clear_usage_data(

@@ -47,7 +47,9 @@ def setup_node(monkeypatch, *, health=Health.HEALTHY, state=None):
     monkeypatch.setattr(node_operation.node_manager, "update_node", AsyncMock(return_value=node))
     monkeypatch.setattr(node_operation.node_manager, "get_node", AsyncMock(return_value=node))
     reads = AsyncMock(return_value=[object()])
-    monkeypatch.setattr(node_operation, "core_users", reads)
+    monkeypatch.setattr(node_operation, "GetDB", FakeDB)
+    monkeypatch.setattr(node_operation, "read_node_users", reads)
+    monkeypatch.setattr(node_operation, "core_users_from_rows", lambda rows, *_args: rows)
     monkeypatch.setattr(node_operation, "update_node_status", AsyncMock())
     monkeypatch.setattr(node_operation, "bulk_update_node_status", AsyncMock())
     monkeypatch.setattr(node_operation.notification, "connect_node", AsyncMock())
@@ -98,35 +100,13 @@ async def test_sibling_loads_users_when_remote_core_needs_start(monkeypatch):
 @pytest.mark.asyncio
 async def test_bulk_start_reuses_one_deferred_snapshot_per_core(monkeypatch):
     db_node, node, reads = setup_node(monkeypatch, health=Health.NOT_CONNECTED)
+    monkeypatch.setattr(node_operation, "needs_shared_bridge_memory", lambda: False)
     nodes = [SimpleNamespace(**(vars(db_node) | {"id": index})) for index in range(12)]
     operation = NodeOperation.__new__(NodeOperation)
     await operation._connect_nodes_bulk_local(FakeDB(), nodes)
     reads.assert_awaited_once()
     assert node.start.await_count == 12
     assert all(call.kwargs["users"] is reads.return_value for call in node.start.await_args_list)
-
-
-@pytest.mark.asyncio
-async def test_deferred_core_reads_do_not_overlap_on_shared_session(monkeypatch):
-    cores = {index: SimpleNamespace(inbounds=[str(index)], protocols=frozenset()) for index in (1, 2)}
-    monkeypatch.setattr(node_operation.core_manager, "get_cores", AsyncMock(return_value=cores))
-    active = 0
-
-    async def read(*, db, inbound_tags, allowed_protocols):
-        nonlocal active
-        assert active == 0
-        active += 1
-        await asyncio.sleep(0.01)
-        active -= 1
-        return inbound_tags
-
-    reads = AsyncMock(side_effect=read)
-    monkeypatch.setattr(node_operation, "core_users", reads)
-    _, loaders = await NodeOperation._get_core_users_map(FakeDB(), {1, 2}, lazy=True)
-    reads.assert_not_awaited()
-    result = await asyncio.gather(loaders[1](), loaders[2](), loaders[1](), loaders[2]())
-    assert result == [["1"], ["2"], ["1"], ["2"]]
-    assert reads.await_count == 2
 
 
 @pytest.mark.asyncio
