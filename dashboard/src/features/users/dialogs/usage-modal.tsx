@@ -19,6 +19,7 @@ import ChartBrush from '@/components/charts/chart-brush'
 import DenseChartAreaHint from '@/components/charts/dense-chart-area-hint'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useChartViewType } from '@/hooks/use-chart-view-type'
+import { useChartPeriodLimit } from '@/hooks/use-chart-period-limit'
 import { useTheme } from '@/app/providers/theme-provider'
 import NodeStatsModal from '@/features/nodes/dialogs/node-stats-modal'
 import { hasScopeAll } from '@/utils/rbac'
@@ -33,8 +34,10 @@ import {
   formatPeriodLabelForPeriod,
   getChartXAxisInterval,
   resolvePeriodOverride,
+  USAGE_RECORD_BUCKET_MINUTES,
 } from '@/utils/chart-period-utils'
 import { getChartBrushWindow, getChartRenderFlags } from '@/utils/chart-performance'
+import { getUsageTrend } from '@/utils/usageTrend'
 
 interface UsageModalProps {
   open: boolean
@@ -226,9 +229,12 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
   }, [open])
 
   const [period, setPeriod] = useState<TrafficShortcutKey>('1w')
-  const [periodOverride, setPeriodOverride] = useState<ChartPeriodOverride>(CHART_PERIOD_OVERRIDE_AUTO)
+  const [selectedPeriodOverride, setPeriodOverride] = useState<ChartPeriodOverride>(CHART_PERIOD_OVERRIDE_AUTO)
   const [customRange, setCustomRange] = useState<DateRange | undefined>(undefined)
   const [showCustomRange, setShowCustomRange] = useState(false)
+  const { allowedPeriods, periodOverride } = useChartPeriodLimit({ shortcut: period, customRange: showCustomRange ? customRange : undefined }, selectedPeriodOverride, setPeriodOverride, {
+    recordBucketMinutes: USAGE_RECORD_BUCKET_MINUTES,
+  })
   const { t, i18n } = useTranslation()
   const { width } = useWindowSize()
   const [selectedNodeId, setSelectedNodeId] = useState<number | undefined>(undefined)
@@ -315,7 +321,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
   }, [backendPeriod, queryRange.startDate, queryRange.endDate, selectedNodeId, canReadAllUserUsage])
 
   // Only fetch when modal is open
-  const { data, isLoading } = useGetUserUsageById(userId, userUsageParams, { query: { enabled: open && !!userId } })
+  const { data, dataUpdatedAt, isLoading } = useGetUserUsageById(userId, userUsageParams, { query: { enabled: open && !!userId } })
 
   const labelRangeHint = useMemo(
     () => ({
@@ -470,10 +476,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
     return processedChartData.reduce((sum, dataPoint) => sum + getTotalUsage(dataPoint), 0)
   }, [processedChartData, selectedNodeId, canReadAllUserUsage])
 
-  // Calculate trend (simple: compare last and previous usage)
   const trend = useMemo(() => {
-    if (!processedChartData || processedChartData.length < 2) return null
-
     const getTotalUsage = (dataPoint: UsageChartDataPoint) => {
       if (selectedNodeId === undefined && canReadAllUserUsage) {
         // All nodes selected - sum all node usages
@@ -486,12 +489,13 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
       }
     }
 
-    const last = getTotalUsage(processedChartData[processedChartData.length - 1])
-    const prev = getTotalUsage(processedChartData[processedChartData.length - 2])
-    if (prev === 0) return null
-    const percent = ((last - prev) / prev) * 100
-    return percent
-  }, [processedChartData, selectedNodeId, canReadAllUserUsage])
+    return getUsageTrend(
+      processedChartData.map(point => ({ periodStart: String(point._period_start), usage: getTotalUsage(point) })),
+      backendPeriod,
+      queryRange,
+      dataUpdatedAt,
+    )
+  }, [processedChartData, selectedNodeId, canReadAllUserUsage, backendPeriod, queryRange, dataUpdatedAt])
 
   const seriesCount = allNodesSelected ? Math.max(nodeList.length, 1) : 1
   const xAxisInterval = useMemo(
@@ -619,7 +623,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
                   className="w-full sm:w-auto"
                 />
                 <div className="flex w-full items-center justify-center gap-2">
-                  <PeriodSelector value={periodOverride} onValueChange={setPeriodOverride} />
+                  <PeriodSelector value={periodOverride} onValueChange={setPeriodOverride} allowedPeriods={allowedPeriods} />
                   <Button
                     variant="ghost"
                     size="icon"

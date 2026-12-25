@@ -77,7 +77,7 @@ def run_migrations_sync():
 
         # Alembic configuration
         alembic_cfg = Config("alembic.ini")
-        alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url)
+        alembic_cfg.set_main_option("sqlalchemy.url", sync_db_url.replace("%", "%%"))
 
         # Alembic's fileConfig disables pre-existing application loggers. Keep
         # migration setup from making later log assertions depend on test order.
@@ -87,7 +87,9 @@ def run_migrations_sync():
             if isinstance(logger, logging.Logger)
         }
         try:
-            with create_engine(sync_db_url).begin() as connection:
+            # Alembic owns the transaction boundaries, including PostgreSQL's
+            # autocommit blocks for CREATE INDEX CONCURRENTLY.
+            with create_engine(sync_db_url).connect() as connection:
                 alembic_cfg.attributes["connection"] = connection
                 upgrade(alembic_cfg, "head")
         finally:

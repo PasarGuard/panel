@@ -1,5 +1,4 @@
 import { Input } from '@/components/ui/input'
-import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from '@/components/ui/pagination'
 import { Badge } from '@/components/ui/badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import useDirDetection from '@/hooks/use-dir-detection'
@@ -9,7 +8,6 @@ import { SearchIcon, X, RefreshCw, Filter } from 'lucide-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RefetchOptions } from '@tanstack/react-query'
-import { LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NodeStatus } from '@/service/api'
 import ViewToggle, { ViewMode } from '@/components/common/view-toggle'
@@ -141,101 +139,6 @@ export const NodeFilters = ({ filters, onFilterChange, refetch, isFetching, adva
         </Button>
         {viewMode && onViewModeChange && <ViewToggle value={viewMode} onChange={onViewModeChange} />}
       </div>
-    </div>
-  )
-}
-
-interface NodePaginationControlsProps {
-  currentPage: number
-  totalPages: number
-  isLoading: boolean
-  onPageChange: (page: number) => void
-}
-
-export const NodePaginationControls = ({ currentPage, totalPages, isLoading, onPageChange }: NodePaginationControlsProps) => {
-  const dir = useDirDetection()
-
-  const getPaginationRange = (currentPage: number, totalPages: number) => {
-    const delta = 2
-    const range = []
-
-    if (totalPages <= 5) {
-      for (let i = 0; i < totalPages; i++) {
-        range.push(i)
-      }
-      return range
-    }
-
-    range.push(0)
-
-    let start = Math.max(1, currentPage - delta)
-    let end = Math.min(totalPages - 2, currentPage + delta)
-
-    if (currentPage - delta <= 1) {
-      end = Math.min(totalPages - 2, start + 2 * delta)
-    }
-    if (currentPage + delta >= totalPages - 2) {
-      start = Math.max(1, totalPages - 3 - 2 * delta)
-    }
-
-    if (start > 1) {
-      range.push(-1)
-    }
-
-    for (let i = start; i <= end; i++) {
-      range.push(i)
-    }
-
-    if (end < totalPages - 2) {
-      range.push(-1)
-    }
-
-    if (totalPages > 1) {
-      range.push(totalPages - 1)
-    }
-
-    return range
-  }
-
-  const paginationRange = getPaginationRange(currentPage, totalPages)
-
-  return (
-    <div className="mt-4 flex flex-col-reverse items-center justify-between gap-4 md:flex-row">
-      <Pagination dir="ltr" className={`${dir === 'rtl' ? 'flex-row-reverse' : ''}`}>
-        <PaginationContent className={cn('w-full justify-center overflow-x-auto', dir === 'rtl' ? 'md:justify-start' : 'md:justify-end')}>
-          <PaginationItem>
-            <PaginationPrevious onClick={() => onPageChange(currentPage - 1)} disabled={currentPage === 0 || isLoading} />
-          </PaginationItem>
-          {paginationRange.map((pageNumber, i) =>
-            pageNumber === -1 ? (
-              <PaginationItem key={`ellipsis-${i}`}>
-                <PaginationEllipsis />
-              </PaginationItem>
-            ) : (
-              <PaginationItem key={pageNumber}>
-                <PaginationLink
-                  isActive={currentPage === pageNumber}
-                  onClick={() => onPageChange(pageNumber as number)}
-                  disabled={isLoading}
-                  className={isLoading && currentPage === pageNumber ? 'opacity-70' : ''}
-                >
-                  {isLoading && currentPage === pageNumber ? (
-                    <div className="flex items-center">
-                      <LoaderCircle className="mr-1 h-3 w-3 animate-spin" />
-                      {(pageNumber as number) + 1}
-                    </div>
-                  ) : (
-                    (pageNumber as number) + 1
-                  )}
-                </PaginationLink>
-              </PaginationItem>
-            ),
-          )}
-          <PaginationItem>
-            <PaginationNext onClick={() => onPageChange(currentPage + 1)} disabled={currentPage === totalPages - 1 || totalPages === 0 || isLoading} />
-          </PaginationItem>
-        </PaginationContent>
-      </Pagination>
     </div>
   )
 }

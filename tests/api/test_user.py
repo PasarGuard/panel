@@ -22,16 +22,17 @@ from app.db import base
 from app.db.crud.hwid import register_user_hwid
 from app.db.crud.user import get_user as get_db_user, get_users as get_db_users, update_users_status
 from app.db.models import NodeUserUsage, User, UserStatus, UserUsageResetLogs
-from app.models.settings import ConfigFormat, HeaderPlacement, SubRule, Subscription
+from app.models.proxy import ProxyTable
+from app.models.settings import ConfigFormat, General, HeaderPlacement, SubRule, Subscription, UsageSettings
 from app.models.stats import Period, UserCountMetric, UserCountMetricStat, UserCountMetricStatsList
 from app.models.user import UserListQuery
 from app.models.validators import MAX_ON_HOLD_EXPIRE_DURATION_SECONDS
+from app.operation import user as user_operation_module
 from app.operation.subscription import SubscriptionOperation
 from app.subscription.share import inject_body_placement
 from app.utils import jwt as jwt_utils
 from app.utils.crypto import generate_wireguard_keypair, get_wireguard_public_key
 from app.utils.jwt import create_admin_token, create_subscription_token, get_secret_key, get_subscription_payload
-from config import usage_settings
 from tests.api import DATABASE_URL, IS_SQLITE, TestSession, app, client, engine
 from tests.api.helpers import (
     auth_headers,
@@ -251,7 +252,7 @@ def test_get_user_uses_two_selects_and_preserves_lifetime_traffic():
 
     event.listen(engine.sync_engine, "before_cursor_execute", _count_selects)
     try:
-        response = client.get(f"/api/user/{user['username']}", headers=auth_headers(access_token))
+        response = client.get(f"/api/user/{user['id']}", headers=auth_headers(access_token))
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["lifetime_used_traffic"] == 12345
         assert select_count == 2
@@ -453,7 +454,7 @@ def test_user_hwid_limit_stays_null_on_create_and_null_modify_clears(access_toke
         assert explicit_null["hwid_limit"] is None
 
         response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(access_token),
             json={"hwid_limit": 2},
         )
@@ -461,7 +462,7 @@ def test_user_hwid_limit_stays_null_on_create_and_null_modify_clears(access_toke
         assert response.json()["hwid_limit"] == 2
 
         response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(access_token),
             json={"hwid_limit": None},
         )
@@ -541,23 +542,33 @@ def test_limited_admin_cannot_create_or_modify_user_to_unlimited_data_or_expire(
             },
         )
         assert response.status_code == status.HTTP_201_CREATED
+        user_id = response.json()["id"]
 
-        response = client.put(f"/api/user/{username}", headers=auth_headers(admin_token), json={"note": "allowed"})
+        response = client.put(f"/api/user/{user_id}", headers=auth_headers(admin_token), json={"note": "allowed"})
         assert response.status_code == status.HTTP_200_OK
 
-        response = client.put(f"/api/user/{username}", headers=auth_headers(admin_token), json={"data_limit": 0})
+        response = client.put(f"/api/user/{user_id}", headers=auth_headers(admin_token), json={"data_limit": 0})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Data limit cannot be unlimited" in response.json()["detail"]
 
-        response = client.put(f"/api/user/{username}", headers=auth_headers(admin_token), json={"expire": 0})
+        response = client.put(f"/api/user/{user_id}", headers=auth_headers(admin_token), json={"expire": 0})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Expire cannot be unlimited" in response.json()["detail"]
 
-        response = client.put(f"/api/user/{username}", headers=auth_headers(admin_token), json={"hwid_limit": 0})
+        response = client.put(f"/api/user/{user_id}", headers=auth_headers(admin_token), json={"hwid_limit": 0})
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "HWID limit cannot be unlimited" in response.json()["detail"]
     finally:
-        client.delete(f"/api/user/{username}", headers=auth_headers(access_token))
+        user_lookup = client.get(
+            "/api/users",
+            headers=auth_headers(access_token),
+            params={"username": username},
+        )
+        assert user_lookup.status_code == status.HTTP_200_OK
+        users = user_lookup.json()["users"]
+        db_user = next((item for item in users if item["username"] == username), None)
+        if db_user is not None:
+            client.delete(f"/api/user/{db_user['id']}", headers=auth_headers(access_token))
         delete_admin(access_token, admin["username"])
         _delete_role(access_token, role["id"])
 
@@ -946,14 +957,14 @@ def test_users_get_filters_by_admin_ids(access_token):
 
     try:
         set_owner_a = client.put(
-            f"/api/user/{user_a['username']}/set_owner",
+            f"/api/user/{user_a['id']}/set_owner",
             headers=auth_headers(access_token),
             params={"admin_username": admin_a["username"]},
         )
         assert set_owner_a.status_code == status.HTTP_200_OK
 
         set_owner_b = client.put(
-            f"/api/user/{user_b['username']}/set_owner",
+            f"/api/user/{user_b['id']}/set_owner",
             headers=auth_headers(access_token),
             params={"admin_username": admin_b["username"]},
         )
@@ -1078,7 +1089,7 @@ def test_user_subscription_head_route(access_token):
         cleanup_groups(access_token, core, groups)
 
 
-def test_user_routes_by_id_and_by_username(access_token):
+def test_user_routes_by_id_and_default_id(access_token):
     core, groups = setup_groups(access_token, 1)
     user = create_user(access_token, group_ids=[groups[0]["id"]], payload={"username": unique_name("id_routes_user")})
     try:
@@ -1086,9 +1097,9 @@ def test_user_routes_by_id_and_by_username(access_token):
         assert by_id_get.status_code == status.HTTP_200_OK
         assert by_id_get.json()["username"] == user["username"]
 
-        by_username_get = client.get(f"/api/user/by-username/{user['username']}", headers=auth_headers(access_token))
-        assert by_username_get.status_code == status.HTTP_200_OK
-        assert by_username_get.json()["id"] == user["id"]
+        default_get = client.get(f"/api/user/{user['id']}", headers=auth_headers(access_token))
+        assert default_get.status_code == status.HTTP_200_OK
+        assert default_get.json()["id"] == user["id"]
 
         patch_payload = {"note": "updated via by-id"}
         by_id_modify = client.put(
@@ -1099,14 +1110,45 @@ def test_user_routes_by_id_and_by_username(access_token):
         assert by_id_modify.status_code == status.HTTP_200_OK
         assert by_id_modify.json()["note"] == patch_payload["note"]
 
-        by_username_usage = client.get(
-            f"/api/user/by-username/{user['username']}/usage",
+        default_usage = client.get(
+            f"/api/user/{user['id']}/usage",
             headers=auth_headers(access_token),
             params={"period": "hour"},
         )
-        assert by_username_usage.status_code == status.HTTP_200_OK
+        assert default_usage.status_code == status.HTTP_200_OK
     finally:
         delete_user(access_token, user["username"])
+        cleanup_groups(access_token, core, groups)
+
+
+def test_modify_user_routes_distinguish_ids_and_usernames(access_token):
+    core, groups = setup_groups(access_token, 1)
+    id_user = create_user(access_token, group_ids=[groups[0]["id"]])
+    username_user = None
+    try:
+        # This username parses to the other user's ID on the default route.
+        numeric_username = str(id_user["id"]).zfill(20)
+        username_user = create_user(access_token, username=numeric_username, group_ids=[groups[0]["id"]])
+        headers = auth_headers(access_token)
+
+        response = client.put(f"/api/user/{id_user['username']}", headers=headers, json={"note": "wrong route"})
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+        response = client.put(f"/api/user/{numeric_username}", headers=headers, json={"note": "by ID"})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["id"] == id_user["id"]
+
+        response = client.put(
+            f"/api/user/by-username/{numeric_username}", headers=headers, json={"note": "by username"}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["id"] == username_user["id"]
+        assert response.json()["note"] == "by username"
+        assert client.get(f"/api/user/{id_user['id']}", headers=headers).json()["note"] == "by ID"
+    finally:
+        if username_user:
+            delete_user(access_token, username_user["username"])
+        delete_user(access_token, id_user["username"])
         cleanup_groups(access_token, core, groups)
 
 
@@ -1244,7 +1286,7 @@ def test_user_sub_update_user_agent(access_token):
         ip = "203.0.113.10"
         client.get(url, headers={"User-Agent": user_agent, "X-Forwarded-For": ip})
         response = client.get(
-            f"/api/user/{user['username']}/sub_update",
+            f"/api/user/{user['id']}/sub_update",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -1285,7 +1327,7 @@ def test_user_sub_update_user_agent_truncates_long_values(access_token):
         long_user_agent = "A" * 1000
         client.get(url, headers={"User-Agent": long_user_agent})
         response = client.get(
-            f"/api/user/{user['username']}/sub_update",
+            f"/api/user/{user['id']}/sub_update",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -1363,6 +1405,11 @@ def test_user_subscription_body_start_placement_moves_headers_into_body(access_t
         "header_placement": "body_start",
     }
 
+    # tests/api mocks app.settings.get_settings to a static snapshot (see conftest.mock_settings).
+    # The PUT reloads the settings caches from it, so mirror the change before saving, as the DB would.
+    original_header_placement = mock_settings["subscription"].get("header_placement", "header")
+    mock_settings["subscription"]["header_placement"] = "body_start"
+
     update_response = client.put(
         "/api/settings",
         headers=auth_headers(access_token),
@@ -1370,11 +1417,6 @@ def test_user_subscription_body_start_placement_moves_headers_into_body(access_t
     )
     assert update_response.status_code == status.HTTP_200_OK
     assert update_response.json()["subscription"]["header_placement"] == "body_start"
-
-    # tests/api mocks app.settings.get_settings to a static snapshot (see conftest.mock_settings),
-    # so runtime subscription generation doesn't observe the PUT above; mirror it in the snapshot.
-    original_header_placement = mock_settings["subscription"].get("header_placement", "header")
-    mock_settings["subscription"]["header_placement"] = "body_start"
 
     core, groups = setup_groups(access_token, 1)
     hosts = create_hosts_for_inbounds(access_token)
@@ -1597,13 +1639,11 @@ def test_xray_subscription_uses_host_specific_template_override(access_token):
         access_token,
         name=unique_name("xray_host_override_template"),
         template_type="xray_subscription",
-        content=json.dumps(
-            {
-                "log": {"loglevel": "warning"},
-                "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
-                "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
-            }
-        ),
+        content=json.dumps({
+            "log": {"loglevel": "warning"},
+            "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
+            "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
+        }),
     )
 
     host_response = client.post(
@@ -1669,13 +1709,11 @@ def test_xray_subscription_template_override_isolated_per_host(access_token):
         access_token,
         name=unique_name("xray_host_isolated_template"),
         template_type="xray_subscription",
-        content=json.dumps(
-            {
-                "log": {"loglevel": "warning"},
-                "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
-                "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
-            }
-        ),
+        content=json.dumps({
+            "log": {"loglevel": "warning"},
+            "inbounds": [{"tag": "placeholder", "protocol": "vmess", "settings": {"clients": []}}],
+            "outbounds": [{"tag": "template-marker", "protocol": "freedom", "settings": {}}],
+        }),
     )
 
     first_host_response = client.post(
@@ -1935,7 +1973,7 @@ def test_user_can_be_assigned_to_multiple_wireguard_interfaces(access_token):
 
         # Test no-op update preserves allocated peer_ips
         update_response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(access_token),
             json={"note": "keep existing wireguard allocations"},
         )
@@ -1948,6 +1986,7 @@ def test_user_can_be_assigned_to_multiple_wireguard_interfaces(access_token):
         client.delete(f"/api/host/{second_host_id}", headers=auth_headers(access_token))
         delete_core(access_token, first_core["id"])
         delete_core(access_token, second_core["id"])
+
 
 
 def test_format_rule_response_headers_supports_strings_and_json():
@@ -2111,7 +2150,7 @@ def test_reset_user_usage(access_token):
     )
     try:
         response = client.post(
-            f"/api/user/{user['username']}/reset",
+            f"/api/user/{user['id']}/reset",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -2123,15 +2162,15 @@ def test_reset_user_usage(access_token):
 def _put_user_back_on_hold(access_token: str, user: dict, how: str) -> dict:
     if how == "toggle":
         response = client.put(
-            f"/api/user/{user['username']}/disabled", headers=auth_headers(access_token), json={"disabled": False}
+            f"/api/user/{user['id']}/disabled", headers=auth_headers(access_token), json={"disabled": False}
         )
     elif how == "bulk_enable":
         response = client.post("/api/users/bulk/enable", headers=auth_headers(access_token), json={"ids": [user["id"]]})
         assert response.status_code == status.HTTP_200_OK
-        response = client.get(f"/api/user/{user['username']}", headers=auth_headers(access_token))
+        response = client.get(f"/api/user/{user['id']}", headers=auth_headers(access_token))
     else:
         response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(access_token),
             json={"status": "on_hold", "on_hold_expire_duration": 3600},
         )
@@ -2158,7 +2197,7 @@ def test_user_put_back_on_hold_ignores_earlier_traffic(access_token):
                 seen_at = (datetime.now(UTC) - timedelta(seconds=3)).replace(microsecond=0)
                 set_user_online_at(user["username"], seen_at)
                 response = client.put(
-                    f"/api/user/{user['username']}/disabled",
+                    f"/api/user/{user['id']}/disabled",
                     headers=auth_headers(access_token),
                     json={"disabled": True},
                 )
@@ -2212,8 +2251,8 @@ def test_reset_on_hold_user_usage_preserves_hold_state(access_token):
         cleanup_groups(access_token, core, groups)
 
 
-def test_reset_user_usage_only_cleans_chart_data_when_enabled(access_token):
-    """Test that user reset preserves chart data unless env cleanup is enabled."""
+def test_reset_user_usage_only_cleans_chart_data_when_enabled(access_token, monkeypatch):
+    """Test that user reset preserves chart data unless the chart cleanup setting is on."""
     core, groups = setup_groups(access_token, 1)
     user = create_user(
         access_token,
@@ -2233,9 +2272,17 @@ def test_reset_user_usage_only_cleans_chart_data_when_enabled(access_token):
             )
             await session.commit()
 
-    previous_clean_chart_data = usage_settings.reset_user_usage_clean_chart_data
+    # API tests serve the cached settings getters from a fixed row, so the setting is served from memory here
+    def set_clean_chart_data(value: bool) -> None:
+        general = General(usage=UsageSettings(reset_usage_clean_chart_data=value))
+
+        async def get_general_settings():
+            return general
+
+        monkeypatch.setattr(user_operation_module, "general_settings", get_general_settings)
+
     try:
-        usage_settings.reset_user_usage_clean_chart_data = False
+        set_clean_chart_data(False)
         asyncio.run(_add_chart_row())
         assert count_user_chart_rows(user["id"]) == 1
 
@@ -2246,7 +2293,7 @@ def test_reset_user_usage_only_cleans_chart_data_when_enabled(access_token):
         assert response.status_code == status.HTTP_200_OK
         assert count_user_chart_rows(user["id"]) == 1
 
-        usage_settings.reset_user_usage_clean_chart_data = True
+        set_clean_chart_data(True)
         response = client.post(
             f"/api/user/by-id/{user['id']}/reset",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -2254,7 +2301,6 @@ def test_reset_user_usage_only_cleans_chart_data_when_enabled(access_token):
         assert response.status_code == status.HTTP_200_OK
         assert count_user_chart_rows(user["id"]) == 0
     finally:
-        usage_settings.reset_user_usage_clean_chart_data = previous_clean_chart_data
         delete_user(access_token, user["username"])
         cleanup_groups(access_token, core, groups)
 
@@ -2269,7 +2315,7 @@ def test_user_update(access_token):
     )
     try:
         response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "group_ids": [groups[1]["id"]],
@@ -2298,13 +2344,13 @@ def test_reset_by_next_user_usage(access_token):
     )
     try:
         update = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
             json={"next_plan": {"data_limit": 100, "expire": 100, "add_remaining_traffic": True}},
         )
         assert update.status_code == status.HTTP_200_OK
         response = client.post(
-            f"/api/user/{user['username']}/active_next",
+            f"/api/user/{user['id']}/active_next",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -2313,15 +2359,15 @@ def test_reset_by_next_user_usage(access_token):
         cleanup_groups(access_token, core, groups)
 
 
-def _activate_next_plan_template(access_token: str, username: str, template_id: int) -> dict:
+def _activate_next_plan_template(access_token: str, user_id: int, template_id: int) -> dict:
     """Give the user a template next plan and activate it now."""
     update = client.put(
-        f"/api/user/{username}",
+        f"/api/user/{user_id}",
         headers=auth_headers(access_token),
         json={"next_plan": {"user_template_id": template_id}},
     )
     assert update.status_code == status.HTTP_200_OK, update.text
-    response = client.post(f"/api/user/{username}/active_next", headers=auth_headers(access_token))
+    response = client.post(f"/api/user/{user_id}/active_next", headers=auth_headers(access_token))
     assert response.status_code == status.HTTP_200_OK, response.text
     return response.json()
 
@@ -2343,7 +2389,7 @@ def test_next_plan_with_on_hold_template_keeps_user_on_hold(access_token):
     )
     try:
         before = datetime.now(UTC)
-        body = _activate_next_plan_template(access_token, user["username"], template["id"])
+        body = _activate_next_plan_template(access_token, user["id"], template["id"])
 
         assert body["status"] == "on_hold"
         assert not body["expire"]
@@ -2372,7 +2418,7 @@ def test_next_plan_with_active_template_clears_on_hold_fields(access_token):
         },
     )
     try:
-        body = _activate_next_plan_template(access_token, user["username"], template["id"])
+        body = _activate_next_plan_template(access_token, user["id"], template["id"])
 
         assert body["status"] == "active"
         assert body["expire"]
@@ -2394,7 +2440,7 @@ def test_revoke_user_subscription(access_token):
     )
     try:
         response = client.post(
-            f"/api/user/{user['username']}/revoke_sub",
+            f"/api/user/{user['id']}/revoke_sub",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -2428,7 +2474,7 @@ def test_revoke_user_subscription_regenerates_wireguard_keys(access_token):
         assert old_wireguard["peer_ips"]
 
         response = client.post(
-            f"/api/user/{user['username']}/revoke_sub",
+            f"/api/user/{user['id']}/revoke_sub",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_200_OK
@@ -2455,7 +2501,7 @@ def test_user_delete(access_token):
     )
     try:
         response = client.delete(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -2524,6 +2570,94 @@ def test_role_requiring_template_cannot_manually_create_user(access_token):
         delete_admin(access_token, admin["username"])
         _delete_role(access_token, role["id"])
         delete_user_template(access_token, template["id"])
+        cleanup_groups(access_token, core, groups)
+
+
+def test_template_users_respect_role_hwid_limits(access_token):
+    core, groups = setup_groups(access_token, 1)
+    above_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=5)
+    unlimited_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=0)
+    allowed_template = create_user_template(access_token, group_ids=[groups[0]["id"]], hwid_limit=2)
+    role = _create_limited_user_creator_role(access_token)
+    admin = create_admin(access_token, role_id=role["id"])
+    admin_token = _login(admin["username"], admin["password"])
+    owner_user_id = None
+
+    try:
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(admin_token),
+            json={"username": unique_name("tmpl_hwid_above"), "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(admin_token),
+            json={"username": unique_name("tmpl_hwid_unlimited"), "user_template_id": unlimited_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot be unlimited; maximum is 3"
+
+        response = client.post(
+            "/api/users/bulk/from_template",
+            headers=auth_headers(admin_token),
+            json={"count": 2, "strategy": "random", "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+        listed = client.get("/api/users", params={"admin": [admin["username"]]}, headers=auth_headers(access_token))
+        assert listed.json()["total"] == 0
+
+        user_ids = []
+        for _ in range(2):
+            response = client.post(
+                "/api/user/from_template",
+                headers=auth_headers(admin_token),
+                json={"username": unique_name("tmpl_hwid_allowed"), "user_template_id": allowed_template["id"]},
+            )
+            assert response.status_code == status.HTTP_201_CREATED
+            user = response.json()
+            assert user["hwid_limit"] == 2
+            user_ids.append(user["id"])
+
+        response = client.put(
+            f"/api/user/from_template/{user_ids[0]}",
+            headers=auth_headers(admin_token),
+            json={"user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        response = client.post(
+            "/api/users/bulk/apply_template",
+            headers=auth_headers(admin_token),
+            json={"ids": user_ids, "user_template_id": above_template["id"]},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["detail"] == "HWID limit cannot exceed 3"
+
+        for user_id in user_ids:
+            response = client.get(f"/api/user/{user_id}", headers=auth_headers(access_token))
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["hwid_limit"] == 2
+
+        response = client.post(
+            "/api/user/from_template",
+            headers=auth_headers(access_token),
+            json={"username": unique_name("owner_unlimited_hwid"), "user_template_id": unlimited_template["id"]},
+        )
+        assert response.status_code == status.HTTP_201_CREATED
+        owner_user_id = response.json()["id"]
+    finally:
+        if owner_user_id is not None:
+            client.delete(f"/api/user/{owner_user_id}", headers=auth_headers(access_token))
+        client.delete(f"/api/admin/by-id/{admin['id']}/users", headers=auth_headers(access_token))
+        delete_admin(access_token, admin["username"])
+        _delete_role(access_token, role["id"])
+        for template in (above_template, unlimited_template, allowed_template):
+            delete_user_template(access_token, template["id"])
         cleanup_groups(access_token, core, groups)
 
 
@@ -2671,10 +2805,11 @@ def test_role_allowed_group_ids_blocks_assigning_unknown_group_by_id(access_toke
         )
         assert create_allowed.status_code == status.HTTP_201_CREATED
         created_username = create_allowed.json()["username"]
+        created_id = create_allowed.json()["id"]
         assert create_allowed.json()["group_ids"] == [allowed_group["id"]]
 
         modify_forbidden = client.put(
-            f"/api/user/{created_username}",
+            f"/api/user/{created_id}",
             headers=auth_headers(admin_token),
             json={"group_ids": [allowed_group["id"], forbidden_group["id"]]},
         )
@@ -2688,7 +2823,7 @@ def test_role_allowed_group_ids_blocks_assigning_unknown_group_by_id(access_toke
             payload={"username": unique_name("group_acl_mixed")},
         )
         keep_existing = client.put(
-            f"/api/user/{mixed_user['username']}",
+            f"/api/user/{mixed_user['id']}",
             headers=auth_headers(admin_token),
             json={"group_ids": [allowed_group["id"], forbidden_group["id"]], "note": "keep"},
         )
@@ -2740,9 +2875,17 @@ def test_modify_user_with_template(access_token):
         headers={"Authorization": f"Bearer {access_token}"},
         json={"username": username, "user_template_id": template["id"]},
     )
+    user_lookup = client.get(
+        "/api/users",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"username": username},
+    )
+    assert user_lookup.status_code == status.HTTP_200_OK
+    created_user = next((item for item in user_lookup.json()["users"] if item["username"] == username), None)
+    assert created_user is not None
     try:
         response = client.put(
-            f"/api/user/from_template/{username}",
+            f"/api/user/from_template/{created_user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
             json={"user_template_id": template["id"]},
         )
@@ -2766,7 +2909,7 @@ def test_role_requiring_template_cannot_manually_modify_user(access_token):
 
     try:
         manual_response = client.put(
-            f"/api/user/{user['username']}",
+            f"/api/user/{user['id']}",
             headers=auth_headers(admin_token),
             json={"data_limit": 2 * 1024 * 1024},
         )
@@ -2774,7 +2917,7 @@ def test_role_requiring_template_cannot_manually_modify_user(access_token):
         assert manual_response.json()["detail"] == "Manual user create/modify is not allowed for your role"
 
         template_response = client.put(
-            f"/api/user/from_template/{user['username']}",
+            f"/api/user/from_template/{user['id']}",
             headers=auth_headers(admin_token),
             json={"user_template_id": template["id"]},
         )
@@ -2808,7 +2951,7 @@ def test_template_required_admin_can_toggle_user_disabled_status(access_token):
         user_created = True
 
         manual_response = client.put(
-            f"/api/user/{username}",
+            f"/api/user/{create_response.json()['id']}",
             headers=auth_headers(admin_token),
             json={"data_limit": 2 * 1024 * 1024},
         )
@@ -2969,7 +3112,7 @@ def test_modify_user_with_template_does_not_reset_usage_when_hwid_limit_is_inval
         assert asyncio.run(_seed_user_state()) == 1234
 
         response = client.put(
-            f"/api/user/from_template/{user['username']}",
+            f"/api/user/from_template/{user['id']}",
             headers={"Authorization": f"Bearer {access_token}"},
             json={"user_template_id": template["id"]},
         )
@@ -3019,7 +3162,18 @@ def test_bulk_create_users_from_template_sequence(access_token):
         expected_usernames = [f"{base_username}{start_number + idx}" for idx in range(count)]
 
         for username in expected_usernames:
-            user_response = client.get(f"/api/user/{username}", headers={"Authorization": f"Bearer {access_token}"})
+            list_response = client.get(
+                "/api/users",
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"username": username},
+            )
+            assert list_response.status_code == status.HTTP_200_OK
+            created_user = next((item for item in list_response.json()["users"] if item["username"] == username), None)
+            assert created_user is not None
+            user_response = client.get(
+                f"/api/user/{created_user['id']}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
             assert user_response.status_code == status.HTTP_200_OK
             assert user_response.json()["data_limit"] == template["data_limit"]
             assert user_response.json()["status"] == template["status"]
@@ -3028,6 +3182,106 @@ def test_bulk_create_users_from_template_sequence(access_token):
             delete_user(access_token, username)
         delete_user_template(access_token, template["id"])
         cleanup_groups(access_token, core, groups)
+
+
+def _create_wireguard_core_and_group(access_token: str, address: str) -> tuple[dict, dict]:
+    interface_private_key, _ = generate_wireguard_keypair()
+    interface_name = unique_name("wg_bulk_template")
+    core = create_core(
+        access_token,
+        name=unique_name("wg_bulk_template_core"),
+        config={
+            "interface_name": interface_name,
+            "private_key": interface_private_key,
+            "listen_port": 51820,
+            "address": [address],
+        },
+        type="wg",
+        fallbacks=[],
+    )
+    group = create_group(access_token, name=unique_name("wg_bulk_template_group"), inbound_tags=[interface_name])
+    return core, group
+
+
+def test_bulk_create_wireguard_users_checks_keys_and_access_once_per_batch(access_token):
+    core, group = _create_wireguard_core_and_group(access_token, "10.187.0.1/24")
+    template = create_user_template(access_token, group_ids=[group["id"]])
+    base_username = unique_name("bulk_wg_queries")
+    count = 8
+    statements: list[tuple[str, str]] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append((statement, str(parameters)))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        response = client.post(
+            "/api/users/bulk/from_template",
+            headers=auth_headers(access_token),
+            json={
+                "user_template_id": template["id"],
+                "strategy": "sequence",
+                "username": base_username,
+                "count": count,
+                "start_number": 1,
+            },
+        )
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    usernames = [f"{base_username}{idx}" for idx in range(1, count + 1)]
+    try:
+        assert response.status_code == status.HTTP_201_CREATED
+        key_lookups = [s for s, params in statements if "FROM users" in s and "public_key" in s + params]
+        core_reads = [s for s, _ in statements if "FROM core_configs" in s]
+        # one batched lookup before the insert and one in the allocator, not one per user
+        assert 1 <= len(key_lookups) <= 2
+        assert 1 <= len(core_reads) < count
+
+        peer_ips, public_keys = [], []
+        for username in usernames:
+            wireguard = client.get(f"/api/user/by-username/{username}", headers=auth_headers(access_token)).json()[
+                "proxy_settings"
+            ]["wireguard"]
+            assert wireguard["public_key"] == get_wireguard_public_key(wireguard["private_key"])
+            peer_ips.extend(wireguard["peer_ips"])
+            public_keys.append(wireguard["public_key"])
+        assert sorted(peer_ips) == sorted(f"10.187.0.{host}/32" for host in range(2, count + 2))
+        assert len(set(public_keys)) == count
+    finally:
+        for username in usernames:
+            delete_user(access_token, username)
+        delete_user_template(access_token, template["id"])
+        delete_group(access_token, group["id"])
+        delete_core(access_token, core["id"])
+
+
+def test_batch_wireguard_key_check_rejects_only_keys_already_stored(access_token):
+    from app.utils.wireguard import ensure_unique_wireguard_public_keys
+
+    core, group = _create_wireguard_core_and_group(access_token, "10.188.0.1/24")
+    user = create_user(access_token, payload={"username": unique_name("wg_key_owner"), "group_ids": [group["id"]]})
+    try:
+        stored_key = client.get(f"/api/user/by-username/{user['username']}", headers=auth_headers(access_token)).json()[
+            "proxy_settings"
+        ]["wireguard"]["public_key"]
+        assert stored_key
+        _, fresh_key = generate_wireguard_keypair()
+
+        def settings(public_key):
+            return ProxyTable(wireguard={"public_key": public_key})
+
+        async def check(*keys):
+            async with TestSession() as db:
+                await ensure_unique_wireguard_public_keys(db, [settings(key) for key in keys])
+
+        asyncio.run(check(fresh_key, None))
+        asyncio.run(check())
+        with pytest.raises(ValueError, match="wireguard public_key is already assigned to another user"):
+            asyncio.run(check(fresh_key, stored_key))
+    finally:
+        delete_user(access_token, user["username"])
+        delete_group(access_token, group["id"])
+        delete_core(access_token, core["id"])
 
 
 def test_bulk_create_users_from_template_sequence_with_template_affixes(access_token):
@@ -3065,7 +3319,18 @@ def test_bulk_create_users_from_template_sequence_with_template_affixes(access_t
         expected_usernames = [f"{prefix}{base_username}{suffix}{start_number + idx}" for idx in range(count)]
 
         for username in expected_usernames:
-            user_response = client.get(f"/api/user/{username}", headers={"Authorization": f"Bearer {access_token}"})
+            list_response = client.get(
+                "/api/users",
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"username": username},
+            )
+            assert list_response.status_code == status.HTTP_200_OK
+            created_user = next((item for item in list_response.json()["users"] if item["username"] == username), None)
+            assert created_user is not None
+            user_response = client.get(
+                f"/api/user/{created_user['id']}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
             assert user_response.status_code == status.HTTP_200_OK
             assert user_response.json()["data_limit"] == template["data_limit"]
             assert user_response.json()["status"] == template["status"]
@@ -3158,8 +3423,11 @@ def test_bulk_apply_template_to_users(access_token):
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["count"] == 2
 
-        for username in (user1["username"], user2["username"]):
-            user_response = client.get(f"/api/user/{username}", headers={"Authorization": f"Bearer {access_token}"})
+        for user_id in (user1["id"], user2["id"]):
+            user_response = client.get(
+                f"/api/user/{user_id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
             assert user_response.status_code == status.HTTP_200_OK
             assert user_response.json()["data_limit"] == template["data_limit"]
             assert user_response.json()["status"] == template["status"]
@@ -3699,8 +3967,8 @@ def test_wireguard_subnet_resize_and_release(access_token):
         )
         assert response.status_code == status.HTTP_200_OK, response.text
 
-    def get_peer_ips(username: str) -> list[str]:
-        response = client.get(f"/api/user/{username}", headers=auth_headers(access_token))
+    def get_peer_ips(user_id: int) -> list[str]:
+        response = client.get(f"/api/user/{user_id}", headers=auth_headers(access_token))
         assert response.status_code == status.HTTP_200_OK
         return response.json()["proxy_settings"]["wireguard"]["peer_ips"]
 
@@ -3708,23 +3976,23 @@ def test_wireguard_subnet_resize_and_release(access_token):
     try:
         user1 = create_user(access_token, group_ids=[group["id"]], payload={"username": unique_name("wg_rs_user1")})
         user2 = create_user(access_token, group_ids=[group["id"]], payload={"username": unique_name("wg_rs_user2")})
-        assert get_peer_ips(user1["username"]) == ["10.99.0.2/32"]
-        assert get_peer_ips(user2["username"]) == ["10.99.0.3/32"]
+        assert get_peer_ips(user1["id"]) == ["10.99.0.2/32"]
+        assert get_peer_ips(user2["id"]) == ["10.99.0.3/32"]
 
         # grow /25 -> /24: nothing moves
         modify_core_address("10.99.0.1/24")
-        assert get_peer_ips(user1["username"]) == ["10.99.0.2/32"]
-        assert get_peer_ips(user2["username"]) == ["10.99.0.3/32"]
+        assert get_peer_ips(user1["id"]) == ["10.99.0.2/32"]
+        assert get_peer_ips(user2["id"]) == ["10.99.0.3/32"]
 
         # shrink to /30: only offset 2 remains usable; user2 no longer fits
         modify_core_address("10.99.0.1/30")
-        assert get_peer_ips(user1["username"]) == ["10.99.0.2/32"]
-        assert get_peer_ips(user2["username"]) == []  # subnet exhausted for user2
+        assert get_peer_ips(user1["id"]) == ["10.99.0.2/32"]
+        assert get_peer_ips(user2["id"]) == []  # subnet exhausted for user2
 
         # grow back: user2 gets an address again
         modify_core_address("10.99.0.1/24")
-        assert get_peer_ips(user1["username"]) == ["10.99.0.2/32"]
-        assert get_peer_ips(user2["username"]) == ["10.99.0.3/32"]
+        assert get_peer_ips(user1["id"]) == ["10.99.0.2/32"]
+        assert get_peer_ips(user2["id"]) == ["10.99.0.3/32"]
 
         # losing WG access releases the IP...
         other_core = create_core(access_token)
@@ -3733,7 +4001,7 @@ def test_wireguard_subnet_resize_and_release(access_token):
         ]
         try:
             response = client.put(
-                f"/api/user/{user2['username']}",
+                f"/api/user/{user2['id']}",
                 headers=auth_headers(access_token),
                 json={"group_ids": [other_groups[0]["id"]]},
             )
@@ -3744,7 +4012,7 @@ def test_wireguard_subnet_resize_and_release(access_token):
 
             # ...and coming back reuses the freed address
             response = client.put(
-                f"/api/user/{user2['username']}",
+                f"/api/user/{user2['id']}",
                 headers=auth_headers(access_token),
                 json={"group_ids": [group["id"]]},
             )
@@ -3831,7 +4099,7 @@ def test_group_edit_that_exhausts_wireguard_subnet_changes_nothing(access_token,
         stored_plain = client.get(f"/api/group/{plain['id']}", headers=auth_headers(access_token)).json()
         stored_wg = client.get(f"/api/group/{wg_group['id']}", headers=auth_headers(access_token)).json()
         stored_users = [
-            client.get(f"/api/user/{user['username']}", headers=auth_headers(access_token)).json() for user in users
+            client.get(f"/api/user/{user['id']}", headers=auth_headers(access_token)).json() for user in users
         ]
         if users_count > 1:
             assert response.status_code == status.HTTP_400_BAD_REQUEST

@@ -314,7 +314,10 @@ XRAY_CONFIG = {
             },
         },
     ],
-    "outbounds": [{"protocol": "freedom", "tag": "DIRECT"}, {"protocol": "blackhole", "tag": "BLOCK"}],
+    "outbounds": [
+        {"protocol": "freedom", "tag": "DIRECT"},
+        {"protocol": "freedom", "tag": "BLOCK", "settings": {"firewall": [{"action": "block", "delay": 0, "logLevel": "none"}]}},
+    ],
     "routing": {
         "rules": [
             {"ip": ["geoip:private"], "outboundTag": "BLOCK", "type": "field"},

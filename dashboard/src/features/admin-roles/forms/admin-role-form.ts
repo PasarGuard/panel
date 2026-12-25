@@ -1,14 +1,10 @@
 import { z } from 'zod'
-import type { AdminRoleResponse, HWIDSettings, RoleAccess, RoleFeatures, RoleLimits, RolePermissions } from '@/service/api'
+import type { AdminRoleResponse, RoleAccess, RoleFeatures, RoleLimits, RolePermissions } from '@/service/api'
 
 export type RoleScope = 0 | 1 | 2
 export type RolePermissionFormValue = boolean | { scope: RoleScope }
 export type RolePermissionFormMap = Record<string, Record<string, RolePermissionFormValue>>
 type RolePermissionInput = object | null | undefined
-
-export type RoleHwidPolicy = HWIDSettings
-
-export type HwidMode = 'disabled' | 'use_global' | 'override'
 
 export type PermissionAction = {
   resource: string
@@ -127,8 +123,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     ],
   },
 ]
-
-export const LIMIT_KEYS = ['max_users', 'data_limit_min', 'data_limit_max', 'expire_days_min', 'expire_days_max', 'min_hwid_per_user', 'max_hwid_per_user', 'on_hold_timeout_days_min', 'on_hold_timeout_days_max'] as const
 
 export const FEATURE_KEYS: Array<keyof RoleFeatures> = ['can_use_reset_strategy', 'can_use_next_plan']
 
