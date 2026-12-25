@@ -620,17 +620,12 @@ def _same_timestamp(actual: datetime | None, expected: datetime | None) -> bool:
     return actual == expected
 
 
-def _row_matches_expected(row, upd: dict) -> bool:
-    if row.status in (NodeStatus.disabled, NodeStatus.limited):
-        return False
-    expected_status = upd.get("expected_status")
-    if expected_status is not None and row.status != expected_status:
-        return False
-    if "expected_last_status_change" in upd and not _same_timestamp(
-        row.last_status_change, upd["expected_last_status_change"]
-    ):
-        return False
-    return not ("expected_message" in upd and row.message != upd["expected_message"])
+def _same_row(row, seen) -> bool:
+    return (
+        seen is not None
+        and (row.status, row.message) == (seen.status, seen.message)
+        and _same_timestamp(row.last_status_change, seen.last_status_change)
+    )
 
 
 async def bulk_update_node_status(
@@ -641,13 +636,13 @@ async def bulk_update_node_status(
     Update multiple node statuses in a single query using bindparam.
 
     Locks the target rows in ascending node_id order on every attempt, skips any row
-    that became disabled/limited or changed since the caller's snapshot, and returns
+    that became disabled/limited or changed since this call began, and returns
     the set of node IDs that were actually updated.
 
     Args:
         db (AsyncSession): The database session.
         updates (list[dict]): List of updates with keys: node_id, status, message,
-            xray_version, node_version, plus optional expected_* snapshot fields.
+            xray_version, node_version.
 
     Returns:
         set[int]: IDs of nodes whose status rows were actually updated.
@@ -688,6 +683,11 @@ async def bulk_update_node_status(
         .with_for_update(key_share=True)
     )
 
+    # What the rows held when the caller had its results: a write that lands while this one waits or retries is newer.
+    snapshot = select(Node.id, Node.status, Node.last_status_change, Node.message).where(Node.id.in_(node_ids))
+    seen = {row.id: row for row in (await db.execute(snapshot)).all()}
+    await db.rollback()
+
     for attempt in range(1, DEADLOCK_MAX_RETRIES + 1):
         try:
             await begin_immediate_if_sqlite(db)
@@ -705,7 +705,9 @@ async def bulk_update_node_status(
                     "now": now,
                 }
                 for upd in ordered_updates
-                if (row := rows_by_id.get(upd["node_id"])) is not None and _row_matches_expected(row, upd)
+                if (row := rows_by_id.get(upd["node_id"])) is not None
+                and row.status not in (NodeStatus.disabled, NodeStatus.limited)
+                and _same_row(row, seen.get(row.id))
             ]
 
             if matched_updates:

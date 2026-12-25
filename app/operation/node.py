@@ -1074,26 +1074,7 @@ class NodeOperation(BaseOperation):
         if not nodes:
             return
 
-        # Snapshot observed status fields upfront so concurrent updates after a retry never overwrite fresher rows
-        # and notifications never depend on live ORM attributes. Version-only refreshes are intentionally excluded
-        # so routine version syncs do not suppress real status transitions or core-apply rejections.
-        node_names: dict[int, str] = {}
-        expected_by_id: dict[int, dict] = {}
-        target_by_id: dict[int, dict] = {}
-        started_bridges: dict[int, object] = {}
-        for node in nodes:
-            if node is None:
-                continue
-            node_names[node.id] = node.name
-            guard: dict = {"expected_status": node.status}
-            for field in ("last_status_change", "message"):
-                if hasattr(node, field):
-                    guard[f"expected_{field}"] = getattr(node, field)
-            expected_by_id[node.id] = guard
-            target_by_id[node.id] = {
-                field: getattr(node, field) for field in ("address", "port", "core_config_id") if hasattr(node, field)
-            }
-
+        node_names = {node.id: node.name for node in nodes if node is not None}
         core_ids = {node.core_config_id or 1 for node in nodes}
         cores_by_id, users_by_core = await self._get_core_users_map(core_ids)
         sem = asyncio.Semaphore(CONNECT_CONCURRENCY)
@@ -1105,7 +1086,7 @@ class NodeOperation(BaseOperation):
 
             async with sem:
                 try:
-                    started_bridge = await node_manager.update_node(node)
+                    await node_manager.update_node(node)
                 except NodeAPIError as e:
                     return {
                         "node_id": node.id,
@@ -1115,9 +1096,6 @@ class NodeOperation(BaseOperation):
                         "node_version": "",
                         "old_status": node.status,
                     }
-
-                if isinstance(started_bridge, PasarGuardNode):
-                    started_bridges[node.id] = started_bridge
 
                 core_id = node.core_config_id or 1
                 return await self.connect_node(
@@ -1135,8 +1113,6 @@ class NodeOperation(BaseOperation):
             valid_results = [r for r in results if r is not None]
             if not valid_results:
                 return
-
-            guarded_results = [{**expected_by_id.get(result["node_id"], {}), **result} for result in valid_results]
 
             notifications_to_send = []
             for result in valid_results:
@@ -1165,81 +1141,16 @@ class NodeOperation(BaseOperation):
             # deadlock rolls back, which would expire ORM instances on a shared caller session. Serializing the
             # write lock keeps a single bulk connect within one pool connection even when both groups finish together.
             async with status_write_lock, GetDB() as status_db:
-                applied_ids = await bulk_update_node_status(status_db, guarded_results)
-
-            async def reconcile_skipped_connect(node_id: int) -> None:
-                async with status_write_lock, GetDB() as check_db:
-                    live_node = await get_node_by_id(check_db, node_id, load_usage_logs=False)
-                # Only reconcile rows still in error: connecting/disabled/limited/connected mean a newer
-                # edit, enable/disable, or connect owns the node's lifecycle.
-                if live_node is None or live_node.status != NodeStatus.error:
-                    return
-                if any(
-                    getattr(live_node, field, None) != value for field, value in target_by_id.get(node_id, {}).items()
-                ):
-                    return
-
-                expected_bridge = started_bridges.get(node_id)
-                pg_node = await node_manager.get_node(node_id)
-                if pg_node is None or (expected_bridge is not None and pg_node is not expected_bridge):
-                    return
-                try:
-                    if await pg_node.get_health() != Health.HEALTHY:
-                        return
-                    node_version, core_version = await pg_node.get_versions()
-                except Exception:
-                    return
-
-                # Bail out if a concurrent edit or reconnect replaced the bridge while probing health.
-                if await node_manager.get_node(node_id) is not pg_node:
-                    return
-
-                reconcile_update = {
-                    "node_id": node_id,
-                    "status": NodeStatus.connected,
-                    "message": "",
-                    "xray_version": core_version,
-                    "node_version": node_version,
-                    "expected_status": live_node.status,
-                    "expected_last_status_change": live_node.last_status_change,
-                    "expected_message": live_node.message,
-                }
-                async with status_write_lock, GetDB() as reconcile_db:
-                    reconciled_ids = await bulk_update_node_status(reconcile_db, [reconcile_update])
-
-                if isinstance(reconciled_ids, set) and node_id in reconciled_ids:
-                    asyncio.create_task(
-                        notification.connect_node(
-                            NodeNotification(
-                                id=node_id,
-                                name=live_node.name,
-                                xray_version=core_version,
-                                node_version=node_version,
-                            )
-                        )
-                    )
-
-            has_applied_set = isinstance(applied_ids, set)
+                applied_ids = await bulk_update_node_status(status_db, valid_results)
 
             # Send notifications only for rows whose status transition actually landed.
             for notif in notifications_to_send:
-                if has_applied_set and notif["node"].id not in applied_ids:
+                if notif["node"].id not in applied_ids:
                     continue
                 if notif["status"] == NodeStatus.connected and notif["old_status"] != NodeStatus.connected:
                     asyncio.create_task(notification.connect_node(notif["node"]))
                 elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
                     asyncio.create_task(notification.error_node(notif["node"]))
-
-            # If a health check updated an errored/connecting node while Start was in flight, the pre-Start
-            # snapshot skipped our successful connected write; re-verify live health and reconcile if still healthy.
-            if has_applied_set:
-                skipped_connect_ids = [
-                    result["node_id"]
-                    for result in valid_results
-                    if result["status"] == NodeStatus.connected and result["node_id"] not in applied_ids
-                ]
-                if skipped_connect_ids:
-                    await asyncio.gather(*(reconcile_skipped_connect(node_id) for node_id in skipped_connect_ids))
 
         # An MTProto Start can take up to MTPROTO_START_TIMEOUT, so MTProto nodes get their own
         # status write instead of holding back the status and notifications of every other node.

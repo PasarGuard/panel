@@ -159,8 +159,6 @@ async def test_bulk_update_node_status_retries_and_releases_connection_during_ba
                         "message": "",
                         "xray_version": "1.8.0",
                         "node_version": "0.13.0",
-                        "expected_status": NodeStatus.connecting,
-                        "expected_last_status_change": None,
                     }
                 ],
             )
@@ -256,9 +254,6 @@ async def test_bulk_update_node_status_retry_does_not_overwrite_concurrent_statu
                         "message": "stale error",
                         "xray_version": "",
                         "node_version": "",
-                        "expected_status": NodeStatus.connecting,
-                        "expected_last_status_change": None,
-                        "expected_message": None,
                     }
                 ],
             )
@@ -285,7 +280,6 @@ async def test_bulk_update_node_status_retry_does_not_overwrite_same_status_same
             node.message = "old error"
             node.last_status_change = same_second
             await setup_db.commit()
-            observed_lsc = node.last_status_change
 
         attempts = 0
 
@@ -318,9 +312,6 @@ async def test_bulk_update_node_status_retry_does_not_overwrite_same_status_same
                         "message": "stale error",
                         "xray_version": "",
                         "node_version": "",
-                        "expected_status": NodeStatus.error,
-                        "expected_last_status_change": observed_lsc,
-                        "expected_message": "old error",
                     }
                 ],
             )
@@ -370,8 +361,6 @@ async def test_bulk_update_node_status_refreshes_timestamp_on_retry(tmp_path, mo
                         "message": "",
                         "xray_version": "1.8.24",
                         "node_version": "0.13.0",
-                        "expected_status": NodeStatus.connecting,
-                        "expected_last_status_change": None,
                     }
                 ],
             )
@@ -439,7 +428,6 @@ async def test_bulk_update_node_status_skips_concurrently_disabled_node(tmp_path
                         "message": "",
                         "xray_version": "1.8.24",
                         "node_version": "0.13.0",
-                        "expected_status": NodeStatus.connecting,
                     },
                     {
                         "node_id": id2,
@@ -447,7 +435,6 @@ async def test_bulk_update_node_status_skips_concurrently_disabled_node(tmp_path
                         "message": "",
                         "xray_version": "1.8.24",
                         "node_version": "0.13.0",
-                        "expected_status": NodeStatus.connecting,
                     },
                 ],
             )
