@@ -9,6 +9,7 @@ from app import notification, on_shutdown, on_startup, scheduler
 from app.db import GetDB
 from app.db.crud.node import get_limited_nodes, get_nodes
 from app.db.models import Node, NodeStatus
+from app.jobs.node_refresh import node_refresh
 from app.models.node import NodeListQuery, NodeNotification
 from app.models.settings import NodeHealthSettings
 from app.nats import is_multi_worker, needs_shared_bridge_memory
@@ -529,6 +530,7 @@ async def node_health_check():
     _, pending = await asyncio.wait(tasks, timeout=job_settings.core_health_check_interval * 0.8)
     if pending:
         logger.debug("Health check run left %d slow node check(s) running", len(pending))
+    node_refresh.schedule(db_nodes)
 
 
 def _start_check(db_node: Node, node: PasarGuardNode | None) -> asyncio.Task:
@@ -627,6 +629,7 @@ async def _stop_node_loops():
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+    await node_refresh.stop()
     _node_loop_tasks.clear()
     _check_tasks.clear()
     _reset_health_streaks()

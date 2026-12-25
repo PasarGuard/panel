@@ -78,7 +78,11 @@ from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
 from app.nats.node_rpc import NodeWorkerUnavailableError, node_nats_client, node_sync_subject
 from app.node import UserSyncPreemptedError, node_manager
-from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
+from app.node.bridge import (
+    FullSyncConflictError,
+    require_inbound_shadowsocks_support,
+    supports_live_full_sync,
+)
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
 from app.node.manager_sync import publish_node_sync
 from app.node.nats_memory import clear_bridge_memory_for_node
@@ -173,6 +177,8 @@ _OUTBOUND_TEST_RPC_MARGIN = 25.0
 
 # The node gives telemt up to 90 s to start and keeps starting after the panel's call times out.
 MTPROTO_START_TIMEOUT = 100
+# A Start with all users of a big panel, for a core that already runs.
+RUNNING_CORE_START_TIMEOUT = 100
 MTPROTO_UNSUPPORTED_NODE_MESSAGE = (
     'This node does not support MTProto cores (it answered "invalid backend type"). Update your node.'
 )
@@ -552,6 +558,77 @@ class NodeOperation(BaseOperation):
                         pass
                     raise NodeAPIError(500, f"Failed to sync users after starting WireGuard: {exc}") from exc
             return info
+
+    @staticmethod
+    async def refresh_running_core(db_node: Node, pg_node: PasarGuardNode, *, with_config: bool) -> bool:
+        """Give a core that is already running what it may have missed, without a Stop.
+
+        With ``with_config`` this is a Start: the node leaves the core alone when the config is the one it runs,
+        applies a changed one (live when it can) and then takes over the users. Without it only the users are sent.
+        Returns False when it has to be tried again.
+        """
+        if not supports_live_full_sync(await pg_node.node_version()):
+            return True
+        core_id = db_node.core_config_id or 1
+        if (await pg_node.get_extra()).get("core_config_id") != core_id:
+            # The node got another core since it was read.
+            return False
+        if core_id not in await core_manager.get_cores({core_id}):
+            # The core cannot be loaded. What the node runs is better than the default core.
+            return True
+        cores_by_id, users_by_core = await NodeOperation._get_core_users_map({core_id})
+        core, users = cores_by_id.get(core_id), users_by_core.get(core_id)
+        backend_type = backend_type_for_core(core.type) if core is not None else None
+        if backend_type is None or not callable(users):
+            return True
+
+        async def current_users() -> list:
+            # Read inside the fence: another worker may have given the node another core and finished its Start
+            async with GetDB() as db:
+                current = await get_node_by_id(db, db_node.id, load_usage_logs=False)
+            if current is None or (current.core_config_id or 1) != core_id:
+                raise UserSyncPreemptedError("the node got another core")
+            return await users()
+
+        if not with_config:
+            return await node_manager.sync_full(db_node.id, current_users, expected=pg_node) is not None
+
+        async def start(snapshot: list) -> None:
+            start_kwargs = {"exclude_inbounds": core.exclude_inbound_tags} if core.type == CoreType.xray else {}
+            try:
+                await pg_node.start(
+                    config=core.to_str(),
+                    backend_type=backend_type,
+                    users=snapshot,
+                    keep_alive=db_node.keep_alive,
+                    timeout=max(db_node.default_timeout or 0, RUNNING_CORE_START_TIMEOUT),
+                    **start_kwargs,
+                )
+            finally:
+                # A worker that disables the node meanwhile cannot stop it: this Start holds the lifecycle lease.
+                await NodeOperation._stop_if_inactive(db_node.id, pg_node)
+
+        # The health check must not take a core that restarts for its new config as a failed one.
+        if db_node.id in NodeOperation._in_flight_connects:
+            return False
+        NodeOperation._in_flight_connects.add(db_node.id)
+        try:
+            # Through the node manager, so that disabling or removing the node cancels it
+            return await node_manager.sync_full(db_node.id, current_users, expected=pg_node, send=start) is not None
+        except NodeAPIError as exc:
+            if exc.code == -1:
+                # The node carries on after a client timeout; keep the attachment.
+                await NodeOperation._attach_if_running(pg_node, db_node.name)
+            raise
+        finally:
+            NodeOperation._in_flight_connects.discard(db_node.id)
+
+    @staticmethod
+    async def _stop_if_inactive(node_id: int, pg_node: PasarGuardNode) -> None:
+        async with GetDB() as db:
+            db_node = await get_node_by_id(db, node_id, load_usage_logs=False)
+        if db_node is None or db_node.status in (NodeStatus.disabled, NodeStatus.limited):
+            await pg_node.stop()
 
     @staticmethod
     async def _cleanup_cancelled_batched_start(node_id: int, pg_node: PasarGuardNode) -> None:
