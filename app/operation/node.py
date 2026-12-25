@@ -399,9 +399,9 @@ class NodeOperation(BaseOperation):
         if not core_ids:
             return {}, {}
 
-        resolved_cores = await core_manager.get_cores(core_ids | {1})
-        default_core = resolved_cores.get(1)
-        cores_by_id = {core_id: resolved_cores.get(core_id) or default_core for core_id in core_ids}
+        # A core that cannot be loaded stays None: the default core has other inbounds, maybe another backend
+        resolved_cores = await core_manager.get_cores(core_ids)
+        cores_by_id = {core_id: resolved_cores.get(core_id) for core_id in core_ids}
         reads = SharedNodeUserReads()
         users_by_core: dict[int, CoreUsers] = {
             core_id: [] if core is None else partial(reads.core_users, core_id, core)
@@ -666,8 +666,6 @@ class NodeOperation(BaseOperation):
         pg_node: PasarGuardNode | None = await node_manager.get_node(db_node.id)
         if pg_node is None:
             return None
-        if core is None:
-            return None
 
         old_status = db_node.status
         # A first MTProto Start timeout is seen only by the next attempt, so every other outcome
@@ -692,6 +690,29 @@ class NodeOperation(BaseOperation):
                     }
             except Exception:
                 pass
+
+        if core is None:
+            # A core the node still runs keeps running, only a Start needs the config
+            if not force_start and await NodeOperation._attach_if_running(pg_node, db_node.name):
+                node_version, core_version = await pg_node.get_versions()
+                return {
+                    "node_id": db_node.id,
+                    "status": NodeStatus.connected,
+                    "message": "",
+                    "xray_version": core_version,
+                    "node_version": node_version,
+                    "old_status": old_status,
+                }
+            message = f"Core config {db_node.core_config_id or 1} cannot be loaded, see the panel log"
+            logger.error(f"Failed to connect node {db_node.name} with id {db_node.id}, Error: {message}")
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.error,
+                "message": message,
+                "xray_version": "",
+                "node_version": "",
+                "old_status": old_status,
+            }
 
         type = backend_type_for_core(core.type)
         if type is None:
@@ -1617,7 +1638,10 @@ class NodeOperation(BaseOperation):
             # Defer the snapshot read: sync_full takes it inside the node's
             # fence, after any queued deltas were drained, so nothing created
             # between the read and the flush can be lost.
-            _, users_by_core = await self._get_core_users_map({core_id})
+            cores_by_id, users_by_core = await self._get_core_users_map({core_id})
+            if cores_by_id.get(core_id) is None:
+                # An empty list would remove every user from the node
+                await self.raise_error(message=f"Core config {core_id} cannot be loaded, see the panel log", code=409)
             users = users_by_core.get(core_id, [])
             if await node_manager.sync_full(node_id, users, flush_pending=flush_users) is None:
                 await self.raise_error(message="Node is not connected", code=409)

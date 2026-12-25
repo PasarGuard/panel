@@ -139,7 +139,7 @@ async def test_worker_bulk_connect_reads_stop_first(monkeypatch: pytest.MonkeyPa
         seen_db_open_during_connect.append(db_open)
 
     connect_mock = AsyncMock(side_effect=fake_connect_nodes_bulk)
-    monkeypatch.setattr(worker_module.core_manager, "_reload_from_cache", AsyncMock())
+    monkeypatch.setattr(worker_module.core_manager, "reload_from_db", AsyncMock())
     monkeypatch.setattr(worker_module, "GetDB", fake_db)
     monkeypatch.setattr(worker_module, "get_nodes", AsyncMock(return_value=(nodes, 1)))
     service = SimpleNamespace(_node_operator=SimpleNamespace(connect_nodes_bulk=connect_mock))

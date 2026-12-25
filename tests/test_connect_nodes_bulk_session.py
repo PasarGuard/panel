@@ -179,7 +179,7 @@ async def test_worker_connect_nodes_bulk_completes_with_single_connection_pool(t
 
         monkeypatch.setattr(worker_module, "GetDB", PooledGetDB)
         monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
-        monkeypatch.setattr(worker_module.core_manager, "_reload_from_cache", AsyncMock())
+        monkeypatch.setattr(worker_module.core_manager, "reload_from_db", AsyncMock())
         monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
         monkeypatch.setattr(node_module.node_manager, "get_node", AsyncMock(return_value=bridge))
         monkeypatch.setattr(
@@ -230,7 +230,7 @@ async def test_concurrent_bulk_connect_callers_do_not_saturate_pool(tmp_path, mo
 
         monkeypatch.setattr(worker_module, "GetDB", PooledGetDB)
         monkeypatch.setattr(node_module, "GetDB", PooledGetDB)
-        monkeypatch.setattr(worker_module.core_manager, "_reload_from_cache", AsyncMock())
+        monkeypatch.setattr(worker_module.core_manager, "reload_from_db", AsyncMock())
         monkeypatch.setattr(node_module.node_manager, "update_node", AsyncMock())
         monkeypatch.setattr(node_module.node_manager, "get_node", AsyncMock(return_value=bridge))
         monkeypatch.setattr(
