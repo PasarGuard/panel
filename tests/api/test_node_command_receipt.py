@@ -13,6 +13,9 @@ from app.nats.node_rpc import NodeNatsClient, NodeWorkerUnavailableError
 from app.node.worker import NodeWorkerService
 from app.operation import OperationError, OperatorType, node as node_operation_module
 from app.operation.node import NodeOperation
+from app.routers import core as core_router
+from tests.api import client
+from tests.api.helpers import auth_headers, create_core, unique_name
 
 
 def _client(monkeypatch, request):
@@ -33,17 +36,66 @@ async def test_command_without_a_receipt_counts_as_sent(monkeypatch):
     await _client(monkeypatch, AsyncMock(side_effect=nats.errors.TimeoutError())).send("connect_node", {"node_id": 1})
 
 
-@pytest.mark.parametrize("force_start", [True, False])
-async def test_only_a_requested_restart_fails_without_a_node_worker(monkeypatch, force_start):
+@pytest.fixture
+def without_worker(monkeypatch):
+    """An API-only process whose node worker is not running."""
     send = AsyncMock(side_effect=NodeWorkerUnavailableError("No node worker is running"))
     monkeypatch.setattr(node_operation_module.node_nats_client, "send", send)
-    operation = NodeOperation(OperatorType.API)
-    if force_start:
+
+    def use(operation: NodeOperation) -> NodeOperation:
+        monkeypatch.setattr(operation, "_connect_single_impl", operation._connect_single_node_remote)
+        monkeypatch.setattr(operation, "_connect_bulk_impl", operation._connect_nodes_bulk_remote)
+        monkeypatch.setattr(operation, "_restart_all_impl", operation._restart_all_nodes_remote)
+        return operation
+
+    use.send = send
+    return use
+
+
+async def test_requested_restarts_fail_without_a_node_worker(without_worker, monkeypatch):
+    operation = without_worker(NodeOperation(OperatorType.API))
+    nodes = [SimpleNamespace(id=1, name="n")]
+    monkeypatch.setattr(operation, "_get_validated_nodes", AsyncMock(return_value=nodes))
+    admin = SimpleNamespace(username="a")
+    for restart in (
+        operation.restart_node(None, 1, admin),
+        operation.restart_all_node(None, admin),
+        operation.bulk_restart_nodes(None, SimpleNamespace(ids=[1]), admin),
+    ):
         with pytest.raises(HTTPException) as raised:
-            await operation._connect_single_node_remote(None, 1, force_start=True)
+            await restart
         assert raised.value.status_code == 503
-    else:
-        await operation._connect_single_node_remote(None, 1)
+
+
+async def test_starts_after_a_saved_change_only_log_without_a_node_worker(without_worker):
+    operation = without_worker(NodeOperation(OperatorType.API))
+    admin = SimpleNamespace(username="a")
+    await operation.connect_single_node(None, 1)
+    await operation._connect_single_node_background(1, force_start=True)
+    await operation.connect_nodes_bulk(None, [SimpleNamespace(id=1)], force_start=True)
+    await operation.restart_all_node(None, admin, after_save=True)
+    assert without_worker.send.await_count == 4
+
+
+def test_saved_core_answers_success_without_a_node_worker(access_token, without_worker):
+    without_worker(core_router.node_operator)
+    core = create_core(access_token)
+    headers = auth_headers(access_token)
+    body = {**{key: core[key] for key in ("config", "exclude_inbound_tags", "fallbacks_inbound_tags")}}
+    saved = client.put(
+        f"/api/core/{core['id']}",
+        params={"restart_nodes": True},
+        json={**body, "name": unique_name("saved_core")},
+        headers=headers,
+    )
+    assert saved.status_code == 200
+    without_worker.send.assert_awaited_once()
+
+    explicit = client.post(f"/api/core/{core['id']}/restart", headers=headers)
+    assert explicit.status_code == 503
+
+    deleted = client.delete(f"/api/core/{core['id']}", params={"restart_nodes": True}, headers=headers)
+    assert deleted.status_code == 204
 
 
 async def test_worker_confirms_a_command_before_it_runs():

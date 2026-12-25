@@ -857,8 +857,13 @@ class NodeOperation(BaseOperation):
             nodes (list[Node]): List of nodes to connect.
             force_start: Push a new Start RPC (admin restart / core apply).
             stop_first: With force_start, stop each core before Start.
+
+        Runs after a change that is already saved, so a missing node worker is only logged.
         """
-        await self._connect_bulk_impl(db, nodes, force_start=force_start, stop_first=stop_first)
+        try:
+            await self._connect_bulk_impl(db, nodes, force_start=force_start, stop_first=stop_first)
+        except NodeWorkerUnavailableError as exc:
+            logger.warning(f"Nodes were not started: {exc}")
 
     async def connect_single_node(
         self, db: AsyncSession, node_id: int, *, force_start: bool = False, health_check: bool = False
@@ -892,13 +897,29 @@ class NodeOperation(BaseOperation):
         logger.info(f'Node "{node_id}" disconnected')
 
     async def restart_node(self, db: AsyncSession, node_id: int, admin: AdminDetails) -> None:
-        await self.connect_single_node(db, node_id, force_start=True)
+        try:
+            await self.connect_single_node(db, node_id, force_start=True)
+        except NodeWorkerUnavailableError as exc:
+            await self.handle_rpc_error(exc)
         logger.info(f'Node "{node_id}" restarted by admin "{admin.username}"')
 
     async def restart_all_node(
-        self, db: AsyncSession, admin: AdminDetails, core_id: int | None = None, *, stop_first: bool = True
+        self,
+        db: AsyncSession,
+        admin: AdminDetails,
+        core_id: int | None = None,
+        *,
+        stop_first: bool = True,
+        after_save: bool = False,
     ) -> None:
-        await self._restart_all_impl(db, admin, core_id, stop_first=stop_first)
+        """Restart nodes. ``after_save``: the change behind it is committed, so a missing node worker is only logged."""
+        try:
+            await self._restart_all_impl(db, admin, core_id, stop_first=stop_first)
+        except NodeWorkerUnavailableError as exc:
+            if not after_save:
+                await self.handle_rpc_error(exc)
+            logger.warning(f'Nodes were not restarted after a change by admin "{admin.username}": {exc}')
+            return
         logger.info(f'All nodes restarted by admin "{admin.username}"')
 
     async def get_usage(
@@ -1288,14 +1309,14 @@ class NodeOperation(BaseOperation):
     async def _send_node_command(self, action: str, payload: dict) -> None:
         """Send a start to the node worker.
 
-        A restart that nobody received is an error. Any other start is only logged: it follows a change that is
-        already saved, and a node worker connects every node when it starts.
+        Raises when nobody received a restart; the callers decide whether that fails their request. Any other start
+        is only logged: a node worker connects every node when it starts.
         """
         try:
             await node_nats_client.send(action, payload)
         except NodeWorkerUnavailableError as exc:
             if payload.get("force_start"):
-                await self.handle_rpc_error(exc)
+                raise
             logger.warning(f"Node command {action} was not received: {exc}")
 
     async def _connect_single_node_remote(self, db: AsyncSession, node_id: int, *, force_start: bool = False) -> None:
@@ -1844,7 +1865,10 @@ class NodeOperation(BaseOperation):
         response = self._build_bulk_action_response(db_nodes)
         await NodeOperation._release_read_session(db)
 
-        await self.connect_nodes_bulk(None, db_nodes, force_start=True)
+        try:
+            await self._connect_bulk_impl(None, db_nodes, force_start=True)
+        except NodeWorkerUnavailableError as exc:
+            await self.handle_rpc_error(exc)
 
         for node_name in response.nodes:
             logger.info(f'Node "{node_name}" restarted by admin "{admin.username}"')
