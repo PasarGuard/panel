@@ -219,6 +219,7 @@ class XRayConfig(dict):
 
     def _handle_tls_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
         """Handle TLS security settings."""
+        # Skip inbound ALPN in subscriptions. Inheriting h2 can break WebSockets behind a CDN.
         settings["tls"] = "tls"
         settings["pinnedPeerCertSha256"] = tls_settings.get("pinnedPeerCertSha256", "")
         settings["fp"] = tls_settings.get("fingerprint", "chrome")
