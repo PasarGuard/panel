@@ -2,9 +2,11 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from PasarGuardNodeBridge import NodeAPIError
 from sse_starlette.sse import EventSourceResponse
+from starlette.background import BackgroundTask
 
 from app.db import AsyncSession, GetDB, get_db
 from app.db.models import NodeStatus
@@ -34,6 +36,8 @@ from app.models.node import (
 from app.models.ordering import ReorderRequest
 from app.models.stats import (
     NodeOutboundsLatencyResponse,
+    NodeOutboundTestRequest,
+    NodeOutboundTestResponse,
     NodeOutboundUsageStatsList,
     NodeRealtimeStats,
     NodeStatsList,
@@ -47,9 +51,10 @@ from app.operation import OperatorType
 from app.operation.node import NodeOperation
 from app.utils import responses
 from app.utils.logger import get_logger
+from app.utils.pending_reads import PendingReads
 from config import runtime_settings
 
-from .authentication import oauth2_scheme, require_permission, require_permission_for_request
+from .authentication import StreamAuthorization, oauth2_scheme, require_permission, require_permission_for_request
 from .dependencies import (
     get_node_clear_usage_query,
     get_node_list_query,
@@ -62,6 +67,12 @@ from .dependencies import (
 node_operator = NodeOperation(operator_type=OperatorType.API)
 logger = get_logger("node-router")
 router = APIRouter(tags=["Node"], prefix="/api/node", responses={401: responses._401, 403: responses._403})
+_live_samples = PendingReads[NodeRealtimeStats]()
+
+
+async def _next_sample(node_id: int) -> NodeRealtimeStats:
+    await asyncio.sleep(1.5)
+    return await node_operator.get_node_system_stats(node_id)
 
 
 async def _node_logs_local(node_id: int, request: Request) -> EventSourceResponse:
@@ -183,11 +194,11 @@ async def get_user_count_metric(
 async def get_nodes(
     query: Annotated[NodeListQuery, Depends(get_node_list_query)],
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "read")),
+    admin: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     """Retrieve a list of all nodes. Accessible only to authorized admins."""
 
-    return await node_operator.get_db_nodes(db=db, query=query)
+    return await node_operator.get_db_nodes(db=db, query=query, admin=admin)
 
 
 @router.get(
@@ -245,10 +256,12 @@ async def create_node(
 
 @router.get("/{node_id}", response_model=NodeResponse)
 async def get_node(
-    node_id: int, db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("nodes", "read"))
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("nodes", "read")),
 ):
     """Retrieve details of a specific node by its ID."""
-    return await node_operator.get_validated_node(db=db, node_id=node_id)
+    return await node_operator.get_node_response(db=db, node_id=node_id, admin=admin)
 
 
 @router.post("/{node_id}/update")
@@ -303,6 +316,16 @@ async def reset_node_usage(
     Only accessible to authorized admins.
     """
     return await node_operator.reset_node_usage(db, node_id=node_id, admin=admin)
+
+
+@router.post("/{node_id}/hard_reset")
+async def hard_reset_node(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: AdminDetails = Depends(require_permission("nodes", "reconnect")),
+):
+    """Restart the remote node container and reconnect once it is available."""
+    return await node_operator.hard_reset_node(db=db, node_id=node_id)
 
 
 @router.post("/{node_id}/reconnect")
@@ -364,6 +387,55 @@ async def realtime_node_stats(node_id: int, _: AdminDetails = Depends(require_pe
     return await node_operator.get_node_system_stats(node_id=node_id)
 
 
+@router.get("/{node_id}/realtime_stats/stream", response_class=EventSourceResponse)
+async def stream_node_stats(node_id: int, request: Request, token: str | None = Depends(oauth2_scheme)):
+    """Stream fresh samples with the same permissions as the polling endpoint."""
+
+    stream = StreamAuthorization()
+
+    async def authorize():
+        async with GetDB() as db:
+            await require_permission_for_request(request, db, token, "nodes", "stats", stream=stream)
+
+    async def finish():
+        if stream.delete_on_close:
+            with CancelScope(shield=True):
+                async with GetDB() as db:
+                    await stream.finish(db, request)
+                    stream.delete_on_close = False
+
+    try:
+        await authorize()
+        stream.admitted = True
+    except BaseException:
+        await finish()
+        raise
+
+    async def events() -> AsyncGenerator[str]:
+        try:
+            sample = await node_operator.get_node_system_stats(node_id)
+            while True:
+                yield sample.model_dump_json()
+                # Readers join the next tick. No background poller, result queue
+                # or held DB connection remains when the last client leaves.
+                sample = await _live_samples.run(node_id, lambda: _next_sample(node_id))
+                await authorize()
+        except HTTPException:
+            # A revoked session or disconnected node ends the stream. Normal
+            # polling reports the appropriate HTTP error on the next request.
+            return
+        finally:
+            await finish()
+
+    # A disconnect before the first iteration can bypass the generator's finally.
+    return EventSourceResponse(
+        events(),
+        headers={"Cache-Control": "no-store"},
+        send_timeout=10,
+        background=BackgroundTask(finish) if stream.delete_on_close else None,
+    )
+
+
 @router.get("/{node_id}/outbounds_latency", response_model=NodeOutboundsLatencyResponse)
 async def node_outbounds_latency(
     node_id: int,
@@ -375,18 +447,55 @@ async def node_outbounds_latency(
     return await node_operator.get_outbounds_latency(node_id=node_id, name=name, timeout=timeout)
 
 
+@router.post("/{node_id}/outbounds_test", response_model=NodeOutboundTestResponse)
+async def test_node_outbounds(
+    node_id: int,
+    request: NodeOutboundTestRequest,
+    _: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # The node runs the submitted outbounds, so the admin must be allowed to change what nodes run.
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Test outbounds live from a node, in a temporary core. They do not have to be saved."""
+    return await node_operator.test_outbounds(node_id=node_id, request=request)
+
+
 @router.get("s/realtime_stats", response_model=dict[int, NodeRealtimeStats | None])
 async def realtime_nodes_stats(_: AdminDetails = Depends(require_permission("nodes", "stats"))):
     """Retrieve nodes real-time statistics."""
     return await node_operator.get_nodes_system_stats()
 
 
+async def _resolve_stats_user_id(db: AsyncSession, user_id: int, admin: AdminDetails) -> int:
+    """Validate user access without loading unrelated relations, then release the DB session before node I/O."""
+    db_user = await node_operator.get_validated_user_by_id(
+        db,
+        user_id,
+        admin,
+        load_admin=False,
+        load_usage_logs=False,
+        load_next_plan=False,
+        load_lifetime_used_traffic=False,
+        load_groups=False,
+    )
+    resolved_user_id = db_user.id
+    # Auth writes (API-key usage/delete_on_limit) are already committed before entering the route;
+    # closing the session here returns the pooled connection before awaiting node or NATS I/O.
+    await db.close()
+    return resolved_user_id
+
+
 @router.get("/online_stats/{user_id}/ip", response_model=UserIPListAll)
 async def user_online_ip_list_all_nodes(
-    user_id: int, db: AsyncSession = Depends(get_db), _: AdminDetails = Depends(require_permission("nodes", "stats"))
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # nodes.stats carries no user scope, so users.read is required too: a missing action would
+    # otherwise resolve to an unrestricted scope in the ownership check below.
+    _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user ips from all nodes."""
-    return await node_operator.get_user_ip_list_all_nodes(db=db, user_id=user_id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_ip_list_all_nodes(user_id=validated_user_id)
 
 
 @router.get("/{node_id}/online_stats/{user_id}", response_model=dict[int, int])
@@ -394,10 +503,14 @@ async def user_online_stats(
     node_id: int,
     user_id: int,
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "stats")),
+    admin: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # nodes.stats carries no user scope, so users.read is required too: a missing action would
+    # otherwise resolve to an unrestricted scope in the ownership check below.
+    _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user online stats by node."""
-    return await node_operator.get_user_online_stats_by_node(db=db, node_id=node_id, user_id=user_id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_online_stats_by_node(node_id=node_id, user_id=validated_user_id)
 
 
 @router.get("/{node_id}/online_stats/{user_id}/ip", response_model=UserIPList)
@@ -405,10 +518,14 @@ async def user_online_ip_list(
     node_id: int,
     user_id: int,
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "stats")),
+    admin: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # nodes.stats carries no user scope, so users.read is required too: a missing action would
+    # otherwise resolve to an unrestricted scope in the ownership check below.
+    _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user ips by node."""
-    return await node_operator.get_user_ip_list_by_node(db=db, node_id=node_id, user_id=user_id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_ip_list_by_node(node_id=node_id, user_id=validated_user_id)
 
 
 @router.delete(

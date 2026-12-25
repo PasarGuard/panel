@@ -2,9 +2,8 @@ from fastapi import APIRouter, status
 from fastapi.responses import HTMLResponse
 
 from app.templates import render_template
-from config import dashboard_settings, template_settings
+from config import template_settings
 
-DASHBOARD_ROUTE = dashboard_settings.path.rstrip("/")
 router = APIRouter()
 
 

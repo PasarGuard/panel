@@ -13,6 +13,7 @@ from app.db import GetDB
 from app.db.crud.node import get_node_by_id, get_nodes
 from app.db.models import NodeStatus
 from app.models.node import NodeCoreUpdate, NodeGeoFilesUpdate, NodeListQuery
+from app.models.stats import NodeOutboundTestRequest
 from app.nats.proto_utils import deserialize_proto_message, deserialize_proto_messages
 from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
@@ -55,9 +56,11 @@ class NodeWorkerService(BaseRpcService):
         self.register_rpc_handler("get_node_system_stats", self._get_node_system_stats)
         self.register_rpc_handler("get_nodes_system_stats", self._get_nodes_system_stats)
         self.register_rpc_handler("get_outbounds_latency", self._get_outbounds_latency)
+        self.register_rpc_handler("test_outbounds", self._test_outbounds)
         self.register_rpc_handler("get_user_online_stats", self._get_user_online_stats_by_node)
         self.register_rpc_handler("get_user_ip_list", self._get_user_ip_list_by_node)
         self.register_rpc_handler("get_user_ip_list_all", self._get_user_ip_list_all_nodes)
+        self.register_rpc_handler("hard_reset_node", self._hard_reset_node)
         self.register_rpc_handler("update_node_api", self._update_node_api)
         self.register_rpc_handler("update_core", self._update_core)
         self.register_rpc_handler("update_geofiles", self._update_geofiles)
@@ -171,9 +174,7 @@ class NodeWorkerService(BaseRpcService):
         # Refresh from KV before connecting to avoid stale core cache races.
         await core_manager._reload_from_cache()
         async with GetDB() as db:
-            await self._node_operator.connect_single_node(
-                db, node_id, force_start=bool(data.get("force_start"))
-            )
+            await self._node_operator.connect_single_node(db, node_id, force_start=bool(data.get("force_start")))
 
     async def _connect_nodes_bulk(self, data: dict):
         node_ids = data.get("node_ids")
@@ -192,13 +193,13 @@ class NodeWorkerService(BaseRpcService):
                     ),
                     load_usage_logs=False,
                 )
-            await self._node_operator.connect_nodes_bulk(
-                db,
-                nodes,
-                force_start=bool(data.get("force_start")),
-                # A missing key comes from an API process that predates stop_first.
-                stop_first=bool(data.get("stop_first", True)),
-            )
+        await self._node_operator.connect_nodes_bulk(
+            None,
+            nodes,
+            force_start=bool(data.get("force_start")),
+            # A missing key comes from an API process that predates stop_first.
+            stop_first=bool(data.get("stop_first", True)),
+        )
 
     async def _disconnect_node(self, data: dict):
         node_id = data.get("node_id")
@@ -239,30 +240,43 @@ class NodeWorkerService(BaseRpcService):
         )
         return latency.model_dump()
 
+    async def _test_outbounds(self, data: dict) -> dict:
+        node_id = data.get("node_id")
+        request = data.get("request")
+        if not node_id or request is None:
+            raise RuntimeError("node_id and request are required")
+
+        response = await self._node_operator.test_outbounds(node_id, NodeOutboundTestRequest.model_validate(request))
+        return response.model_dump()
+
     async def _get_user_online_stats_by_node(self, data: dict) -> dict:
         node_id = data.get("node_id")
         user_id = data.get("user_id")
         if not node_id or not user_id:
             raise RuntimeError("node_id and user_id are required")
-        async with GetDB() as db:
-            return await self._node_operator.get_user_online_stats_by_node(db, node_id, user_id)
+        return await self._node_operator.get_user_online_stats_by_node(node_id, user_id)
 
     async def _get_user_ip_list_by_node(self, data: dict) -> dict:
         node_id = data.get("node_id")
         user_id = data.get("user_id")
         if not node_id or not user_id:
             raise RuntimeError("node_id and user_id are required")
-        async with GetDB() as db:
-            user_ips = await self._node_operator.get_user_ip_list_by_node(db, node_id, user_id)
+        user_ips = await self._node_operator.get_user_ip_list_by_node(node_id, user_id)
         return user_ips.model_dump()
 
     async def _get_user_ip_list_all_nodes(self, data: dict) -> dict:
         user_id = data.get("user_id")
         if not user_id:
             raise RuntimeError("user_id is required")
-        async with GetDB() as db:
-            user_ips = await self._node_operator.get_user_ip_list_all_nodes(db, user_id)
+        user_ips = await self._node_operator.get_user_ip_list_all_nodes(user_id)
         return user_ips.model_dump()
+
+    async def _hard_reset_node(self, data: dict) -> dict:
+        node_id = data.get("node_id")
+        if not node_id:
+            raise RuntimeError("node_id is required")
+        async with GetDB() as db:
+            return await self._node_operator.hard_reset_node(db, node_id)
 
     async def _update_node_api(self, data: dict) -> dict:
         node_id = data.get("node_id")

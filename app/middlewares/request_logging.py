@@ -4,7 +4,7 @@ from time import perf_counter
 from h11 import LocalProtocolError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.utils.performance import request_phases, start_request_phases
+from app.utils.performance import record_http_duration, request_phases, start_request_phases
 
 
 class RequestProcessTimeLoggingMiddleware:
@@ -46,6 +46,8 @@ class RequestProcessTimeLoggingMiddleware:
                 raise
         finally:
             process_time_ms = (perf_counter() - start_time) * 1000
+            route = getattr(scope.get("route"), "path", "unmatched")
+            record_http_duration(route, status_code, process_time_ms)
             path = scope.get("path", "")
             query_bytes = scope.get("query_string", b"")
             if query_bytes:

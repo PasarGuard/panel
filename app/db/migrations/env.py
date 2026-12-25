@@ -11,13 +11,15 @@ from alembic import context
 
 from app.db.base import Base
 from app.db.compiles_types import SqliteCompatibleBigInteger, WebAuthnBinary, WebAuthnChallenge, WebAuthnCredentialId
+from app.db.migrations.user_search import restore_sqlite_search
 from config import database_settings
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", database_settings.url)
+    # Alembic's config treats "%" as interpolation; a URL-encoded password such as "p%40ss" must be escaped.
+    config.set_main_option("sqlalchemy.url", database_settings.url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -81,6 +83,20 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     return None
 
 
+def _include_object(obj, name, type_, reflected, compare_to):
+    # Optional dialect-specific indexes and FTS5 shadow tables are managed by
+    # the search migration. They have no portable ORM metadata equivalent.
+    if reflected and compare_to is None:
+        if type_ == "table" and name in {
+            "users_search_fts", "users_search_fts_config", "users_search_fts_data",
+            "users_search_fts_idx", "users_search_fts_docsize",
+        }:
+            return False
+        if type_ == "index" and name in {"ix_users_username_trgm", "ix_users_note_trgm", "ix_users_lower_username"}:
+            return False
+    return True
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -110,6 +126,8 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     context.configure(
         connection=connection,
+        include_object=_include_object,
+        on_version_apply=restore_sqlite_search,
         target_metadata=target_metadata,
         render_as_batch=True,
         compare_type=_compare_type,
