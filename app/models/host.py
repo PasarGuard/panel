@@ -2,13 +2,14 @@ from copy import deepcopy
 from enum import Enum
 from ipaddress import ip_address, ip_network
 from string import Formatter
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     field_serializer,
     field_validator,
@@ -17,7 +18,7 @@ from pydantic import (
 )
 
 from app.db.models import ProxyHostALPN, ProxyHostFingerprint, ProxyHostSecurity, UserStatus
-from app.utils.helpers import MAX_FORMAT_SPEC_NUMBER, has_markup_unsafe_chars, has_oversized_format_spec
+from app.utils.helpers import MAX_FORMAT_SPEC_NUMBER, has_oversized_format_spec
 
 from .validators import ListValidator, StringArrayValidator
 
@@ -69,15 +70,6 @@ class ECHSettings(BaseModel):
     sing_box: ClientECHSettings | None = Field(default=None)
 
 
-class XrayFragmentSettings(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    packets: str = Field(pattern=r"^(:?tlshello|[\d-]{1,16})$")
-    length: str = Field(pattern=r"^[\d-]{1,16}$")
-    interval: str = Field(pattern=r"^[\d-]{1,16}$", validation_alias=AliasChoices("interval", "delay"))
-    max_split: str | None = Field(default=None, alias="maxSplit")
-
-
 class SingBoxFragmentSettings(BaseModel):
     fragment: bool = Field(default=False)
     fragment_fallback_delay: str = Field("", pattern=r"^$|^\d+ms$")
@@ -85,22 +77,7 @@ class SingBoxFragmentSettings(BaseModel):
 
 
 class FragmentSettings(BaseModel):
-    xray: XrayFragmentSettings | None = Field(default=None)
     sing_box: SingBoxFragmentSettings | None = Field(default=None)
-
-
-class XrayNoiseSettings(BaseModel):
-    type: str = Field(pattern=r"^$|^(:?rand|str|base64|hex)$")
-    packet: str | list[int] | None = Field(default=None)
-    delay: str | int | None = Field(default=None)
-    apply_to: str = Field(default="ip", pattern=r"ip|ipv4|ipv6")
-    rand: int | str | None = Field(default=None)
-
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-
-class NoiseSettings(BaseModel):
-    xray: list[XrayNoiseSettings] | None = Field(default=None)
 
 
 class FinalMaskBaseModel(BaseModel):
@@ -142,6 +119,7 @@ class FinalMaskTcpType(str, Enum):
     fragment = "fragment"
     sudoku = "sudoku"
     xmc = "xmc"
+    proxy_protocol = "proxy-protocol"
 
 
 class FinalMaskUdpType(str, Enum):
@@ -151,6 +129,7 @@ class FinalMaskUdpType(str, Enum):
     salamander = "salamander"
     sudoku = "sudoku"
     xdns = "xdns"
+    turn = "turn"
     xicmp = "xicmp"
     realm = "realm"
     udphop = "udphop"
@@ -295,7 +274,80 @@ class FinalMaskXmcProfile(FinalMaskBaseModel):
     textures_signature: str = Field(alias="texturesSignature")
 
 
+class FinalMaskProxyProtocolSettings(FinalMaskBaseModel):
+    version: Literal[1, 2] = 2
+
+
+class FinalMaskTurnServer(FinalMaskBaseModel):
+    server: str = Field(min_length=1)
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+    @field_validator("server")
+    @classmethod
+    def validate_turn_address(cls, value: str):
+        from urllib.parse import parse_qs, urlsplit
+
+        address, _, query = value.strip().partition("?")
+        if address.lower().startswith("turn:"):
+            address = address[5:].removeprefix("//")
+        if (
+            not address
+            or "/" in address
+            or "@" in address
+            or any(t.lower() != "udp" for t in parse_qs(query, keep_blank_values=True).get("transport", []))
+        ):
+            raise ValueError("Expected a UDP TURN server address")
+        try:
+            ip_address(address)
+        except ValueError:
+            parsed = urlsplit("//" + address)
+            if not parsed.hostname or parsed.port == 0:
+                raise ValueError("Invalid TURN host or port")
+        return value
+
+
+class FinalMaskTurnSettings(FinalMaskBaseModel):
+    servers: list[FinalMaskTurnServer] = Field(min_length=1)
+    timeout: int | None = None
+    lifetime: int | None = None
+    idle: int | None = None
+    no_channel_bind: bool | None = Field(None, alias="noChannelBind")
+
+
+class FinalMaskXmcPadding(FinalMaskBaseModel):
+    direction: Literal["c2s", "s2c"]
+    length: str = Field(pattern=r"^\d+(-\d+)?$")
+    delay: str | None = Field(None, pattern=r"^\d+(-\d+)?$")
+
+
+class FinalMaskYggdrasil(FinalMaskBaseModel):
+    api: str = Field(pattern=r"^https?://[^/?#\s]+(/[^?#\s]*)?$")
+    username: str | None = None
+    password: str | None = None
+    player: str | None = None
+
+    @model_validator(mode="after")
+    def check_credentials(self):
+        if bool(self.username) != bool(self.password):
+            raise ValueError("Yggdrasil requires username and password together")
+        return self
+
+
 class FinalMaskXmcSettings(FinalMaskBaseModel):
+    paddings: list[FinalMaskXmcPadding] | None = None
+    no_padding: bool | None = Field(None, alias="noPadding")
+    protocol_version: int | None = Field(None, alias="protocolVersion", ge=0)
+    data_channel: str | None = Field(None, alias="dataChannel")
+    padding_channel: str | None = Field(None, alias="paddingChannel")
+    yggdrasil: FinalMaskYggdrasil | None = None
+
+    @model_validator(mode="after")
+    def check_padding(self):
+        if self.no_padding and self.paddings:
+            raise ValueError("noPadding conflicts with a nonempty XMC padding schedule")
+        return self
+
     hostname: str | None = Field(default=None)
     password: str | None = Field(default=None)
     profiles: list[FinalMaskXmcProfile] | None = Field(default=None)
@@ -307,6 +359,15 @@ class FinalMaskDomainSettings(FinalMaskBaseModel):
 
 
 class FinalMaskXdnsDomain(FinalMaskBaseModel):
+    alphabet: str | None = None
+
+    @field_validator("alphabet")
+    @classmethod
+    def validate_alphabet(cls, value: str | None):
+        if value and (len(value) != 32 or not value.isascii() or not value.isalnum() or len(set(value.lower())) != 32):
+            raise ValueError("XDNS alphabet must contain 32 unique case-insensitive ASCII letters or digits")
+        return value
+
     names: list[str] = Field(default_factory=list)
     len_limit: int | None = Field(default=None, alias="lenLimit")
     label_limit: int | None = Field(default=None, alias="labelLimit")
@@ -487,14 +548,16 @@ class FinalMaskQuicParams(FinalMaskBaseModel):
 
 
 FinalMaskTcpSettings = (
-    FinalMaskTcpHeaderCustomSettings
+    FinalMaskProxyProtocolSettings
+    | FinalMaskTcpHeaderCustomSettings
     | FinalMaskFragmentSettings
     | FinalMaskSudokuSettings
     | FinalMaskXmcSettings
     | dict[str, Any]
 )
 FinalMaskUdpSettings = (
-    FinalMaskUdpHeaderCustomSettings
+    FinalMaskTurnSettings
+    | FinalMaskUdpHeaderCustomSettings
     | FinalMaskPasswordSettings
     | FinalMaskSudokuSettings
     | FinalMaskDomainSettings
@@ -510,6 +573,7 @@ FinalMaskUdpSettings = (
 
 
 FINAL_MASK_TCP_SETTINGS_MODELS = {
+    FinalMaskTcpType.proxy_protocol: FinalMaskProxyProtocolSettings,
     FinalMaskTcpType.header_custom: FinalMaskTcpHeaderCustomSettings,
     FinalMaskTcpType.fragment: FinalMaskFragmentSettings,
     FinalMaskTcpType.sudoku: FinalMaskSudokuSettings,
@@ -517,6 +581,7 @@ FINAL_MASK_TCP_SETTINGS_MODELS = {
 }
 
 FINAL_MASK_UDP_SETTINGS_MODELS = {
+    FinalMaskUdpType.turn: FinalMaskTurnSettings,
     FinalMaskUdpType.header_custom: FinalMaskUdpHeaderCustomSettings,
     FinalMaskUdpType.mkcp_legacy: FinalMaskMkcpLegacySettings,
     FinalMaskUdpType.header_dns: FinalMaskDomainSettings,
@@ -592,9 +657,14 @@ class FinalMask(FinalMaskBaseModel):
 
     @model_validator(mode="after")
     def validate_udphop_layer(self):
-        """Xray applies UDP layers last to first and allows one dialing layer (udphop or xicmp), applied first."""
+        """Xray applies UDP layers last to first and allows one dialing layer."""
         layers = self.udp or []
         types = [layer.type for layer in layers]
+        if FinalMaskUdpType.turn in types:
+            if types[-1] != "turn" or types.count("turn") != 1 or {"xicmp", "udphop"}.intersection(types):
+                raise ValueError("TURN must be the only dialing layer and the last UDP layer")
+            if not getattr(layers[-1].settings, "servers", None):
+                raise ValueError("TURN requires at least one server")
         if FinalMaskUdpType.udphop not in types:
             return self
         if FinalMaskUdpType.xicmp in types:
@@ -798,6 +868,11 @@ class ClashMuxSettings(SingBoxMuxSettings):
 
 
 class XrayMuxSettings(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    max_inner_conns: int | None = Field(None, alias="maxInnerConns", ge=0, le=32767)
+    xudp_max_inner_conns: int | None = Field(None, alias="xudpMaxInnerConns", ge=0, le=32767)
+    max_reuse_times: int | None = Field(None, alias="maxReuseTimes", ge=0, le=2147483647)
+    xudp_max_reuse_times: int | None = Field(None, alias="xudpMaxReuseTimes", ge=0, le=2147483647)
     enabled: bool = Field(default=False)
     concurrency: int | None = Field(default=None)
     xudp_concurrency: int | None = Field(None, serialization_alias="xudpConcurrency")
@@ -815,6 +890,13 @@ class MasqueHostSettings(BaseModel):
     xmux: XMuxSettings | None = Field(default=None)
 
 
+MtprotoLinkType = Literal["auto", "tls", "secure", "classic", "web"]
+
+
+class MtprotoHostSettings(BaseModel):
+    link_type: MtprotoLinkType = "auto"
+
+
 class XDriveHostSettings(BaseModel):
     xmux: XMuxSettings | None = Field(default=None)
 
@@ -826,6 +908,7 @@ class TransportSettings(BaseModel):
     tcp_settings: TcpSettings | None = Field(default=None)
     websocket_settings: WebSocketSettings | None = Field(default=None)
     masque_settings: MasqueHostSettings | None = Field(default=None)
+    mtproto_settings: MtprotoHostSettings | None = Field(default=None)
     xdrive_settings: XDriveHostSettings | None = Field(default=None)
 
 
@@ -860,13 +943,16 @@ def validate_format_variables(value: str, allow_quoting: bool = True) -> str:
     return value
 
 
+WIREGUARD_MAX_KEEPALIVE_SECONDS = 65535
+
+
 class WireGuardHostOverrides(BaseModel):
     """Optional per-host values merged into WireGuard subscription output."""
 
     allowed_ips: list[str] | None = None
     mtu: int | None = Field(default=None, ge=576, le=9000)
     reserved: str | None = Field(default=None, max_length=64)
-    keepalive_seconds: int | None = Field(default=None, ge=0, le=86400)
+    keepalive_seconds: int | None = Field(default=None, ge=0, le=WIREGUARD_MAX_KEEPALIVE_SECONDS)
     dns: list[str] | None = Field(default=None)
 
     @field_validator("reserved", mode="before")
@@ -889,6 +975,26 @@ class WireGuardHostOverrides(BaseModel):
                 continue
             normalized.append(str(ip_network(cidr.strip(), strict=False)))
         return normalized or None
+
+
+_STORED_KEEPALIVE = TypeAdapter(int)
+
+
+def _clamp_stored_wireguard_keepalive(value):
+    if not isinstance(value, dict):
+        return value
+    try:
+        keepalive = _STORED_KEEPALIVE.validate_python(value.get("keepalive_seconds"))
+    except ValidationError:
+        return value
+    if keepalive > WIREGUARD_MAX_KEEPALIVE_SECONDS:
+        return {**value, "keepalive_seconds": WIREGUARD_MAX_KEEPALIVE_SECONDS}
+    return value
+
+
+StoredWireGuardHostOverrides = Annotated[
+    WireGuardHostOverrides | None, BeforeValidator(_clamp_stored_wireguard_keepalive)
+]
 
 
 class SubscriptionTemplates(BaseModel):
@@ -920,7 +1026,6 @@ class BaseHost(BaseModel):
     transport_settings: TransportSettings | None = Field(default=None)
     mux_settings: MuxSettings | None = Field(default=None)
     fragment_settings: FragmentSettings | None = Field(default=None)
-    noise_settings: NoiseSettings | None = Field(default=None)
     random_user_agent: bool = Field(default=False)
     use_sni_as_host: bool = Field(default=False)
     vless_route: str | None = Field(default=None, pattern=r"^$|^[0-9a-fA-F]{4}$")
@@ -929,7 +1034,7 @@ class BaseHost(BaseModel):
     ech: ECHSettings | None = Field(default=None)
     pinned_peer_cert_sha256: str | None = Field(default=None)
     verify_peer_cert_by_name: set[str] | None = Field(default_factory=set)
-    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+    wireguard_overrides: StoredWireGuardHostOverrides = Field(None)
     subscription_templates: SubscriptionTemplates | None = Field(None)
     final_mask_settings: FinalMask | None = Field(None)
     cipher_suites: str | None = Field(None)
@@ -957,6 +1062,8 @@ class BaseHost(BaseModel):
 
 
 class CreateHost(BaseHost):
+    wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+
     @field_validator("remark", mode="after")
     def validate_remark(cls, v):
         if not v:
@@ -984,6 +1091,11 @@ class CreateHost(BaseHost):
     @field_validator("path", mode="after")
     def validate_path(cls, v):
         return validate_format_variables(v, allow_quoting=False) if v else v
+
+
+class HostPriorityUpdate(BaseModel):
+    id: int
+    priority: int
 
 
 class BulkHostSelection(BaseModel):

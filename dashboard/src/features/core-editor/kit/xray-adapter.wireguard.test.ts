@@ -117,7 +117,7 @@ test('a legacy local DNS profile survives unrelated edits, and the outbound chec
   assert.deepEqual(wireguardOutboundSettingsIssues(settings), [{ field: 'remoteDNS', values: ['"local"'], notList: false }])
   const next = editOutboundSettings(profile, 'WARP', settings)
   assert.deepEqual(byTag(profileToPersistedConfig(next).outbounds, 'WARP').settings, settings)
-  assert.equal(validateProfileForPersist(next).ok, true)
+  assert.equal(validateProfileForPersist(next).ok, false)
 })
 
 test('matching WireGuard outbounds retain raw settings patches without restoring deleted settings or peers', () => {

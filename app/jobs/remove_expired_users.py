@@ -4,6 +4,8 @@ from app import notification, scheduler
 from app.db import GetDB
 from app.db.crud.user import AUTODELETE_MAX_USERS_PER_RUN, autodelete_expired_users
 from app.jobs.dependencies import SYSTEM_ADMIN
+from app.node.sync import remove_users as sync_remove_users
+from app.notification.user_details import UserEventReason
 from app.settings import cleanup_settings
 from app.utils.logger import get_logger
 from config import job_settings, runtime_settings
@@ -21,8 +23,12 @@ async def remove_expired_users():
             default_autodelete_days=retention.expired_users_retention_days,
         )
 
+        asyncio.create_task(
+            notification.bulk_remove_users(deleted_users, SYSTEM_ADMIN, UserEventReason.expired_autodelete)
+        )
+        # Their status change already removed them from the nodes; this covers a node that missed it.
+        await sync_remove_users(deleted_users)
         for user in deleted_users:
-            asyncio.create_task(notification.remove_user(user=user, by=SYSTEM_ADMIN))
             logger.info(f"User `{user.username}` has been deleted due to expiration.")
 
         if len(deleted_users) == AUTODELETE_MAX_USERS_PER_RUN:

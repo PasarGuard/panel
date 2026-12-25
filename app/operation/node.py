@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial
 from typing import ClassVar
 
 from fastapi import HTTPException
@@ -11,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import notification
 from app.core.manager import core_manager
+from app.core.xray import XRayConfig
 from app.db import AsyncSession, GetDB
 from app.db.crud.node import (
     bulk_reset_node_usage,
@@ -30,7 +33,7 @@ from app.db.crud.node import (
     reset_node_usage,
     update_node_status,
 )
-from app.db.crud.user import get_user_by_id, get_user_count_metric_stats
+from app.db.crud.user import get_user_count_metric_stats
 from app.db.models import Node, NodeStatus
 from app.models.admin import AdminDetails
 from app.models.core import CoreType
@@ -60,6 +63,8 @@ from app.models.node import (
 from app.models.stats import (
     USAGE_RECORD_GRANULARITY,
     NodeOutboundsLatencyResponse,
+    NodeOutboundTestRequest,
+    NodeOutboundTestResponse,
     NodeOutboundUsageStatsList,
     NodeRealtimeStats,
     NodeStatsList,
@@ -71,16 +76,42 @@ from app.models.stats import (
 from app.nats import needs_shared_bridge_memory
 from app.nats.leader import needs_job_leader
 from app.nats.node_rpc import node_nats_client
-from app.node import UserSyncPreemptedError, core_users, node_manager
-from app.node.bridge import FullSyncConflictError
+from app.node import UserSyncPreemptedError, node_manager
+from app.node.bridge import FullSyncConflictError, require_inbound_shadowsocks_support
 from app.node.heartbeat import heartbeat_interval, keep_alive_too_short, shortest_safe_keep_alive
 from app.node.manager_sync import publish_node_sync
 from app.node.nats_memory import clear_bridge_memory_for_node
+from app.node.user import NodeUserRows, core_users_from_rows, read_node_users
 from app.operation import BaseOperation, OperatorType
+from app.operation.permissions import PermissionDenied, enforce_permission
 from app.utils.logger import get_logger
+from app.utils.pending_reads import PendingReads
+from app.utils.performance import phase
 from config import runtime_settings
 
 MAX_MESSAGE_LENGTH = 128
+
+
+def _can_view_node_secrets(admin: AdminDetails | None) -> bool:
+    """The node api_key is a credential: only node managers may read it."""
+    if admin is None:
+        return False
+    if admin.is_owner:
+        return True
+    for action in ("create", "update"):
+        try:
+            enforce_permission(admin, "nodes", action)
+        except PermissionDenied:
+            continue
+        return True
+    return False
+
+
+def _hide_node_secrets(node: NodeResponse) -> NodeResponse:
+    node.api_key = None
+    return node
+
+
 # Cap parallel start/attach so ~100 nodes don't stampede NATS lifecycle KV.
 CONNECT_CONCURRENCY = 10
 NODE_RESTART_FIELDS = frozenset({"core_config_id", "keep_alive"})
@@ -91,19 +122,98 @@ type CoreUsers = list | Callable[[], Awaitable[list]]
 logger = get_logger("node-operation")
 
 
+class SharedNodeUserReads:
+    """One read of the users for all nodes and cores that start together."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._calls = 0
+        self._read_at = 0
+        self._rows: NodeUserRows | None = None
+        self._by_core: dict[int, list] = {}
+
+    def _changes(self) -> int:
+        """Grows with every user change sent to nodes. Other processes' changes are not visible here, so when
+        several share the nodes, every call counts as one."""
+        if needs_shared_bridge_memory():
+            self._calls += 1
+            return self._calls
+        return node_manager.user_changes
+
+    async def core_users(self, core_id: int, core) -> list:
+        """The users of ``core``. Call it inside the node's full-sync fence.
+
+        Start replaces the node's users, so it would undo a change that is newer than the read and already reached
+        the node. A read is therefore shared only while no change was sent after it began. Later changes wait for
+        the fence and are applied after Start.
+        """
+        changes = self._changes()
+        async with self._lock:
+            if self._rows is None or self._read_at < changes:
+                self._rows = None
+                self._by_core.clear()
+                read_at = self._changes()
+                # A new session: on MySQL a transaction that is already open keeps showing the old users.
+                async with GetDB() as db:
+                    self._rows = await read_node_users(db)
+                self._read_at = read_at
+            if core_id not in self._by_core:
+                self._by_core[core_id] = core_users_from_rows(self._rows, core.inbounds, core.protocols)
+            return self._by_core[core_id]
+
+
 # Maintenance RPCs (split roles) wait for the node worker, which waits for node-serviced's pg-node command
 # (5 minute deadline; the bridge itself allows 330 s). The default node RPC timeout (30 s) is far too short.
 _MAINTENANCE_RPC_TIMEOUT = 340.0
+
+# The bridge gives a node 20 s on top of the test timeout, so the node worker answers within that.
+_OUTBOUND_TEST_RPC_MARGIN = 25.0
+
+
+# The node gives telemt up to 90 s to start and keeps starting after the panel's call times out.
+MTPROTO_START_TIMEOUT = 100
+MTPROTO_UNSUPPORTED_NODE_MESSAGE = (
+    'This node does not support MTProto cores (it answered "invalid backend type"). Update your node.'
+)
+MTPROTO_SYNC_PENDING_MESSAGE = "The node is still applying the users and finishes on its own. Check again in a minute."
+_MTPROTO_RETRY_LATER_MARKERS = ("the users are still being applied", "context deadline exceeded")
+
+_BACKEND_TYPES: dict[CoreType, int] = {
+    CoreType.xray: service.BackendType.XRAY,
+    CoreType.wg: service.BackendType.WIREGUARD,
+    CoreType.mtproto: service.BackendType.MTPROTO,
+}
+
+
+def backend_type_for_core(core_type: CoreType | None) -> int | None:
+    """The node backend that runs ``core_type``: ``None`` means Xray, and ``None`` is returned for unknown types."""
+    return _BACKEND_TYPES.get(core_type or CoreType.xray)
+
+
+def is_mtproto_retry_later_error(error: NodeAPIError) -> bool:
+    """Whether an MTProto node error means "still applying, check later" rather than a node failure.
+
+    A client-side timeout is code -1: "Request timed out" over gRPC, "Timeout error: ..." over REST.
+    """
+    detail = error.detail or ""
+    if error.code == -1 and (detail == "Request timed out" or detail.startswith("Timeout error")):
+        return True
+    detail = detail.lower()
+    return error.code in (503, 504) or any(marker in detail for marker in _MTPROTO_RETRY_LATER_MARKERS)
 
 
 class NodeOperation(BaseOperation):
     # Local Start RPCs in progress on this process. Health checks must not fire a
     # second Start just because pg-node still returns "core is not started yet".
     _in_flight_connects: ClassVar[set[int]] = set()
+    # Node id to consecutive MTProto Start timeouts. The first one is retried on the
+    # next check instead of failing the node, since the node keeps starting telemt.
+    _mtproto_start_timeouts: ClassVar[dict[int, int]] = {}
 
     def __init__(self, operator_type: OperatorType):
         """Select local or remote node-operation handlers for this process role."""
         super().__init__(operator_type)
+        self._node_stats_reads = PendingReads[NodeRealtimeStats]()
         if runtime_settings.role.runs_node:
             sync = needs_shared_bridge_memory()
             self._update_node_impl = self._update_node_sync if sync else self._update_node_local
@@ -118,9 +228,11 @@ class NodeOperation(BaseOperation):
             self._get_node_stats_impl = self._get_node_system_stats_local
             self._get_nodes_stats_impl = self._get_nodes_system_stats_local
             self._get_outbounds_latency_impl = self._get_outbounds_latency_local
+            self._test_outbounds_impl = self._test_outbounds_local
             self._get_user_online_stats_impl = self._get_user_online_stats_local
             self._get_user_ip_list_impl = self._get_user_ip_list_local
             self._get_user_ip_list_all_impl = self._get_user_ip_list_all_local
+            self._hard_reset_node_impl = self._hard_reset_node_local
             self._update_node_api_impl = self._update_node_api_local
             self._update_core_impl = self._update_core_local
             self._update_geofiles_impl = self._update_geofiles_local
@@ -136,9 +248,11 @@ class NodeOperation(BaseOperation):
             self._get_node_stats_impl = self._get_node_system_stats_remote
             self._get_nodes_stats_impl = self._get_nodes_system_stats_remote
             self._get_outbounds_latency_impl = self._get_outbounds_latency_remote
+            self._test_outbounds_impl = self._test_outbounds_remote
             self._get_user_online_stats_impl = self._get_user_online_stats_remote
             self._get_user_ip_list_impl = self._get_user_ip_list_remote
             self._get_user_ip_list_all_impl = self._get_user_ip_list_all_remote
+            self._hard_reset_node_impl = self._hard_reset_node_remote
             self._update_node_api_impl = self._update_node_api_remote
             self._update_core_impl = self._update_core_remote
             self._update_geofiles_impl = self._update_geofiles_remote
@@ -155,6 +269,7 @@ class NodeOperation(BaseOperation):
         self,
         db: AsyncSession,
         query: NodeListQuery,
+        admin: AdminDetails | None = None,
     ) -> NodesResponse:
         db_nodes, count = await get_nodes(
             db=db,
@@ -163,7 +278,18 @@ class NodeOperation(BaseOperation):
             load_lifetime_usage=True,
         )
         node_responses = [NodeResponse.model_validate(node) for node in db_nodes]
+        if not _can_view_node_secrets(admin):
+            for node in node_responses:
+                _hide_node_secrets(node)
         return NodesResponse(nodes=node_responses, total=count)
+
+    async def get_node_response(
+        self, db: AsyncSession, node_id: int, admin: AdminDetails | None = None
+    ) -> NodeResponse:
+        """Single-node read response with the node credential hidden from read-only roles."""
+        db_node = await self.get_validated_node(db=db, node_id=node_id)
+        response = NodeResponse.model_validate(db_node)
+        return response if _can_view_node_secrets(admin) else _hide_node_secrets(response)
 
     async def get_nodes_simple(
         self,
@@ -261,41 +387,20 @@ class NodeOperation(BaseOperation):
 
     @staticmethod
     async def _get_core_users_map(
-        db: AsyncSession, core_ids: set[int], *, lazy: bool = False
+        core_ids: set[int],
     ) -> tuple[dict[int, object | None], dict[int, CoreUsers]]:
+        """Resolve each core and a loader for its users, which nodes call only when they need a Start or a full sync."""
         if not core_ids:
             return {}, {}
 
         resolved_cores = await core_manager.get_cores(core_ids | {1})
         default_core = resolved_cores.get(1)
-        cores_by_id: dict[int, object | None] = {}
-        users_by_core: dict[int, CoreUsers] = {}
-        loaded_users: dict[int, list] = {}
-        load_lock = asyncio.Lock()
-
-        def user_loader(core_id, core):
-            async def load():
-                # Bulk connects share one session. Serialize first reads and reuse
-                # the same snapshot for nodes that actually need a Start RPC.
-                async with load_lock:
-                    if core_id not in loaded_users:
-                        loaded_users[core_id] = await core_users(
-                            db=db, inbound_tags=core.inbounds, allowed_protocols=core.protocols
-                        )
-                    return loaded_users[core_id]
-
-            return load
-
-        for core_id in core_ids:
-            core = resolved_cores.get(core_id) or default_core
-            cores_by_id[core_id] = core
-            if core is None:
-                users_by_core[core_id] = []
-                continue
-
-            load = user_loader(core_id, core)
-            users_by_core[core_id] = load if lazy else await load()
-
+        cores_by_id = {core_id: resolved_cores.get(core_id) or default_core for core_id in core_ids}
+        reads = SharedNodeUserReads()
+        users_by_core: dict[int, CoreUsers] = {
+            core_id: [] if core is None else partial(reads.core_users, core_id, core)
+            for core_id, core in cores_by_id.items()
+        }
         return cores_by_id, users_by_core
 
     @staticmethod
@@ -303,6 +408,12 @@ class NodeOperation(BaseOperation):
         if needs_shared_bridge_memory():
             pg_node._work_available.set()
             await pg_node._ensure_sync_worker_running()
+
+    @staticmethod
+    def _drop_mtproto_start_timeouts(node_id: object) -> None:
+        """Forget a node's MTProto Start timeouts; bridge nodes carry the panel id as a string."""
+        with contextlib.suppress(TypeError, ValueError):
+            NodeOperation._mtproto_start_timeouts.pop(int(node_id), None)
 
     @staticmethod
     async def _attach_if_running(pg_node: PasarGuardNode, node_name: str):
@@ -333,6 +444,8 @@ class NodeOperation(BaseOperation):
             await NodeOperation._resume_shared_sync(pg_node)
             if state is not None:
                 await pg_node.update_observed_lifecycle(LifecycleStatus.HEALTHY, expected_epoch=state.epoch)
+            # The health checker attaches a late-started core directly, so connect_node never sees it.
+            NodeOperation._drop_mtproto_start_timeouts(getattr(pg_node, "node_id", None))
             logger.debug(
                 f'Attached to already-running "{node_name}" node v{info.node_version}, core v{info.core_version}'
             )
@@ -367,6 +480,10 @@ class NodeOperation(BaseOperation):
                     # Skip; the next retry cycle will check again once it's done.
                     return
 
+        if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+            info = await pg_node.info()
+            require_inbound_shadowsocks_support(info.node_version if info else "")
+
         # Healthy attachments and in-flight starts do not need a user snapshot.
         # Resolve it only when the remote backend really needs to be started,
         # inside the node's full-sync fence: Start replaces the core's user set
@@ -391,6 +508,8 @@ class NodeOperation(BaseOperation):
             }
             if core.type == CoreType.xray:
                 start_kwargs["exclude_inbounds"] = core.exclude_inbound_tags
+            elif core.type == CoreType.mtproto:
+                start_kwargs["timeout"] = max(getattr(db_node, "default_timeout", 0) or 0, MTPROTO_START_TIMEOUT)
 
             if force_start and stop_first:
                 try:
@@ -474,9 +593,15 @@ class NodeOperation(BaseOperation):
             return None
 
         old_status = db_node.status
+        # A first MTProto Start timeout is seen only by the next attempt, so every other outcome
+        # drops it. An admin restart or core apply (force_start) starts a fresh sequence.
+        mtproto_start_timeouts = 0 if force_start else NodeOperation._mtproto_start_timeouts.get(db_node.id, 0)
+        NodeOperation._mtproto_start_timeouts.pop(db_node.id, None)
         if not force_start:
             try:
                 if await pg_node.get_health() == Health.HEALTHY:
+                    if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+                        require_inbound_shadowsocks_support(await pg_node.node_version())
                     if old_status == NodeStatus.connected:
                         return None
                     node_version, core_version = await pg_node.get_versions()
@@ -491,7 +616,19 @@ class NodeOperation(BaseOperation):
             except Exception:
                 pass
 
-        type = service.BackendType.WIREGUARD if core.type == CoreType.wg else service.BackendType.XRAY
+        type = backend_type_for_core(core.type)
+        if type is None:
+            message = f'core type "{getattr(core.type, "value", core.type)}" is not supported by nodes'
+            logger.error(f"Failed to connect node {db_node.name} with id {db_node.id}, Error: {message}")
+            return {
+                "node_id": db_node.id,
+                "status": NodeStatus.error,
+                "message": message,
+                "xray_version": "",
+                "node_version": "",
+                "old_status": old_status,
+            }
+        is_mtproto = core.type == CoreType.mtproto
         NodeOperation._in_flight_connects.add(db_node.id)
 
         try:
@@ -554,8 +691,18 @@ class NodeOperation(BaseOperation):
                         "node_version": attached.node_version,
                         "old_status": old_status,
                     }
+                if is_mtproto and mtproto_start_timeouts == 0:
+                    # The node holds its lock while telemt starts, so the probe above times out too.
+                    NodeOperation._mtproto_start_timeouts[db_node.id] = 1
+                    logger.warning(
+                        f'"{db_node.name}" MTProto node is still starting after the Start timeout; '
+                        "retrying on the next check"
+                    )
+                    return None
 
             detail = e.detail[:1020] + "..." if len(e.detail) > 1024 else e.detail
+            if is_mtproto and "invalid backend type" in e.detail.lower():
+                detail = MTPROTO_UNSUPPORTED_NODE_MESSAGE
 
             logger.error(f"Failed to connect node {db_node.name} with id {db_node.id}, Error: {detail}")
 
@@ -617,7 +764,7 @@ class NodeOperation(BaseOperation):
         if modified_node.core_config_id is not None:
             await self.get_validated_core_config(db, modified_node.core_config_id)
 
-        updates = modified_node.model_dump(exclude_none=True)
+        updates = modified_node.model_dump(exclude_none=True, exclude_unset=True)
         current = {field: getattr(db_node, field) for field in NODE_RESTART_FIELDS}
         # A node without a core runs the default core; sending it is not a core change.
         current["core_config_id"] = current["core_config_id"] or 1
@@ -695,7 +842,7 @@ class NodeOperation(BaseOperation):
 
     async def connect_nodes_bulk(
         self,
-        db: AsyncSession,
+        db: AsyncSession | None,
         nodes: list[Node],
         *,
         force_start: bool = False,
@@ -779,7 +926,9 @@ class NodeOperation(BaseOperation):
         start, end = await self.validate_dates(
             query.start, query.end, True, period=query.period, granularity=USAGE_RECORD_GRANULARITY
         )
-        return await get_nodes_outbound_usage(db, start, end, period=query.period, node_id=query.node_id)
+        return await get_nodes_outbound_usage(
+            db, start, end, period=query.period, node_id=query.node_id, group_by_node=query.group_by_node
+        )
 
     async def get_user_count_metric(
         self,
@@ -817,7 +966,8 @@ class NodeOperation(BaseOperation):
         return await get_node_stats(db, node_id, start, end, period=query.period)
 
     async def get_node_system_stats(self, node_id: int) -> NodeRealtimeStats:
-        return await self._get_node_stats_impl(node_id)
+        with phase("node.realtime"):
+            return await self._node_stats_reads.run(node_id, lambda: self._get_node_stats_impl(node_id))
 
     async def get_nodes_system_stats(self) -> dict[int, NodeRealtimeStats | None]:
         return await self._get_nodes_stats_impl()
@@ -827,6 +977,9 @@ class NodeOperation(BaseOperation):
     ) -> NodeOutboundsLatencyResponse:
         return await self._get_outbounds_latency_impl(node_id, name, timeout)
 
+    async def test_outbounds(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
+        return await self._test_outbounds_impl(node_id, request)
+
     async def _get_node_stats_safe(self, node_id: int) -> NodeRealtimeStats | None:
         """Wrapper method that returns None instead of raising exceptions"""
         try:
@@ -835,14 +988,14 @@ class NodeOperation(BaseOperation):
             logger.error(f"Error getting system stats for node {node_id}: {e}")
             return None
 
-    async def get_user_online_stats_by_node(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
-        return await self._get_user_online_stats_impl(db, node_id, user_id)
+    async def get_user_online_stats_by_node(self, node_id: int, user_id: int) -> dict[int, int]:
+        return await self._get_user_online_stats_impl(node_id, user_id)
 
-    async def get_user_ip_list_by_node(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
-        return await self._get_user_ip_list_impl(db, node_id, user_id)
+    async def get_user_ip_list_by_node(self, node_id: int, user_id: int) -> UserIPList:
+        return await self._get_user_ip_list_impl(node_id, user_id)
 
-    async def get_user_ip_list_all_nodes(self, db: AsyncSession, user_id: int) -> UserIPListAll:
-        return await self._get_user_ip_list_all_impl(db, user_id)
+    async def get_user_ip_list_all_nodes(self, user_id: int) -> UserIPListAll:
+        return await self._get_user_ip_list_all_impl(user_id)
 
     async def _get_node_user_ip_list_safe(self, node_id: int, email: str) -> dict[str, int] | None:
         """Wrapper method that returns None instead of raising exceptions"""
@@ -874,6 +1027,10 @@ class NodeOperation(BaseOperation):
         except Exception as e:
             await self.raise_error(code=400, message=f"Deletion failed due to server error: {e!s}")
 
+    async def hard_reset_node(self, db: AsyncSession, node_id: int) -> dict:
+        await self.get_validated_node(db, node_id, load_usage_logs=False)
+        return await self._hard_reset_node_impl(db, node_id)
+
     async def update_node(self, db: AsyncSession, node_id: int) -> dict:
         await self.get_validated_node(db, node_id, load_usage_logs=False)
         return await self._update_node_api_impl(db, node_id)
@@ -899,6 +1056,7 @@ class NodeOperation(BaseOperation):
     async def _remove_node_local(self, node_id: int) -> None:
         await node_manager.remove_node(node_id)
         await clear_bridge_memory_for_node(node_id)
+        NodeOperation._drop_mtproto_start_timeouts(node_id)
 
     async def _remove_node_sync(self, node_id: int) -> None:
         await self._remove_node_local(node_id)
@@ -907,15 +1065,31 @@ class NodeOperation(BaseOperation):
     async def _remove_node_remote(self, node_id: int) -> None:
         await node_nats_client.publish("remove_node", {"node_id": node_id})
 
+    @staticmethod
+    async def _release_read_session(db: AsyncSession | None) -> None:
+        """Return a read-only session's connection to the pool before long-running node I/O.
+
+        Precondition: the caller must have committed any prior writes (or executed reads only).
+        SQLAlchemy does not expose a flag for flushed or Core DML, so this helper skips closing
+        only when ORM-tracked pending changes exist and must only be called at commit-clean points.
+        """
+        if db is None or not hasattr(db, "in_transaction") or not db.in_transaction():
+            return
+        if getattr(db, "new", None) or getattr(db, "dirty", None) or getattr(db, "deleted", None):
+            return
+        await db.close()
+
     async def _connect_nodes_bulk_local(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         if not nodes:
             return
 
+        node_names = {node.id: node.name for node in nodes if node is not None}
         core_ids = {node.core_config_id or 1 for node in nodes}
-        cores_by_id, users_by_core = await self._get_core_users_map(db, core_ids, lazy=True)
+        cores_by_id, users_by_core = await self._get_core_users_map(core_ids)
         sem = asyncio.Semaphore(CONNECT_CONCURRENCY)
+        status_write_lock = asyncio.Lock()
 
         async def connect_single(node: Node) -> dict | None:
             if node is None or node.status in (NodeStatus.disabled, NodeStatus.limited):
@@ -943,48 +1117,69 @@ class NodeOperation(BaseOperation):
                     stop_first=stop_first,
                 )
 
-        results = await asyncio.gather(*[connect_single(node) for node in nodes])
+        async def connect_group(group: list[Node]) -> None:
+            results = await asyncio.gather(*[connect_single(node) for node in group])
 
-        # Filter out None results
-        valid_results = [r for r in results if r is not None]
+            # Filter out None results
+            valid_results = [r for r in results if r is not None]
+            if not valid_results:
+                return
 
-        nodes_dict = {node.id: node for node in nodes}
+            notifications_to_send = []
+            for result in valid_results:
+                node_name = node_names.get(result["node_id"])
+                if node_name is None:
+                    continue
 
-        notifications_to_send = []
-        for result in valid_results:
-            node = nodes_dict.get(result["node_id"])
-            if not node:
-                continue
+                # Create lightweight notification object
+                node_notif = NodeNotification(
+                    id=result["node_id"],
+                    name=node_name,
+                    xray_version=result.get("xray_version"),
+                    node_version=result.get("node_version"),
+                    message=result.get("message"),
+                )
 
-            # Create lightweight notification object
-            node_notif = NodeNotification(
-                id=result["node_id"],
-                name=node.name,
-                xray_version=result.get("xray_version"),
-                node_version=result.get("node_version"),
-                message=result.get("message"),
-            )
+                notifications_to_send.append(
+                    {
+                        "node": node_notif,
+                        "status": result["status"],
+                        "old_status": result["old_status"],
+                    }
+                )
 
-            notifications_to_send.append(
-                {
-                    "node": node_notif,
-                    "status": result["status"],
-                    "old_status": result["old_status"],
-                }
-            )
+            # Bulk update the group's statuses in ONE query, on its own short-lived session: a retry after a
+            # deadlock rolls back, which would expire ORM instances on a shared caller session. Serializing the
+            # write lock keeps a single bulk connect within one pool connection even when both groups finish together.
+            async with status_write_lock, GetDB() as status_db:
+                replaced_statuses = await bulk_update_node_status(status_db, valid_results)
 
-        # Bulk update all statuses in ONE query
-        await bulk_update_node_status(db, valid_results)
+            # Send notifications only for rows whose status transition actually landed.
+            for notif in notifications_to_send:
+                if notif["node"].id not in replaced_statuses:
+                    continue
+                # The health check may have written and reported an error during the Start: that needs its recovery.
+                # An error of the Start is news even then, so it is compared with the status from before.
+                replaced = replaced_statuses[notif["node"].id]
+                if notif["status"] == NodeStatus.connected and replaced != NodeStatus.connected:
+                    asyncio.create_task(notification.connect_node(notif["node"]))
+                elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
+                    asyncio.create_task(notification.error_node(notif["node"]))
 
-        # Send notifications using pre-built objects
-        for notif in notifications_to_send:
-            if notif["status"] == NodeStatus.connected and notif["old_status"] != NodeStatus.connected:
-                asyncio.create_task(notification.connect_node(notif["node"]))
-            elif notif["status"] == NodeStatus.error and notif["old_status"] != NodeStatus.error:
-                asyncio.create_task(notification.error_node(notif["node"]))
+        # An MTProto Start can take up to MTPROTO_START_TIMEOUT, so MTProto nodes get their own
+        # status write instead of holding back the status and notifications of every other node.
+        def is_mtproto(node: Node) -> bool:
+            core = cores_by_id.get(node.core_config_id or 1)
+            return getattr(core, "type", None) == CoreType.mtproto
+
+        groups = [
+            [node for node in nodes if not is_mtproto(node)],
+            [node for node in nodes if is_mtproto(node)],
+        ]
+        await asyncio.gather(*[connect_group(group) for group in groups if group])
 
     async def _connect_nodes_bulk_sync(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         await self._connect_nodes_bulk_local(db, nodes, force_start=force_start, stop_first=stop_first)
         for node in nodes:
@@ -992,7 +1187,7 @@ class NodeOperation(BaseOperation):
                 await publish_node_sync("connect", node.id)
 
     async def _connect_nodes_bulk_remote(
-        self, db: AsyncSession, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
+        self, db: AsyncSession | None, nodes: list[Node], *, force_start: bool = False, stop_first: bool = True
     ) -> None:
         if not nodes:
             return
@@ -1017,7 +1212,7 @@ class NodeOperation(BaseOperation):
             return False
 
         core_id = db_node.core_config_id or 1
-        cores_by_id, users_by_core = await self._get_core_users_map(db, {core_id}, lazy=True)
+        cores_by_id, users_by_core = await self._get_core_users_map({core_id})
         core = cores_by_id.get(core_id)
         users = users_by_core.get(core_id, [])
 
@@ -1094,6 +1289,7 @@ class NodeOperation(BaseOperation):
 
     async def _disconnect_single_node_local(self, node_id: int) -> None:
         await node_manager.remove_node(node_id)
+        NodeOperation._drop_mtproto_start_timeouts(node_id)
 
     async def _disconnect_single_node_sync(self, node_id: int) -> None:
         await self._disconnect_single_node_local(node_id)
@@ -1113,7 +1309,8 @@ class NodeOperation(BaseOperation):
             ),
             load_usage_logs=False,
         )
-        await self.connect_nodes_bulk(db, nodes, force_start=True, stop_first=stop_first)
+        await NodeOperation._release_read_session(db)
+        await self.connect_nodes_bulk(None, nodes, force_start=True, stop_first=stop_first)
 
     async def _restart_all_nodes_remote(
         self, db: AsyncSession, admin: AdminDetails, core_id: int | None, *, stop_first: bool = True
@@ -1231,18 +1428,49 @@ class NodeOperation(BaseOperation):
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
-    async def _get_user_online_stats_local(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
+    async def _test_outbounds_local(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
         node = await node_manager.get_node(node_id)
 
         if node is None:
             await self.raise_error(message="Node not found", code=404)
 
         try:
-            stats = await node.get_user_online_stats(email=f"{db_user.id}")
+            response = await node.test_outbounds(
+                outbounds=json.dumps(request.outbounds),
+                tags=request.tags,
+                mode=request.mode.value,
+                url=str(request.url),
+                dns=json.dumps(request.dns) if request.dns else "",
+                test_timeout=request.timeout,
+            )
+        except NodeAPIError as e:
+            # Over REST an older node has no such route, over gRPC no such method.
+            if e.code == 404 or "unknown method" in e.detail:
+                await self.raise_error(message="This node is too old to test outbounds. Update it first.", code=501)
+            await self.raise_error(message=e.detail, code=e.code)
+
+        return NodeOutboundTestResponse.model_validate(response)
+
+    async def _test_outbounds_remote(self, node_id: int, request: NodeOutboundTestRequest) -> NodeOutboundTestResponse:
+        try:
+            data = await node_nats_client.request(
+                "test_outbounds",
+                {"node_id": node_id, "request": request.model_dump(mode="json")},
+                timeout=request.timeout + _OUTBOUND_TEST_RPC_MARGIN,
+            )
+            return NodeOutboundTestResponse.model_validate(data)
+        except RuntimeError as exc:
+            await self.handle_rpc_error(exc)
+
+    # The routes have already loaded the user and checked access, so the three lookups below only need the id.
+    async def _get_user_online_stats_local(self, node_id: int, user_id: int) -> dict[int, int]:
+        node = await node_manager.get_node(node_id)
+
+        if node is None:
+            await self.raise_error(message="Node not found", code=404)
+
+        try:
+            stats = await node.get_user_online_stats(email=f"{user_id}")
         except NodeAPIError as e:
             await self.raise_error(message=e.detail, code=e.code)
 
@@ -1251,18 +1479,14 @@ class NodeOperation(BaseOperation):
 
         return {node_id: stats.value}
 
-    async def _get_user_online_stats_remote(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
+    async def _get_user_online_stats_remote(self, node_id: int, user_id: int) -> dict[int, int]:
         try:
             return await node_nats_client.request("get_user_online_stats", {"node_id": node_id, "user_id": user_id})
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
-    async def _get_user_ip_list_local(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
-        email = f"{db_user.id}"
+    async def _get_user_ip_list_local(self, node_id: int, user_id: int) -> UserIPList:
+        email = f"{user_id}"
         ips = await self._get_node_user_ip_list_safe(node_id, email)
 
         if ips is None:
@@ -1270,20 +1494,16 @@ class NodeOperation(BaseOperation):
 
         return UserIPList(ips=ips)
 
-    async def _get_user_ip_list_remote(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
+    async def _get_user_ip_list_remote(self, node_id: int, user_id: int) -> UserIPList:
         try:
             data = await node_nats_client.request("get_user_ip_list", {"node_id": node_id, "user_id": user_id})
             return UserIPList.model_validate(data)
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
-    async def _get_user_ip_list_all_local(self, db: AsyncSession, user_id: int) -> UserIPListAll:
-        db_user = await get_user_by_id(db, user_id)
-        if db_user is None:
-            await self.raise_error(message="User not found", code=404)
-
+    async def _get_user_ip_list_all_local(self, user_id: int) -> UserIPListAll:
         nodes = await node_manager.get_healthy_nodes()
-        email = f"{db_user.id}"
+        email = f"{user_id}"
 
         ip_list_tasks = {id: asyncio.create_task(self._get_node_user_ip_list_safe(id, email)) for id, _ in nodes}
 
@@ -1298,7 +1518,7 @@ class NodeOperation(BaseOperation):
 
         return UserIPListAll(nodes=results)
 
-    async def _get_user_ip_list_all_remote(self, db: AsyncSession, user_id: int) -> UserIPListAll:
+    async def _get_user_ip_list_all_remote(self, user_id: int) -> UserIPListAll:
         try:
             data = await node_nats_client.request("get_user_ip_list_all", {"user_id": user_id})
             return UserIPListAll.model_validate(data)
@@ -1315,12 +1535,12 @@ class NodeOperation(BaseOperation):
         if pg_node is None:
             await self.raise_error(message="Node is not connected", code=409)
 
+        core_id = db_node.core_config_id or 1
         try:
-            core_id = db_node.core_config_id or 1
             # Defer the snapshot read: sync_full takes it inside the node's
             # fence, after any queued deltas were drained, so nothing created
             # between the read and the flush can be lost.
-            _, users_by_core = await self._get_core_users_map(db, {core_id}, lazy=True)
+            _, users_by_core = await self._get_core_users_map({core_id})
             users = users_by_core.get(core_id, [])
             if await node_manager.sync_full(node_id, users, flush_pending=flush_users) is None:
                 await self.raise_error(message="Node is not connected", code=409)
@@ -1336,6 +1556,17 @@ class NodeOperation(BaseOperation):
             # still in flight past their lease (503); nothing reached the node.
             await self.raise_error(message=e.detail, code=e.code)
         except NodeAPIError as e:
+            core = await core_manager.get_core(core_id)
+            if core is not None and core.type == CoreType.mtproto and is_mtproto_retry_later_error(e):
+                # The node keeps applying the users after this call returns: not a node failure.
+                logger.info(f'"{db_node.name}" MTProto node is still applying the users: {e.detail}')
+                node_answer = (e.detail or "").strip()
+                message = (
+                    f"{MTPROTO_SYNC_PENDING_MESSAGE} Node: {node_answer}"
+                    if node_answer
+                    else MTPROTO_SYNC_PENDING_MESSAGE
+                )
+                await self.raise_error(message=message, code=409)
             await update_node_status(db=db, db_node=db_node, status=NodeStatus.error, message=e.detail)
             await self.raise_error(message=e.detail, code=e.code)
 
@@ -1393,6 +1624,25 @@ class NodeOperation(BaseOperation):
             node_version="",
         )
         await node.set_health(Health.NOT_CONNECTED)
+
+    async def _hard_reset_node_local(self, db: AsyncSession, node_id: int) -> dict:
+        node = await node_manager.get_node(node_id)
+        if node is None:
+            await self.raise_error(message="Node not found", code=404)
+        try:
+            response = await node.hard_reset()
+        except NodeAPIError as e:
+            await self.raise_error(message=e.detail, code=e.code)
+        await self._mark_node_reconnecting_after_update(db, node_id, node)
+        return response.json()
+
+    async def _hard_reset_node_remote(self, db: AsyncSession, node_id: int) -> dict:
+        try:
+            return await node_nats_client.request(
+                "hard_reset_node", {"node_id": node_id}, timeout=_MAINTENANCE_RPC_TIMEOUT
+            )
+        except RuntimeError as exc:
+            await self.handle_rpc_error(exc)
 
     async def _update_node_api_local(self, db: AsyncSession, node_id: int) -> dict:
         node = await node_manager.get_node(node_id)
@@ -1509,6 +1759,7 @@ class NodeOperation(BaseOperation):
             usage_coefficient=node.usage_coefficient,
             connection_type=node.connection_type,
             server_ca=node.server_ca,
+            certificate_sha256=node.certificate_sha256,
             keep_alive=node.keep_alive,
             core_config_id=node.core_config_id,
             api_key=node.api_key,
@@ -1566,13 +1817,15 @@ class NodeOperation(BaseOperation):
         self, db: AsyncSession, bulk_nodes: BulkNodeSelection, admin: AdminDetails
     ) -> BulkNodesActionResponse:
         db_nodes = await self._get_validated_nodes(db, bulk_nodes.ids)
+        response = self._build_bulk_action_response(db_nodes)
+        await NodeOperation._release_read_session(db)
 
-        await self.connect_nodes_bulk(db, db_nodes, force_start=True)
+        await self.connect_nodes_bulk(None, db_nodes, force_start=True)
 
-        for db_node in db_nodes:
-            logger.info(f'Node "{db_node.name}" restarted by admin "{admin.username}"')
+        for node_name in response.nodes:
+            logger.info(f'Node "{node_name}" restarted by admin "{admin.username}"')
 
-        return self._build_bulk_action_response(db_nodes)
+        return response
 
     async def bulk_update_nodes(
         self, db: AsyncSession, bulk_nodes: BulkNodeSelection, admin: AdminDetails

@@ -17,7 +17,6 @@ from app.db.crud.bulk import (
     reset_all_users_data_usage,
     update_users_datalimit,
     update_users_expire,
-    update_users_proxy_settings,
 )
 from app.db.crud.group import get_group, get_group_by_id, get_group_usernames, load_group_attrs, remove_group
 from app.db.crud.user import get_users, get_users_by_ids, remove_users
@@ -35,8 +34,7 @@ from app.db.models import (
     users_groups_association,
 )
 from app.models.group import BulkGroup, BulkGroupSelection, GroupListQuery, GroupResponse
-from app.models.proxy import ShadowsocksMethods
-from app.models.user import BulkUser, BulkUsersProxy, UserListQuery
+from app.models.user import BulkUser, UserListQuery
 from app.operation import OperatorType
 from app.operation.admin import AdminOperation
 from app.operation.group import GroupOperation
@@ -377,10 +375,6 @@ async def _prepare_explicit_users(session):
     [
         (update_users_expire, lambda users: BulkUser(amount=-7200, users=users)),
         (update_users_datalimit, lambda users: BulkUser(amount=-600, users=users)),
-        (
-            update_users_proxy_settings,
-            lambda users: BulkUsersProxy(method=ShadowsocksMethods.AES_256_GCM, users=users),
-        ),
     ],
 )
 async def test_bulk_user_ops_with_40k_explicit_ids_and_preloaded_inbounds(db_session, operation, model):

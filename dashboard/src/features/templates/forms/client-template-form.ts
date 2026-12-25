@@ -75,7 +75,7 @@ rules:
       log: {
         access: '',
         error: '',
-        loglevel: 'warning',
+        logLevel: 'warning',
       },
       inbounds: [
         {
@@ -84,7 +84,7 @@ rules:
           listen: '127.0.0.1',
           protocol: 'socks',
           sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: false },
-          settings: { auth: 'noauth', udp: true, allowTransparent: false },
+          settings: { auth: 'noauth', udp: true },
         },
         {
           tag: 'http',
@@ -92,7 +92,7 @@ rules:
           listen: '127.0.0.1',
           protocol: 'http',
           sniffing: { enabled: true, destOverride: ['http', 'tls'], routeOnly: false },
-          settings: { auth: 'noauth', udp: true, allowTransparent: false },
+          settings: { allowTransparent: false },
         },
       ],
       outbounds: [
@@ -101,7 +101,8 @@ rules:
           tag: 'DIRECT',
         },
         {
-          protocol: 'blackhole',
+          protocol: 'freedom',
+          settings: { firewall: [{ action: 'block', delay: 0, logLevel: 'none' }] },
           tag: 'BLOCK',
         },
       ],
