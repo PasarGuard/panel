@@ -3,9 +3,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PasarGuardNodeBridge import Health, NodeAPIError
+from PasarGuardNodeBridge.common.service_pb2 import BackendType
 from PasarGuardNodeBridge.storage import LifecycleStatus
 from pydantic import ValidationError
 
+from app.core.xray import XRayConfig
 from app.db.models import CoreType, NodeStatus
 from app.jobs import node_checker
 from app.models.node import NodeModify
@@ -90,6 +92,33 @@ async def test_force_start_skips_attach_and_starts_core(monkeypatch: pytest.Monk
     attach.assert_not_awaited()
     pg_node.stop.assert_awaited_once()
     pg_node.start.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("version", "supported"), [("v0.5.7", False), ("2720ee9", False), ("v0.5.8", True)])
+async def test_classic_shadowsocks_checks_node_version_before_restarting(version, supported):
+    info = SimpleNamespace(node_version=version)
+    pg_node = SimpleNamespace(
+        info=AsyncMock(return_value=info),
+        start=AsyncMock(return_value=info),
+        stop=AsyncMock(),
+    )
+    db_node = SimpleNamespace(name="shadowsocks", keep_alive=60)
+    core = XRayConfig(
+        {
+            "inbounds": [{"tag": "ss", "protocol": "shadowsocks", "port": 8388}],
+            "outbounds": [{"tag": "direct", "protocol": "freedom"}],
+        }
+    )
+
+    start = NodeOperation._start_or_attach_node(pg_node, db_node, core, [], BackendType.XRAY, force_start=True)
+    if supported:
+        assert await start is info
+        pg_node.start.assert_awaited_once()
+    else:
+        with pytest.raises(NodeAPIError, match="require node v0.5.8"):
+            await start
+        pg_node.stop.assert_not_awaited()
+        pg_node.start.assert_not_awaited()
 
 
 @pytest.mark.asyncio

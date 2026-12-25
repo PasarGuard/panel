@@ -1,15 +1,18 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, delete, func, not_, select, update
+from sqlalchemy import Row, case, delete, func, not_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.exc import DetachedInstanceError
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.crud.general import (
     fetch_simple_list,
     get_scoped_user_usage,
 )
+from app.db.crud.locking import locked_in_id_order
+from app.db.crud.user import NODE_SERVED_STATUSES, MovedUsers, delete_matching_users, move_users_to_admin
 from app.db.models import (
     Admin,
     AdminNotificationReminder,
@@ -462,30 +465,6 @@ async def get_admins_simple(
     )
 
 
-async def get_active_admins_with_data_limit(
-    db: AsyncSession,
-    *,
-    threshold: int | None = None,
-    admin_ids: list[int] | None = None,
-) -> list[Admin]:
-    """Return active admins with a finite data_limit, used by warning-threshold checks."""
-    stmt = select(Admin).where(
-        Admin.status == AdminStatus.active,
-        Admin.data_limit.isnot(None),
-        Admin.data_limit > 0,
-    )
-
-    if threshold is not None:
-        stmt = stmt.where(Admin.used_traffic >= (Admin.data_limit * (threshold / 100)))
-
-    if admin_ids is not None:
-        if not admin_ids:
-            return []
-        stmt = stmt.where(Admin.id.in_(admin_ids))
-
-    return list((await db.execute(stmt)).scalars().all())
-
-
 async def get_usage_percentage_reached_admins(
     db: AsyncSession,
     percentage: int,
@@ -541,7 +520,7 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
     types = {d["type"] for d in unique_reminder_data}
 
     # Lock the Admin rows to serialize reminder checks/creation for these admins
-    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).with_for_update())
+    await db.execute(select(Admin.id).where(Admin.id.in_(list(admin_ids))).order_by(Admin.id).with_for_update())
 
     # Fetch existing reminders that match these criteria
     stmt = select(AdminNotificationReminder).where(
@@ -564,30 +543,6 @@ async def bulk_create_admin_notification_reminders(db: AsyncSession, reminder_da
         await db.commit()
 
     return inserted_data
-
-
-async def create_admin_notification_reminder_if_absent(
-    db: AsyncSession,
-    admin_id: int,
-    reminder_type: ReminderType,
-    threshold: int = 0,
-) -> bool:
-    """Create an admin reminder row and return whether this call claimed it."""
-    existing_reminder_id = await db.scalar(
-        select(AdminNotificationReminder.id)
-        .where(
-            AdminNotificationReminder.admin_id == admin_id,
-            AdminNotificationReminder.type == reminder_type,
-            AdminNotificationReminder.threshold == threshold,
-        )
-        .limit(1)
-    )
-    if existing_reminder_id is not None:
-        return False
-
-    db.add(AdminNotificationReminder(admin_id=admin_id, type=reminder_type, threshold=threshold))
-    await db.commit()
-    return True
 
 
 async def delete_admin_notification_reminders(
@@ -619,21 +574,6 @@ async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
         )
     )
     return list((await db.execute(stmt)).scalars().all())
-
-
-async def get_limited_admin_ids_with_user_sync(db: AsyncSession) -> set[int]:
-    """Return IDs of currently limited admins that have disconnect_users_when_limited=True.
-    Used to exclude their users from node sync — avoids loading relationships."""
-    stmt = (
-        select(Admin.id)
-        .join(AdminRole, Admin.role_id == AdminRole.id)
-        .where(
-            Admin.status == AdminStatus.limited,
-            AdminRole.disconnect_users_when_limited.is_(True),
-        )
-    )
-    result = await db.execute(stmt)
-    return set(result.scalars().all())
 
 
 async def update_admin_status(db: AsyncSession, db_admin: Admin, new_status: AdminStatus) -> Admin:
@@ -782,9 +722,25 @@ async def get_admins_count(db: AsyncSession) -> int:
     return count
 
 
+async def _delete_admin_rows(db: AsyncSession, admin_ids: list[int]) -> None:
+    """Delete admins and every row they own, leaving any remaining users without an owner. Does not commit."""
+    # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
+    # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
+    # whoever gets the id next.
+    await db.execute(
+        update(User).where(locked_in_id_order(db, User, User.admin_id.in_(admin_ids))).values(admin_id=None)
+    )
+    await db.execute(delete(APIKey).where(APIKey.admin_id.in_(admin_ids)))
+    await db.execute(delete(AdminPasskey).where(AdminPasskey.admin_id.in_(admin_ids)))
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
+    await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
+    await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
+    await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
+
+
 async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     """
-    Removes multiple admins from the database by ID.
+    Removes multiple admins from the database by ID. Their users are kept without an owner.
 
     Args:
         db (AsyncSession): Database session.
@@ -793,14 +749,54 @@ async def remove_admins(db: AsyncSession, admin_ids: list[int]) -> None:
     if not admin_ids:
         return
 
-    # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
-    # a freed id to the next admin. Delete every admin-owned row here, or a leftover passkey signs in as
-    # whoever gets the id next.
-    await db.execute(update(User).where(User.admin_id.in_(admin_ids)).values(admin_id=None))
-    await db.execute(delete(APIKey).where(APIKey.admin_id.in_(admin_ids)))
-    await db.execute(delete(AdminPasskey).where(AdminPasskey.admin_id.in_(admin_ids)))
-    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
-    await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
-    await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
-    await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
+    await _delete_admin_rows(db, admin_ids)
     await db.commit()
+
+
+async def lock_admins(db: AsyncSession, admin_ids: list[int]) -> dict[int, Admin]:
+    """Lock admins until the commit and return their current state, by ID; missing admins are left out.
+
+    A user created for one of them meanwhile waits on its foreign key, so it is not overlooked. On SQLite this takes
+    the writer lock, which ends the current transaction and expires what it loaded.
+    """
+    await begin_immediate_if_sqlite(db)
+    admins = await db.scalars(
+        select(Admin)
+        .options(selectinload(Admin.role))
+        .where(Admin.id.in_(admin_ids))
+        .order_by(Admin.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {admin.id: admin for admin in admins}
+
+
+async def remove_admins_and_move_users(
+    db: AsyncSession, admin_ids: list[int], target_id: int, *, disable_users: bool = False
+) -> MovedUsers:
+    """Move the users of the given admins to another admin with their traffic, then delete the admins.
+
+    Lock all of these admins first with ``lock_admins``.
+    """
+    if target_id in admin_ids:
+        raise ValueError("The users must go to an admin that is not being deleted")
+    moved = await move_users_to_admin(db, User.admin_id.in_(admin_ids), target_id, disable=disable_users)
+    # The receiving admin takes over the users' traffic, like set_owner does.
+    await db.execute(
+        update(Admin).where(Admin.id == target_id).values(used_traffic=Admin.used_traffic + moved.used_traffic)
+    )
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return moved
+
+
+async def remove_admins_and_users(db: AsyncSession, admin_ids: list[int]) -> tuple[int, list[Row]]:
+    """Delete the given admins with all of their users.
+
+    Lock the admins first with ``lock_admins``. Returns the number of deleted users, and the `id`/`proxy_settings`
+    rows of those that nodes may still serve.
+    """
+    rows = await delete_matching_users(db, User.admin_id.in_(admin_ids))
+    await _delete_admin_rows(db, admin_ids)
+    await db.commit()
+    return len(rows), [row for row in rows if row.status in NODE_SERVED_STATUSES]

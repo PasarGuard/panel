@@ -15,11 +15,17 @@ interface AdminFilterComboboxProps {
   onValueChange: (username: string) => void
   onAdminSelect?: (admin: AdminSimple | null) => void
   className?: string
+  /** Offer the "all admins" entry (default). Turn it off to pick exactly one admin. */
+  includeAllOption?: boolean
+  /** Admins that cannot be picked, by ID. */
+  excludeIds?: number[]
+  /** Trigger text while no admin is picked (only without the "all admins" entry). */
+  placeholder?: string
 }
 
 const PAGE_SIZE = 20
 
-export default function AdminFilterCombobox({ value, onValueChange, onAdminSelect, className }: AdminFilterComboboxProps) {
+export default function AdminFilterCombobox({ value, onValueChange, onAdminSelect, className, includeAllOption = true, excludeIds, placeholder }: AdminFilterComboboxProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
 
@@ -61,7 +67,7 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
     if (!fetchedAdminsResponse) return
 
     const fetchedAdminsPage = fetchedAdminsResponse.admins || []
-    const fetchedAdmins = fetchedAdminsPage.filter(admin => admin.username !== 'system')
+    const fetchedAdmins = fetchedAdminsPage.filter(admin => admin.username !== 'system' && !excludeIds?.includes(admin.id))
     setAdmins(prev => {
       const merged = offset === 0 ? fetchedAdmins : [...prev, ...fetchedAdmins]
       const byUsername = new Map<string, AdminSimple>()
@@ -72,21 +78,33 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
     })
     setHasMore(fetchedAdminsPage.length > 0 && offset + fetchedAdminsPage.length < fetchedAdminsResponse.total)
     setIsLoadingMore(false)
+    // excludeIds is read when a page arrives; callers pass a list that is fixed while the picker is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchedAdminsResponse, offset])
 
-  const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+  const loadMore = useCallback(() => {
     if (isLoadingMore || isFetching || !hasMore) return
-    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-    if (scrollHeight - scrollTop - clientHeight < 90) {
-      const nextOffset = requestedOffsetRef.current + PAGE_SIZE
-      requestedOffsetRef.current = nextOffset
-      setIsLoadingMore(true)
-      setOffset(nextOffset)
-    }
+    const nextOffset = requestedOffsetRef.current + PAGE_SIZE
+    requestedOffsetRef.current = nextOffset
+    setIsLoadingMore(true)
+    setOffset(nextOffset)
   }, [hasMore, isFetching, isLoadingMore])
 
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+    if (scrollHeight - scrollTop - clientHeight < 90) loadMore()
+  }
+
+  // Excluded admins can leave too few rows to scroll: go on to the next page until the list is full.
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const list = listRef.current
+    if (open && fetchedAdminsResponse && list && list.scrollHeight <= list.clientHeight) loadMore()
+  }, [open, fetchedAdminsResponse, admins, loadMore])
+
   const selectedAdmin = useMemo(() => admins.find(admin => admin.username === value), [admins, value])
-  const triggerLabel = value === 'all' ? t('statistics.adminFilterAll') : selectedAdmin?.username || value
+  const triggerLabel = value === 'all' ? t('statistics.adminFilterAll') : selectedAdmin?.username || value || placeholder || ''
+  const hasValue = value !== ''
   const showInitialAdminsLoading = open && admins.length === 0 && isFetching
 
   return (
@@ -96,9 +114,11 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
           <Button variant="outline" className="hover:bg-muted/50 h-8 w-full min-w-0 justify-between px-2 text-xs font-medium transition-colors sm:px-3 sm:text-sm">
             <div className={cn('flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2', dir === 'rtl' ? 'flex-row-reverse' : 'flex-row')}>
               <Avatar className="h-4 w-4 flex-shrink-0 sm:h-5 sm:w-5">
-                <AvatarFallback className="bg-muted text-xs font-medium">{value === 'all' ? <Sigma className="h-3 w-3" /> : triggerLabel.charAt(0).toUpperCase()}</AvatarFallback>
+                <AvatarFallback className="bg-muted text-xs font-medium">
+                  {value === 'all' ? <Sigma className="h-3 w-3" /> : hasValue ? triggerLabel.charAt(0).toUpperCase() : <UserRound className="h-3 w-3" />}
+                </AvatarFallback>
               </Avatar>
-              <span className="truncate">{triggerLabel}</span>
+              <span className={cn('truncate', !hasValue && 'text-muted-foreground')}>{triggerLabel}</span>
               {value !== 'all' && selectedAdmin && (
                 <div className="flex-shrink-0">
                   <UserRound className="text-primary h-3 w-3" />
@@ -111,7 +131,7 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
         <PopoverContent className="w-[min(92vw,20rem)] p-1 sm:w-[20rem]" sideOffset={4} align={dir === 'rtl' ? 'end' : 'start'}>
           <Command>
             <CommandInput placeholder={t('search', { defaultValue: 'Search' })} onValueChange={setAdminSearchInput} className="h-8 text-sm" />
-            <CommandList onScroll={handleScroll}>
+            <CommandList ref={listRef} onScroll={handleScroll}>
               <CommandEmpty>
                 {showInitialAdminsLoading ? (
                   <div className="text-muted-foreground flex items-center justify-center gap-2 py-3 text-xs sm:py-4 sm:text-sm">
@@ -123,23 +143,25 @@ export default function AdminFilterCombobox({ value, onValueChange, onAdminSelec
                 )}
               </CommandEmpty>
 
-              <CommandItem
-                value="all"
-                onSelect={() => {
-                  onValueChange('all')
-                  onAdminSelect?.(null)
-                  setOpen(false)
-                }}
-                className={cn('flex min-w-0 items-center gap-2 px-2 py-1.5 text-xs sm:text-sm', dir === 'rtl' ? 'flex-row-reverse' : 'flex-row')}
-              >
-                <Avatar className="h-4 w-4 flex-shrink-0 sm:h-5 sm:w-5">
-                  <AvatarFallback className="bg-primary/10 text-xs font-medium">
-                    <Sigma className="h-3 w-3" />
-                  </AvatarFallback>
-                </Avatar>
-                <span className="flex-1 truncate">{t('statistics.adminFilterAll')}</span>
-                {value === 'all' && <Check className="text-primary h-3 w-3" />}
-              </CommandItem>
+              {includeAllOption && (
+                <CommandItem
+                  value="all"
+                  onSelect={() => {
+                    onValueChange('all')
+                    onAdminSelect?.(null)
+                    setOpen(false)
+                  }}
+                  className={cn('flex min-w-0 items-center gap-2 px-2 py-1.5 text-xs sm:text-sm', dir === 'rtl' ? 'flex-row-reverse' : 'flex-row')}
+                >
+                  <Avatar className="h-4 w-4 flex-shrink-0 sm:h-5 sm:w-5">
+                    <AvatarFallback className="bg-primary/10 text-xs font-medium">
+                      <Sigma className="h-3 w-3" />
+                    </AvatarFallback>
+                  </Avatar>
+                  <span className="flex-1 truncate">{t('statistics.adminFilterAll')}</span>
+                  {value === 'all' && <Check className="text-primary h-3 w-3" />}
+                </CommandItem>
+              )}
 
               {admins.map(admin => (
                 <CommandItem

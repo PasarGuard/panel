@@ -507,6 +507,22 @@
         "save": "ذخیره تنظیمات جزئیات",
         "firstRun": "روشن کردن برای اولین بار: اگر پنل از قبل سابقه مصرف زیادی دارد، ادغام داده‌های قدیمی ممکن است از چند ساعت تا چند روز طول بکشد. این کار هر ساعت فقط چند دقیقه انجام می‌شود تا پنل سریع بماند، و نمودارهای قدیمی تا زمان رسیدن به آن‌ها جزئیات فعلی خود را حفظ می‌کنند."
       },
+      "ownerless": {
+        "title": "کاربران بدون مدیر",
+        "description": "کاربرانی که از یک مدیر حذف‌شده باقی مانده‌اند یا با نسخه‌های قدیمی پنل ساخته شده‌اند. محدودیت‌های هیچ مدیری روی آن‌ها اعمال نمی‌شود.",
+        "none": "همه کاربران مدیر دارند.",
+        "count": "کاربران بدون مدیر: {{count}}",
+        "show": "نمایش کاربران",
+        "moveDescription": "از این پس از قوانین آن مدیر پیروی می‌کنند. ترافیکی که تاکنون مصرف کرده‌اند به مصرف آن مدیر اضافه نمی‌شود.",
+        "moveButton": "انتقال کاربران",
+        "deleteButton": "حذف کاربران",
+        "confirmMove": "هر {{count}} کاربر بدون مدیر به {{admin}} منتقل می‌شوند.",
+        "confirmMoveDisable": "هر {{count}} کاربر بدون مدیر به {{admin}} منتقل و غیرفعال می‌شوند.",
+        "confirmDelete": "هر {{count}} کاربر بدون مدیر حذف می‌شوند. این کار قابل بازگشت نیست.",
+        "moveSuccess": "کاربران منتقل‌شده به {{admin}}: {{count}}",
+        "deleteSuccess": "کاربران حذف‌شده: {{count}}",
+        "failed": "تغییر کاربران انجام نشد"
+      },
       "expiredUsers": {
         "title": "حذف حساب‌ها بر اساس وضعیت",
         "description": "حذف حساب‌هایی که با وضعیت انتخابی مطابقت دارند، با فیلتر تاریخ اختیاری",
@@ -607,10 +623,6 @@
       "saveSuccess": "تنظیمات عمومی با موفقیت ذخیره شد",
       "saveFailed": "ذخیره تنظیمات عمومی ناموفق بود",
       "cancelSuccess": "تغییرات لغو شد و تنظیمات اصلی بازیابی شد",
-      "defaultMethod": {
-        "title": "روش پیش‌فرض Shadowsocks",
-        "description": "پر کردن خودکار روش رمزنگاری برای کاربران جدید Shadowsocks"
-      },
       "onHoldTimeoutAction": {
         "title": "اقدام پس از پایان مهلت انتظار",
         "description": "انتخاب کنید هنگام پایان مهلت انتظار کاربر، چه اتفاقی برای او بیفتد",
@@ -719,6 +731,17 @@
     "editAdmin": "ویرایش مدیر",
     "profileSection": "پروفایل و ارتباط",
     "deleteAdmin": "حذف مدیر",
+    "deleteUsers": {
+      "question": "این مدیر {{count}} کاربر دارد. با آن‌ها چه شود؟",
+      "bulkQuestion": "مدیران انتخاب‌شده {{count}} کاربر دارند. با آن‌ها چه شود؟",
+      "move": "انتقال به یک مدیر",
+      "moveDescription": "کاربران به مدیر انتخاب‌شده منتقل می‌شوند و ترافیک مصرفی آن‌ها به مصرف او اضافه می‌شود.",
+      "selectTarget": "انتخاب مدیر",
+      "alsoDisable": "این کاربران غیرفعال هم بشوند",
+      "delete": "حذف کاربران",
+      "deleteDescription": "کاربران و داده‌هایشان برای همیشه حذف می‌شوند.",
+      "deleteConfirm": "می‌دانم که {{count}} کاربر برای همیشه حذف می‌شوند."
+    },
     "username": "نام کاربری",
     "password": "رمز عبور",
     "dataLimit": "محدودیت داده مدیر",
@@ -1129,7 +1152,6 @@
     "hwidLimitHint": "خالی = استفاده از سیاست پیش‌فرض. ۰ = نامحدود و معاف از شناسه سخت‌افزار، حتی زمانی که هدر شناسه سخت‌افزار الزامی شده باشد.",
     "expire": "مدت انقضا",
     "onHoldTimeout": "زمان انتظار توقف",
-    "method": "روش",
     "flow": "جریان",
     "groups": "گروه‌ها",
     "userDataLimitStrategy": "استراتژی بازنشانی محدودیت داده‌ها",
@@ -1481,7 +1503,6 @@
       "applyTo.ipv6": "IPv6",
       "duplicateNoise": "تکثیر نویز"
     },
-    "fragmentNoiseDeprecated": "`noise` و `fragment` در نسخه‌های جدیدتر حذف می‌شوند — به‌جای آن از `finalMask` استفاده کنید.",
     "finalmask": {
       "title": "تنظیمات FinalMask",
       "enable": "فعال‌سازی FinalMask",
@@ -1522,6 +1543,8 @@
       "serverDomainsPlaceholder": "مثلاً t.example.com یا t.example.com:txt",
       "clientResolvers": "Resolverهای کلاینت",
       "clientResolversPlaceholder": "مثلاً t.example.com+udp://8.8.8.8:53",
+      "turnServers": "سرورهای TURN",
+      "xmcPaddings": "زمان‌بندی پدینگ XMC",
       "xdnsDomainsHint": "آرایه‌ای از اشیای JSON، مانند [{\"names\":[\"t.example.com\"]}]. اختیاری: lenLimit، labelLimit، types، edns0.",
       "xdnsResolversHint": "آرایه‌ای از اشیای JSON، مانند [{\"addrs\":[\"https://dns.example/dns-query\"],\"tlsConfig\":{}}]. اختیاری: worker، quicConfig. برای HTTP/3 از tlsConfig.alpn=[\"h3\"] استفاده کنید.",
       "xdnsExtraPoll": "Extra Poll (۰ تا ۳)",
@@ -1624,6 +1647,10 @@
     "padding": "فعال‌سازی پدینگ",
     "enabled": "فعال",
     "concurrency": "همزمانی",
+    "maxInnerConns": "حد اتصال‌های TCP",
+    "xudpMaxInnerConns": "حد اتصال‌های XUDP",
+    "maxReuseTimes": "حد استفاده مجدد TCP",
+    "xudpMaxReuseTimes": "حد استفاده مجدد XUDP",
     "xudpConcurrency": "همزمانی XUDP",
     "xudpProxy443": "پروکسی XUDP 443",
     "selectXudpProxy443": "انتخاب پروکسی XUDP 443",
@@ -2762,6 +2789,23 @@
       "webSecretMode": "حالت کلید مخفی",
       "webSecretModeDd": "dd (پیشنهادی)",
       "webSecretModePlain": "ساده",
+      "adTagTemplateHint": "یک تگ ۳۲ کاراکتری یا متغیری مانند {AD_TAG} وارد کنید. مقدار هر ادمین باید به یک تگ هگزادسیمال ۳۲ کاراکتری تبدیل شود. تگ کاربر اولویت دارد.",
+      "adTagTemplateInvalid": "۳۲ کاراکتر هگزادسیمال یا متغیری با حروف بزرگ مانند {AD_TAG} وارد کنید.",
+      "settingsGroups": { "connection": "اتصال", "traffic": "ترافیک و هویت", "limits": "محدودیت‌های کاربران" },
+      "advancedHint": "وقتی پیکربندی معتبر باشد، تغییرات JSON فرم را به‌روزرسانی می‌کنند.",
+      "diffInvalid": "برای مقایسه پیکربندی‌ها، JSON را اصلاح کنید.",
+      "diffNew": "مقایسه با پیکربندی اولیه",
+      "diffHint": "خطوط سبز و قرمز موارد اضافه‌شده و حذف‌شده را نشان می‌دهند.",
+      "webSetupWarning": "حالت WEB به یک دامنه عمومی و یک پراکسی معکوس HTTPS نیاز دارد.",
+      "webDomainExample": "مثال: دامنه proxy.example.com را به سرور خود متصل کنید، گواهی TLS آن را تنظیم کنید و ترافیک HTTPS را به شنونده WEB بفرستید. به جای دامنه نمونه از دامنه خود استفاده کنید.",
+      "switchKindTitle": "نوع هسته تغییر کند؟",
+      "switchKindDescription": "تغییرات پیکربندی MTProto حذف می‌شوند. نام هسته حفظ می‌شود.",
+      "switchKindConfirm": "حذف تغییرات و تغییر نوع",
+      "disableWebTitle": "حالت WEB خاموش شود؟",
+      "disableWebDescription": "پیکربندی و شنونده‌های WEB از این پیش‌نویس حذف می‌شوند. با روشن کردن دوباره، مقادیر پیش‌فرض جدید استفاده می‌شوند.",
+      "disableWebConfirm": "حذف تنظیمات WEB",
+      "invalidJsonReadOnly": "JSON نامعتبر است. برای ویرایش فرم آن را در بخش پیشرفته اصلاح کنید.",
+      "sniActions": { "drop": "حذف", "mask": "استتار", "accept": "پذیرش", "reject_handshake": "رد دست‌دهی" },
       "config": "پیکربندی (JSON)",
       "invalidJson": "پیکربندی یک JSON معتبر نیست.",
       "issue": {
@@ -2774,6 +2818,81 @@
         "webListener": "WEB به web.enabled و یک شنونده با transport \"web\" روی یک IP از نوع loopback یا خصوصی نیاز دارد که پورت مخصوص خودش را داشته باشد و با پورت سرور متفاوت باشد.",
         "webBasePath": "مسیر هر دامنه باید خالی باشد یا حداکثر ۱۲۸ نویسه از حروف انگلیسی، رقم، \"-\" و \"_\" در بخش‌هایی که با \"/\" جدا می‌شوند داشته باشد؛ هر بخش با حرف یا رقم شروع شود و \"/\" در ابتدا یا انتها نباشد (مثلاً tg یا my-app/web).",
         "webVhost": "WEB دست‌کم به یک دامنه نیاز دارد که هر کدام یک نام دامنه و یک URL استتار روی یک IP از نوع loopback یا خصوصی داشته باشد."
+      },
+      "otherIssues": "پیش از ذخیره، این موارد را در JSON اصلاح کنید:",
+      "tabHasIssues": "مشکل دارد",
+      "fixSettings": "پیش از ذخیره، تنظیمات مشخص‌شده را اصلاح کنید.",
+      "addEntry": "افزودن",
+      "listeners": "آدرس‌های شنود",
+      "listenersEmpty": "آدرس‌های خالی را حذف یا پر کنید.",
+      "tab": {
+        "proxy": "پروکسی",
+        "settings": "تنظیمات",
+        "upstreams": "مسیرهای خروجی"
+      },
+      "sectionDesc": {
+        "settings": "تنظیمات telemt برای همه کاربران این هسته. بقیه در JSON هستند.",
+        "upstreams": "نحوه اتصال نود به تلگرام"
+      },
+      "settingIssue": {
+        "type": "نوع این مقدار نادرست است. آن را در JSON اصلاح کنید.",
+        "range": "باید عدد صحیحی از {{min}} تا {{max}} باشد.",
+        "option": "جزو مقادیر مجاز نیست. یکی را از فهرست انتخاب کنید.",
+        "pattern": "باید ۳۲ کاراکتر هگز باشد."
+      },
+      "settings": {
+        "general": {
+          "use_middle_proxy": "استفاده از پروکسی میانی",
+          "ad_tag": "تگ تبلیغ"
+        },
+        "network": {
+          "ipv6": "IPv6"
+        },
+        "censorship": {
+          "mask": "پوشاندن ترافیک غیرپروکسی",
+          "unknown_sni_action": "رفتار با SNI ناشناخته"
+        },
+        "server": {
+          "proxy_protocol": "پذیرش PROXY protocol"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "حداکثر اتصال هر کاربر",
+          "user_max_unique_ips_global_each": "حداکثر IP هر کاربر"
+        }
+      },
+      "settingPlaceholders": {
+        "general": {
+          "ad_tag": "۳۲ کاراکتر هگز از @MTProxybot"
+        },
+        "access": {
+          "user_max_tcp_conns_global_each": "بدون محدودیت",
+          "user_max_unique_ips_global_each": "بدون محدودیت"
+        }
+      },
+      "upstreams": {
+        "empty": "مسیر خروجی ندارد: نود مستقیم به تلگرام وصل می‌شود.",
+        "type": "نوع",
+        "types": {
+          "direct": "مستقیم",
+          "socks4": "SOCKS4",
+          "socks5": "SOCKS5",
+          "shadowsocks": "Shadowsocks"
+        },
+        "enabled": "فعال",
+        "address": "آدرس (host:port)",
+        "userId": "شناسه کاربر (اختیاری)",
+        "username": "نام کاربری (اختیاری)",
+        "password": "رمز عبور (اختیاری)",
+        "url": "آدرس Shadowsocks",
+        "weight": "وزن",
+        "add": "افزودن مسیر خروجی",
+        "issue": {
+          "list": "upstreams باید فهرستی از آبجکت‌ها باشد. آن را در JSON اصلاح کنید.",
+          "type": "یک نوع انتخاب کنید: direct، socks4، socks5 یا shadowsocks.",
+          "address": "SOCKS به آدرسی به شکل host:port نیاز دارد.",
+          "url": "Shadowsocks به آدرسی نیاز دارد که با ss:// شروع شود.",
+          "weight": "وزن باید عدد صحیحی از ۰ تا 65535 باشد."
+        }
       }
     },
     "geodata": {
@@ -3401,7 +3520,8 @@
         "addNoise": "افزودن نویز",
         "removeNoise": "حذف نویز",
         "fragmentNoiseDeprecated": "`noise` و `fragment` در نسخه‌های جدیدتر حذف می‌شوند — به‌جای آن از `finalMask` استفاده کنید.",
-        "finalRulesTitle": "قوانین نهایی",
+        "finalRulesTitle": "دیوار آتش",
+        "reply": "پاسخ",
         "finalRulesHint": "در مرحله نهایی Freedom اعمال می‌شود. IP: هر خط یک CIDR یا برچسب geoip.",
         "addRule": "افزودن قانون",
         "removeRule": "حذف قانون"
@@ -3519,7 +3639,23 @@
         "errorDescription": "دریافت تاخیر خروجی برای این گره ممکن نیست.",
         "noConnectedNodes": "هیچ گره متصلی در دسترس نیست.",
         "noConnectedNodesForCore": "هیچ گره متصلی از این هسته استفاده نمی‌کند.",
-        "saveCoreFirst": "برای تست تاخیر خروجی، ابتدا این هسته را ذخیره و یک گره را به آن متصل کنید."
+        "saveCoreFirst": "برای تست تاخیر خروجی، ابتدا این هسته را ذخیره و یک گره را به آن متصل کنید.",
+        "testType": "نوع تست",
+        "background": "بررسی پس‌زمینه",
+        "backgroundHint": "آخرین اندازه‌گیری مشاهده‌گر گره را نشان می‌دهد و تست تازه‌ای انجام نمی‌شود.",
+        "tcpHint": "فقط به سرور وصل می‌شود و این ثابت نمی‌کند که پراکسی کار می‌کند. خروجی‌هایی که پورت TCP ندارند با HTTP تست می‌شوند.",
+        "httpHint": "زمان یک درخواست را روی اتصالی که باز است می‌سنجد و آدرس خروج را از cloudflare.com می‌پرسد.",
+        "real": "تاخیر واقعی",
+        "realHint": "زمان اولین درخواست را همراه با همه مراحل اتصال می‌سنجد.",
+        "liveHint": "خروجی‌ها همان‌طور که در این ویرایشگر هستند تست می‌شوند، چه ذخیره شده باشند چه نه.",
+        "url": "آدرس تست",
+        "failed": "ناموفق",
+        "httpStatus": "وضعیت HTTP",
+        "tlsDelay": "دست‌دهی TLS",
+        "firstByte": "اولین بایت (اتصال تازه)",
+        "exitAddress": "آدرس خروج",
+        "tunnelInUse": "این تونل WireGuard در حال استفاده است و تست ترافیک آن را قطع می‌کند، پس این نتیجه آخرین بررسی پس‌زمینه است.",
+        "nothingToTest": "هیچ‌کدام از این خروجی‌ها به سروری وصل نمی‌شود، پس چیزی برای تست وجود ندارد."
       },
       "muxSection": "چندگانه‌سازی (Mux)",
       "mux": {
@@ -3855,7 +3991,15 @@
     "editError": "خطا در ویرایش کاربر «{{name}}»",
     "createError": "خطا در ایجاد کاربر «{{name}}»",
     "selectStatus": "انتخاب وضعیت",
-    "selectedTemplates": "{{count}} قالب انتخاب شده"
+    "selectedTemplates": "{{count}} قالب انتخاب شده",
+    "proxySettings.mtprotoAdTag": "تگ تبلیغ MTProto",
+    "proxySettings.mtprotoAdTagPlaceholder": "۳۲ کاراکتر هگز، یا خالی برای تگ تبلیغ هسته",
+    "proxySettings.mtprotoAdTagInvalid": "باید خالی یا ۳۲ کاراکتر هگز باشد",
+    "proxySettings.mtprotoMaxTcpConns": "حداکثر اتصال MTProto",
+    "proxySettings.mtprotoMaxUniqueIps": "حداکثر IP در MTProto",
+    "proxySettings.mtprotoLimitPlaceholder": "پیش‌فرض هسته",
+    "proxySettings.mtprotoLimitInvalid": "باید عدد صحیحی از 0 تا 4294967295 باشد",
+    "proxySettings.mtprotoLimitsHint": "اگر خالی باشد، تنظیمات هسته MTProto اعمال می‌شود. محدودیت‌ها روی هر نود جداگانه اعمال می‌شوند."
   },
   "userSettings": {
     "subscriptionUrlCopied": "لینک اشتراک در کلیپ‌بورد کپی شد"
@@ -3979,6 +4123,11 @@
     "endDate": "تاریخ پایان"
   },
   "usersTable": {
+    "ownerless": {
+      "message": "کاربران بدون مدیر: {{count}}. محدودیت‌های هیچ مدیری روی آن‌ها اعمال نمی‌شود، بهتر است آن‌ها را به یک مدیر منتقل کنید.",
+      "show": "نمایش کاربران",
+      "manage": "انتقال یا حذف"
+    },
     "usageChart": "نمودار مصرف",
     "noUsageData": "داده‌ای برای این بازه زمانی وجود ندارد.",
     "tryDifferentRange": "بازه زمانی دیگری را امتحان کنید.",
@@ -4031,7 +4180,6 @@
     "createUsers": "ایجاد کاربران",
     "createUsersDesc": "ایجاد چندین کاربر به صورت یکجا از یک الگو",
     "groups": "گروه‌ها",
-    "proxySettings": "تنظیمات پروکسی",
     "preview": "پیش‌نمایش",
     "previewing": "در حال پیش‌نمایش…",
     "previewTitle": "پیش‌نمایش",
@@ -4039,9 +4187,6 @@
     "previewToastWithInbounds": "{{count}} مورد تحت تأثیر · {{inbounds}} اینباند (اجرای آزمایشی)",
     "previewNoCount": "اجرای آزمایشی انجام شد.",
     "applySuccessWithInbounds": "{{count}} به‌روز شد · {{inbounds}} اینباند",
-    "proxySettingsDesc": "تنظیمات پروکسی را برای اعمال انتخاب کنید",
-    "applyToProxyDesc": "گروه‌ها، کاربران یا مدیرانی که می‌خواهید تنظیمات پروکسی را اعمال کنید انتخاب کنید",
-    "flowMethod": "جریان: {{flow}} | روش: {{method}}",
     "expireDate": "تاریخ انقضا",
     "expiredFilterAfter": "انقضا در این تاریخ یا بعد از آن",
     "expiredFilterAfterPlaceholder": "انتخاب تاریخ",
@@ -4075,14 +4220,7 @@
     "confirmApplyDataLimitDescription": "آیا مطمئن هستید که می‌خواهید محدودیت حجم {{dataLimit}} گیگابایت را به {{totalTargets}} هدف اعمال کنید؟ این عمل محدودیت حجم را برای همه گروه‌ها، کاربران و مدیران انتخاب شده به‌روزرسانی خواهد کرد.",
     "insertDataLimitPlaceholder": "محدودیت حجم را وارد کنید",
     "flowLabel": "جریان",
-    "methodLabel": "روش",
     "selectFlowPlaceholder": "انتخاب جریان",
-    "selectMethodPlaceholder": "انتخاب روش",
-    "proxySettingsRequired": "لطفاً حداقل یکی از تنظیمات پروکسی را انتخاب کنید (جریان یا روش).",
-    "applyProxySettings": "اعمال تنظیمات پروکسی",
-    "applyProxyDescription": "اعمال تنظیمات پروکسی انتخاب شده به گروه‌ها، کاربران و مدیران انتخاب شده.",
-    "confirmApplyProxyTitle": "تایید اعمال تنظیمات پروکسی",
-    "confirmApplyProxyDescription": "آیا مطمئن هستید که می‌خواهید تنظیمات پروکسی را به {{totalTargets}} هدف اعمال کنید؟ این عمل تنظیمات پروکسی را برای همه گروه‌ها، کاربران و مدیران انتخاب شده به‌روزرسانی خواهد کرد.",
     "noTargetsSelected": "لطفاً حداقل یک هدف انتخاب کنید.",
     "selectedCount": "{{count}} انتخاب شده",
     "groupsDescShort": "گروه‌هایی که می‌خواهید اعمال کنید را انتخاب کنید",
@@ -4261,6 +4399,8 @@
     "onlineDescription": "فقط کاربران فعال در بازه آنلاین فعلی را نشان می‌دهد.",
     "noExpire": "فقط کاربران بدون تاریخ انقضا",
     "noExpireDescription": "فقط کاربرانی را نشان می‌دهد که تاریخ انقضا ندارند.",
+    "noAdmin": "فقط کاربران بدون مدیر",
+    "noAdminDescription": "کاربرانی را نشان می‌دهد که به هیچ مدیری تعلق ندارند.",
     "noGroup": "فقط کاربران بدون گروه",
     "noGroupDescription": "کاربرانی را نشان می‌دهد که به هیچ گروهی اختصاص داده نشده‌اند.",
     "byAdmin": "مدیر",

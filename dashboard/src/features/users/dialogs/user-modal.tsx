@@ -6,7 +6,7 @@ import UsageModal from '@/features/users/dialogs/usage-modal.lazy'
 import UserAllIPsModal from '@/features/users/dialogs/user-all-ips-modal'
 import { UserHwidsModal } from '@/features/users/dialogs/user-hwids-modal'
 import { UserSubscriptionClientsModal } from '@/features/users/dialogs/user-subscription-clients-modal'
-import { type UseEditFormValues, type UseFormValues, mtprotoSettingsSchema, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
+import { MTPROTO_LIMIT_MAX, type UseEditFormValues, type UseFormValues, mtprotoSettingsSchema, userCreateObjectSchema, userCreateSchema, userEditObjectSchema, userEditSchema } from '@/features/users/forms/user-form'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -25,8 +25,6 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
 import {
-  getGeneralSettings,
-  getGetGeneralSettingsQueryKey,
   getGetGroupsSimpleQueryKey,
   modifyUserById,
   setUserDisabledById,
@@ -46,9 +44,10 @@ import { parseDateInput } from '@/utils/dateTimeParsing'
 import { bytesToFormGigabytes, formatBytes, formGigabytesToBytes, gbToBytes } from '@/utils/formatByte'
 import { invalidateUserMetricsQueries, upsertUserInUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
+import { resetStrategyForSubmit } from '@/utils/resetStrategy'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import { generateWireGuardKeyPair, getWireGuardPublicKey } from '@/utils/wireguard'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarClock,
   CalendarPlus,
@@ -542,13 +541,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       },
     },
   )
-
-  const { data: generalSettings } = useQuery({
-    queryKey: getGetGeneralSettingsQueryKey(),
-    queryFn: () => getGeneralSettings(),
-    enabled: isDialogOpen,
-    refetchOnMount: true,
-  })
 
   const syncUserCacheFromApiResponse = (user: UserResponse, options?: { allowInsert?: boolean; notifySuccessCallback?: boolean }) => {
     upsertUserInUsersCache(queryClient, user, { allowInsert: options?.allowInsert ?? false })
@@ -1063,8 +1055,12 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
         const cleanedProxySettings = cleanProxySettings(values.proxy_settings)
         const mtprotoSettings = values.proxy_settings?.mtproto
         if (cleanedProxySettings && mtprotoSettings) {
-          // Send the hidden MTProto fields as loaded. An empty secret is null: the backend keeps the stored one (or generates one for a new user).
-          cleanedProxySettings.mtproto = { ...mtprotoSettings, secret: mtprotoSettings.secret?.trim() || null }
+          // An empty secret is null: the backend keeps the stored one (or generates one for a new user).
+          cleanedProxySettings.mtproto = {
+            ...mtprotoSettings,
+            secret: mtprotoSettings.secret?.trim() || null,
+            user_ad_tag: mtprotoSettings.user_ad_tag?.trim().toLowerCase() ?? '',
+          }
         }
         const hasProxySettings = !!cleanedProxySettings
 
@@ -1076,7 +1072,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
           ...preparedValues,
           data_limit: formGigabytesToBytes(normalizedDataLimitGb, editingUser ? editingUserData?.data_limit : undefined),
           hwid_limit: preparedValues.hwid_limit == null ? null : Number.isFinite(Number(preparedValues.hwid_limit)) ? Math.round(Number(preparedValues.hwid_limit)) : null,
-          data_limit_reset_strategy: canUseResetStrategy && hasDataLimit ? preparedValues.data_limit_reset_strategy : 'no_reset',
+          data_limit_reset_strategy: resetStrategyForSubmit(preparedValues.data_limit_reset_strategy, { allowed: canUseResetStrategy, editing: editingUser, hasDataLimit }),
           expire: preparedValues.expire,
           ...(hasProxySettings ? { proxy_settings: cleanedProxySettings } : {}),
         }
@@ -1242,7 +1238,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       shadowsocks: { password: generatePassword() },
       hysteria: { auth: uuidv4() },
       masque: { password: generatePassword() },
-      // keep the hidden MTProto fields (user_ad_tag, max_tcp_conns, max_unique_ips); only the secret rotates
+      // keep the MTProto ad tag and limits; only the secret rotates
       mtproto: { ...form.getValues('proxy_settings.mtproto'), secret: generateMtprotoSecret() },
       // WireGuard keys rotate through their dedicated control.
       wireguard: form.getValues('proxy_settings.wireguard'),
@@ -1320,9 +1316,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
             {} as Record<string, unknown>,
           )
 
-          if (protocol === 'shadowsocks' && !cleanedProtocolSettings.method) {
-            delete cleanedProtocolSettings.method
-          }
 
           if (Object.keys(cleanedProtocolSettings).length > 0) {
             acc[protocol] = cleanedProtocolSettings
@@ -1448,16 +1441,9 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       if (!editingUser) {
         form.setValue('proxy_settings', undefined)
         form.setValue('data_limit', 0)
-        if (generalSettings) {
-          const validMethods = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-poly1305'] as const
-          const method = validMethods.find(m => m === generalSettings.default_method)
-          if (method) {
-            form.setValue('proxy_settings.shadowsocks.method', method)
-          }
-        }
       }
     }
-  }, [isDialogOpen, editingUser, generalSettings, form])
+  }, [isDialogOpen, editingUser, form])
 
   const actionsMenu = editingUser && (
     <DropdownMenu modal={false} open={isActionsMenuOpen} onOpenChange={setActionsMenuOpen}>
@@ -2091,38 +2077,6 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                               </FormItem>
                             )}
                           />
-                          <FormField
-                            control={form.control}
-                            name="proxy_settings.shadowsocks.method"
-                            render={({ field }) => (
-                              <FormItem className="mb-2">
-                                <FormLabel>
-                                  {t('userDialog.proxySettings.shadowsocks')} {t('userDialog.proxySettings.method')}
-                                </FormLabel>
-                                <FormControl>
-                                  <Select
-                                    value={field.value ?? ''}
-                                    onValueChange={val => {
-                                      const methodValue = val || undefined
-                                      field.onChange(methodValue)
-                                      handleFieldChange('proxy_settings.shadowsocks.method', methodValue)
-                                    }}
-                                  >
-                                    <SelectTrigger>
-                                      <SelectValue placeholder={t('userDialog.proxySettings.method')} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="aes-128-gcm">aes-128-gcm</SelectItem>
-                                      <SelectItem value="aes-256-gcm">aes-256-gcm</SelectItem>
-                                      <SelectItem value="chacha20-ietf-poly1305">chacha20-ietf-poly1305</SelectItem>
-                                      <SelectItem value="xchacha20-poly1305">xchacha20-poly1305</SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
                           {/* Hysteria */}
                           <FormField
                             control={form.control}
@@ -2249,6 +2203,81 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
                               )
                             }}
                           />
+                          <FormField
+                            control={form.control}
+                            name="proxy_settings.mtproto.user_ad_tag"
+                            render={({ field }) => {
+                              const adTagIssue = mtprotoSettingsSchema.shape.user_ad_tag.safeParse(field.value).error?.issues[0]?.message
+                              return (
+                                <FormItem className="mb-2">
+                                  <FormLabel>{t('userDialog.proxySettings.mtprotoAdTag', { defaultValue: 'MTProto ad tag' })}</FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      {...field}
+                                      dir="ltr"
+                                      value={field.value ?? ''}
+                                      placeholder={t('userDialog.proxySettings.mtprotoAdTagPlaceholder', { defaultValue: "32 hex characters, or empty for the core's ad tag" })}
+                                      onChange={e => {
+                                        field.onChange(e)
+                                        form.trigger('proxy_settings.mtproto.user_ad_tag')
+                                        handleFieldChange('proxy_settings.mtproto.user_ad_tag', e.target.value)
+                                      }}
+                                    />
+                                  </FormControl>
+                                  <FormMessage>{adTagIssue && t(adTagIssue, { defaultValue: 'Must be empty or 32 hex characters' })}</FormMessage>
+                                </FormItem>
+                              )
+                            }}
+                          />
+                          <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {(
+                              [
+                                ['max_tcp_conns', 'mtprotoMaxTcpConns', 'MTProto max connections'],
+                                ['max_unique_ips', 'mtprotoMaxUniqueIps', 'MTProto max IPs'],
+                              ] as const
+                            ).map(([key, labelKey, defaultLabel]) => (
+                              <FormField
+                                key={key}
+                                control={form.control}
+                                name={`proxy_settings.mtproto.${key}`}
+                                render={({ field }) => {
+                                  const limitIssue = mtprotoSettingsSchema.shape[key].safeParse(field.value).error?.issues[0]?.message
+                                  return (
+                                    <FormItem>
+                                      <FormLabel>{t(`userDialog.proxySettings.${labelKey}`, { defaultValue: defaultLabel })}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          dir="ltr"
+                                          type="number"
+                                          inputMode="numeric"
+                                          min={0}
+                                          max={MTPROTO_LIMIT_MAX}
+                                          name={field.name}
+                                          ref={field.ref}
+                                          onBlur={field.onBlur}
+                                          value={field.value ? field.value : ''}
+                                          placeholder={t('userDialog.proxySettings.mtprotoLimitPlaceholder', { defaultValue: "Core's default" })}
+                                          onChange={e => {
+                                            const raw = e.target.value.trim()
+                                            const next = raw === '' ? 0 : Number(raw)
+                                            field.onChange(next)
+                                            form.trigger(`proxy_settings.mtproto.${key}`)
+                                            handleFieldChange(`proxy_settings.mtproto.${key}`, next)
+                                          }}
+                                        />
+                                      </FormControl>
+                                      <FormMessage>{limitIssue && t(limitIssue, { defaultValue: 'Must be a whole number from 0 to 4294967295' })}</FormMessage>
+                                    </FormItem>
+                                  )
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <p className="text-muted-foreground mb-2 text-xs">
+                            {t('userDialog.proxySettings.mtprotoLimitsHint', {
+                              defaultValue: "Empty uses the MTProto core's settings. Limits apply on each node separately.",
+                            })}
+                          </p>
                           <FormField
                             control={form.control}
                             name="proxy_settings.wireguard.private_key"

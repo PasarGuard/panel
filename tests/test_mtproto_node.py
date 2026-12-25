@@ -343,6 +343,7 @@ async def test_bulk_connect_writes_other_nodes_before_slow_mtproto_start(monkeyp
         writes.append({result["node_id"]: result["status"] for result in results})
         if any(result["node_id"] == 61 for result in results):
             xray_written.set()
+        return {result["node_id"]: NodeStatus.connecting for result in results}
 
     monkeypatch.setattr(node_operation_module.node_manager, "update_node", AsyncMock())
     monkeypatch.setattr(
@@ -377,7 +378,7 @@ async def test_bulk_connect_writes_other_nodes_before_slow_mtproto_start(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_bulk_connect_status_write_waits_for_user_load_on_shared_session(monkeypatch: pytest.MonkeyPatch):
+async def test_bulk_connect_loads_users_on_their_own_session(monkeypatch: pytest.MonkeyPatch):
     cores = {
         1: SimpleNamespace(type=CoreType.xray, inbounds=["vless"], protocols=frozenset()),
         2: SimpleNamespace(type=CoreType.mtproto, inbounds=["mtproto"], protocols=MTPROTO_ONLY),
@@ -387,13 +388,11 @@ async def test_bulk_connect_status_write_waits_for_user_load_on_shared_session(m
         SimpleNamespace(id=64, name="mtproto-node", status=NodeStatus.connecting, core_config_id=2),
     ]
     bridge_nodes = {node.id: _not_connected_bridge_node() for node in nodes}
-    loading = False
+    bulk_session = object()
 
-    async def read_users(*, db, inbound_tags, allowed_protocols):
-        nonlocal loading
-        loading = True
-        await asyncio.sleep(0.05)
-        loading = False
+    async def read_users(db):
+        # The other group may write its statuses on the bulk's session meanwhile, one operation at a time.
+        assert db is not bulk_session
         return []
 
     async def start_or_attach(pg_node, db_node, core, users, backend_type, *, force_start=False, stop_first=True):
@@ -401,24 +400,23 @@ async def test_bulk_connect_status_write_waits_for_user_load_on_shared_session(m
             await users()
         return INFO
 
-    async def bulk_update(db, results):
-        # Both groups share the bulk's session, which allows one operation at a time.
-        assert not loading
-
     monkeypatch.setattr(node_operation_module.core_manager, "get_cores", AsyncMock(return_value=cores))
-    monkeypatch.setattr(node_operation_module, "core_users", AsyncMock(side_effect=read_users))
+    read_users_mock = AsyncMock(side_effect=read_users)
+    monkeypatch.setattr(node_operation_module, "read_node_users", read_users_mock)
+    monkeypatch.setattr(node_operation_module, "core_users_from_rows", lambda rows, *_args: rows)
     monkeypatch.setattr(node_operation_module.node_manager, "update_node", AsyncMock())
     monkeypatch.setattr(
         node_operation_module.node_manager, "get_node", AsyncMock(side_effect=lambda node_id: bridge_nodes[node_id])
     )
     monkeypatch.setattr(NodeOperation, "_start_or_attach_node", AsyncMock(side_effect=start_or_attach))
-    bulk_update_mock = AsyncMock(side_effect=bulk_update)
+    bulk_update_mock = AsyncMock()
     monkeypatch.setattr(node_operation_module, "bulk_update_node_status", bulk_update_mock)
     monkeypatch.setattr(node_operation_module.notification, "connect_node", AsyncMock())
     monkeypatch.setattr(node_operation_module.notification, "error_node", AsyncMock())
 
-    await NodeOperation.__new__(NodeOperation)._connect_nodes_bulk_local(object(), nodes)
+    await NodeOperation.__new__(NodeOperation)._connect_nodes_bulk_local(bulk_session, nodes)
 
+    read_users_mock.assert_awaited_once()
     assert bulk_update_mock.await_count == 2
 
 
