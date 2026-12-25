@@ -977,14 +977,14 @@ class NodeOperation(BaseOperation):
             logger.error(f"Error getting system stats for node {node_id}: {e}")
             return None
 
-    async def get_user_online_stats_by_node(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
-        return await self._get_user_online_stats_impl(db, node_id, user_id)
+    async def get_user_online_stats_by_node(self, node_id: int, user_id: int) -> dict[int, int]:
+        return await self._get_user_online_stats_impl(node_id, user_id)
 
-    async def get_user_ip_list_by_node(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
-        return await self._get_user_ip_list_impl(db, node_id, user_id)
+    async def get_user_ip_list_by_node(self, node_id: int, user_id: int) -> UserIPList:
+        return await self._get_user_ip_list_impl(node_id, user_id)
 
-    async def get_user_ip_list_all_nodes(self, db: AsyncSession, user_id: int) -> UserIPListAll:
-        return await self._get_user_ip_list_all_impl(db, user_id)
+    async def get_user_ip_list_all_nodes(self, user_id: int) -> UserIPListAll:
+        return await self._get_user_ip_list_all_impl(user_id)
 
     async def _get_node_user_ip_list_safe(self, node_id: int, email: str) -> dict[str, int] | None:
         """Wrapper method that returns None instead of raising exceptions"""
@@ -1395,7 +1395,7 @@ class NodeOperation(BaseOperation):
             await self.handle_rpc_error(exc)
 
     # The routes have already loaded the user and checked access, so the three lookups below only need the id.
-    async def _get_user_online_stats_local(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
+    async def _get_user_online_stats_local(self, node_id: int, user_id: int) -> dict[int, int]:
         node = await node_manager.get_node(node_id)
 
         if node is None:
@@ -1411,13 +1411,13 @@ class NodeOperation(BaseOperation):
 
         return {node_id: stats.value}
 
-    async def _get_user_online_stats_remote(self, db: AsyncSession, node_id: int, user_id: int) -> dict[int, int]:
+    async def _get_user_online_stats_remote(self, node_id: int, user_id: int) -> dict[int, int]:
         try:
             return await node_nats_client.request("get_user_online_stats", {"node_id": node_id, "user_id": user_id})
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
-    async def _get_user_ip_list_local(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
+    async def _get_user_ip_list_local(self, node_id: int, user_id: int) -> UserIPList:
         email = f"{user_id}"
         ips = await self._get_node_user_ip_list_safe(node_id, email)
 
@@ -1426,14 +1426,14 @@ class NodeOperation(BaseOperation):
 
         return UserIPList(ips=ips)
 
-    async def _get_user_ip_list_remote(self, db: AsyncSession, node_id: int, user_id: int) -> UserIPList:
+    async def _get_user_ip_list_remote(self, node_id: int, user_id: int) -> UserIPList:
         try:
             data = await node_nats_client.request("get_user_ip_list", {"node_id": node_id, "user_id": user_id})
             return UserIPList.model_validate(data)
         except RuntimeError as exc:
             await self.handle_rpc_error(exc)
 
-    async def _get_user_ip_list_all_local(self, db: AsyncSession, user_id: int) -> UserIPListAll:
+    async def _get_user_ip_list_all_local(self, user_id: int) -> UserIPListAll:
         nodes = await node_manager.get_healthy_nodes()
         email = f"{user_id}"
 
@@ -1450,7 +1450,7 @@ class NodeOperation(BaseOperation):
 
         return UserIPListAll(nodes=results)
 
-    async def _get_user_ip_list_all_remote(self, db: AsyncSession, user_id: int) -> UserIPListAll:
+    async def _get_user_ip_list_all_remote(self, user_id: int) -> UserIPListAll:
         try:
             data = await node_nats_client.request("get_user_ip_list_all", {"user_id": user_id})
             return UserIPListAll.model_validate(data)
