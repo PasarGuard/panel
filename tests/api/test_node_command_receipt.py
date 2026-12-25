@@ -162,3 +162,20 @@ async def test_unanswered_sync_is_an_error(monkeypatch, error, code):
     with pytest.raises(HTTPException) as raised:
         await operation._sync_node_users_remote(None, 1, True)
     assert raised.value.status_code == code
+
+
+async def test_sync_answer_does_not_carry_the_node(monkeypatch):
+    # A node holds its API key; the API reads the node from the database instead
+    worker = NodeWorkerService()
+    node = SimpleNamespace(model_dump=lambda **_: {"api_key": "secret"})
+    monkeypatch.setattr("app.node.worker.core_manager", AsyncMock())
+    monkeypatch.setattr(worker, "_node_operator", SimpleNamespace(sync_node_users=AsyncMock(return_value=node)))
+    message = SimpleNamespace(data=b'{"action": "sync_node_users", "payload": {"node_id": 1}}', respond=AsyncMock())
+    await worker._run_sync(message)
+    assert json.loads(message.respond.await_args.args[0]) == {"ok": True, "data": None}
+
+    monkeypatch.setattr(node_operation_module.node_nats_client, "request", AsyncMock(return_value=None))
+    operation = NodeOperation(OperatorType.API)
+    monkeypatch.setattr(operation, "get_validated_node", AsyncMock(side_effect=["before", "after"]))
+    monkeypatch.setattr(node_operation_module.NodeResponse, "model_validate", staticmethod(lambda value: value))
+    assert await operation._sync_node_users_remote(None, 1, True) == "after"

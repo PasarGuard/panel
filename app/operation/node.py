@@ -1611,7 +1611,7 @@ class NodeOperation(BaseOperation):
         await self.get_validated_node(db, node_id)
         await NodeOperation._release_read_session(db)
         try:
-            data = await node_nats_client.request(
+            await node_nats_client.request(
                 "sync_node_users",
                 {"node_id": node_id, "flush_users": flush_users},
                 timeout=_MAINTENANCE_RPC_TIMEOUT,
@@ -1625,7 +1625,7 @@ class NodeOperation(BaseOperation):
             )
         except TimeoutError:
             await self.raise_error(message="The node worker is still syncing the users, check the node", code=504)
-        return NodeResponse.model_validate(data)
+        return NodeResponse.model_validate(await self.get_validated_node(db, node_id))
 
     @staticmethod
     async def refresh_node_versions(

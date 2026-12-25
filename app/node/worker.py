@@ -235,7 +235,7 @@ class NodeWorkerService(BaseRpcService):
             return
         await self._node_operator.disconnect_single_node(node_id)
 
-    async def _sync_node_users(self, data: dict) -> dict:
+    async def _sync_node_users(self, data: dict) -> None:
         node_id = data.get("node_id")
         flush_users = data.get("flush_users", False)
         if not node_id:
@@ -243,8 +243,8 @@ class NodeWorkerService(BaseRpcService):
         # Refresh from KV before syncing to avoid stale core/inbound cache races.
         await core_manager._reload_from_cache()
         async with GetDB() as db:
-            node = await self._node_operator.sync_node_users(db, node_id=node_id, flush_users=flush_users)
-        return node.model_dump(mode="json")
+            # Not returned: the API reads the node itself, its key has no business on NATS
+            await self._node_operator.sync_node_users(db, node_id=node_id, flush_users=flush_users)
 
     async def _get_node_system_stats(self, data: dict) -> dict:
         node_id = data.get("node_id")
