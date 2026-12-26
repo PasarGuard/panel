@@ -1,0 +1,20 @@
+[
+  [
+    "203.0.113.10",
+    "grpc",
+    62051,
+    "pasarguard://AMsAcQryYvJjAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
+  ],
+  [
+    "2001:db8::1",
+    "rest",
+    62051,
+    "pasarguard://BSABDbgAAAAAAAAAAAAAAAHyYvJjAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
+  ],
+  [
+    "node.example.org",
+    "grpc",
+    0,
+    "pasarguard://Cm5vZGUuZXhhbXBsZS5vcmfyYgAAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
+  ]
+]

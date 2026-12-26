@@ -4,7 +4,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import useDirDetection from '@/hooks/use-dir-detection'
 import { cn } from '@/lib/utils'
 import { UserListItem, UserResponse } from '@/service/api'
-import { getSelectedRowIds, nextRowSelection } from '@/utils/rowSelection'
+import { getSelectedRowIds } from '@/utils/rowSelection'
 import { ChevronDown, Rss } from 'lucide-react'
 import ActionButtons from './action-buttons'
 import { OnlineStatus } from './online-status'
@@ -21,14 +21,16 @@ interface DataTableProps<TData extends UserListItem, TValue> {
   isLoading?: boolean
   isFetching?: boolean
   onEdit?: (user: UserResponse) => void
+  selectedUserIds?: number[]
   onSelectionChange?: (selectedIds: number[]) => void
-  resetSelectionKey?: number
   view: UserViewPreferences
   allowedFields: UserFieldId[]
   groupNames: ReadonlyMap<number, string>
   previewExpanded?: boolean
 }
 
+// One array for all renders, a new one each time would rebuild the table
+const NO_SELECTION: number[] = []
 const SCROLLBAR_HIDE_DELAY = 900
 const SCROLLBAR_GAP = 6
 const SCROLLBAR_MIN_THUMB = 20
@@ -187,11 +189,11 @@ const ExpandedRowContent = memo(({ row, fields, groupNames }: { row: { original:
 )})
 
 export const DataTable = memo(
-  <TData extends UserListItem, TValue>({ columns, data, isLoading = false, isFetching = false, onEdit, onSelectionChange, resetSelectionKey = 0, view, allowedFields, groupNames, previewExpanded = false }: DataTableProps<TData, TValue>) => {
+  <TData extends UserListItem, TValue>({ columns, data, isLoading = false, isFetching = false, onEdit, selectedUserIds = NO_SELECTION, onSelectionChange, view, allowedFields, groupNames, previewExpanded = false }: DataTableProps<TData, TValue>) => {
     const { t } = useTranslation()
     const [expandedRow, setExpandedRow] = useState<number | null>(previewExpanded ? data[0]?.id ?? null : null)
     /** CSS :hover can stick after closing portaled menus; drive md+ row bg with pointer events instead. */
-    const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+    const rowSelection = useMemo<RowSelectionState>(() => Object.fromEntries(selectedUserIds.map(id => [String(id), true])), [selectedUserIds])
     const dir = useDirDetection()
     const isRTL = dir === 'rtl'
     const { scrollRef, headerRef, trackRef, thumbRef, onScroll, onThumbPointerDown, onThumbPointerMove, onThumbPointerUp, layout } = useTableOverlayScrollbar()
@@ -199,13 +201,10 @@ export const DataTable = memo(
 
     const handleRowSelectionChange = useCallback(
       (updater: RowSelectionState | ((old: RowSelectionState) => RowSelectionState)) => {
-        setRowSelection(prev => {
-          const next = typeof updater === 'function' ? updater(prev) : updater
-          onSelectionChange?.(getSelectedRowIds(next))
-          return next
-        })
+        const next = typeof updater === 'function' ? updater(rowSelection) : updater
+        onSelectionChange?.(getSelectedRowIds(next))
       },
-      [onSelectionChange],
+      [onSelectionChange, rowSelection],
     )
 
     // Memoize table configuration to prevent unnecessary re-renders
@@ -227,24 +226,6 @@ export const DataTable = memo(
     )
 
     const table = useReactTable(tableConfig)
-
-    // The reset key the selection was last cleared for; null so the first run clears it, as on every key change
-    const resetSelectionKeyRef = useRef<number | null>(null)
-
-    // Bulk actions must only target rows on screen: drop selected rows that a page, search or filter change, or a refresh, took away.
-    // A reset is handled in the same effect and wins, so pruning cannot bring back a selection the caller just cleared.
-    useEffect(() => {
-      const reset = resetSelectionKeyRef.current !== resetSelectionKey
-      resetSelectionKeyRef.current = resetSelectionKey
-      const next = nextRowSelection(
-        rowSelection,
-        data.map(row => String(row.id)),
-        reset,
-      )
-      if (next === rowSelection) return
-      setRowSelection(next)
-      onSelectionChange?.(getSelectedRowIds(next))
-    }, [data, onSelectionChange, resetSelectionKey, rowSelection])
 
     const handleRowToggle = useCallback((rowId: number) => {
       setExpandedRow(prev => (prev === rowId ? null : rowId))

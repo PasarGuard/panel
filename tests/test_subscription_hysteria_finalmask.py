@@ -206,11 +206,57 @@ def _assert_builders_read_quic_only_hop(inbound: SubscriptionInboundData):
     assert query["mports"] == ["20000-20010"]
     assert "obfs" not in query
     assert node["ports"] == "20000-20010"
-    assert node["hop-interval"] == "30s"
+    assert node["hop-interval"] == 30
     assert not node.get("obfs")
-    assert outbound["server_ports"] == ["20000-20010"]
+    # sing-box writes a port range with a colon
+    assert outbound["server_ports"] == ["20000:20010"]
     assert outbound["hop_interval"] == "30s"
     assert "obfs" not in outbound
+
+
+@pytest.mark.parametrize(
+    ("ports", "server_ports"),
+    [
+        ("443, 20000-20010,30000", ["443:443", "20000:20010", "30000:30000"]),
+        (["20000-20010", "30000:30005"], ["20000:20010", "30000:30005"]),
+        (443, ["443:443"]),
+    ],
+)
+async def test_singbox_hop_ports_are_ranges_with_a_colon(hysteria_inbound, ports, server_ports):
+    hysteria_inbound["finalmask"] = {"quicParams": {"udpHop": {"ports": ports}}}
+
+    assert _build_hysteria2(await _prepare())[2]["server_ports"] == server_ports
+
+
+@pytest.mark.parametrize(("interval", "hop_interval"), [("5-10", "5s"), ("30s", "30s"), (30, "30s"), ("30 s", "30s")])
+async def test_singbox_hop_interval_is_one_duration(hysteria_inbound, interval, hop_interval):
+    hysteria_inbound["finalmask"] = {"quicParams": {"udpHop": {"ports": "443", "interval": interval}}}
+
+    assert _build_hysteria2(await _prepare())[2]["hop_interval"] == hop_interval
+
+
+@pytest.mark.parametrize(
+    ("rate", "mbps"),
+    [
+        ("60 mbps", 60),
+        ("1g", 1000),
+        ("1 tbps", 1_000_000),
+        ("500kb", 1),
+        ("20000000", 20),  # Xray reads a number without a unit as bits per second
+        ("1000 bps", 1),
+        ("9" * 400, 2**31 - 1),  # too large for a float
+        (100, 100),
+        ("0", None),
+        (None, None),
+    ],
+)
+async def test_singbox_rates_are_whole_mbps(hysteria_inbound, rate, mbps):
+    hysteria_inbound["finalmask"] = {"quicParams": {"brutalUp": rate, "brutalDown": rate}}
+
+    outbound = _build_hysteria2(await _prepare())[2]
+
+    assert (outbound.get("up_mbps"), outbound.get("down_mbps")) == (mbps, mbps)
+    assert type(outbound.get("up_mbps")) is type(mbps)
 
 
 @pytest.mark.usefixtures("hysteria_inbound")

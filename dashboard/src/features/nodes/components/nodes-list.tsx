@@ -1,3 +1,4 @@
+import { PaginationControls } from '@/components/common/pagination-controls'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CircleFadingArrowUp, Power, PowerOff, RefreshCcw, Trash2, WifiSync } from 'lucide-react'
@@ -27,7 +28,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { inferNodeVerification, nodeFormDefaultValues, nodeFormSchema, type NodeFormValues } from '@/features/nodes/forms/node-form'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { NodeFilters, NodePaginationControls } from '@/features/nodes/components/node-filters'
+import { NodeFilters } from '@/features/nodes/components/node-filters'
 import NodeAdvanceSearchModal from '@/features/nodes/dialogs/node-advance-search-modal'
 import { nodeAdvanceSearchFormSchema, type NodeAdvanceSearchFormValue } from '@/features/nodes/forms/node-advance-search-form'
 import { ListGenerator } from '@/components/common/list-generator'
@@ -527,7 +528,7 @@ export default function NodesList() {
       toast.success(t('success', { defaultValue: 'Success' }), {
         description: t('nodes.bulkReconnectSuccess', {
           count: response.count,
-          defaultValue: '{{count}} nodes reconnected successfully.',
+          defaultValue: 'Reconnect of {{count}} nodes requested. The node status shows the result.',
         }),
       })
       clearSelection()
@@ -834,7 +835,7 @@ export default function NodesList() {
             </Card>
           )}
         </div>
-        {totalPages > 1 && <NodePaginationControls currentPage={currentPage} totalPages={totalPages} isLoading={isPageLoading} onPageChange={handlePageChange} />}
+        {totalPages > 1 && <PaginationControls currentPage={currentPage} totalPages={totalPages} isLoading={isPageLoading} onPageChange={handlePageChange} />}
 
         {(canCreateNodes || canUpdateNodes) && (
           <NodeModal

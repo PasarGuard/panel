@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import random
@@ -10,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -459,7 +460,9 @@ def test_postgres_user_traffic_update_uses_one_unnest_statement():
     sql = str(stmt.compile(dialect=postgresql.dialect()))
 
     assert "UPDATE users" in sql
-    assert "FROM unnest" in sql
+    assert "unnest(" in sql
+    # The rows are locked in id order first, so the update cannot deadlock with the other user writers
+    assert "ORDER BY locked_usage_users_users.id FOR NO KEY UPDATE" in sql
     assert "online_at" not in sql
     assert params == {"uids": [1, 2], "traffic_values": [40, 20]}
 
@@ -903,6 +906,43 @@ async def test_record_user_stats_batched_skips_missing_users(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_sqlite_usage_preserves_existing_bucket_across_upgrade(session_factory):
+    if await record_usages.get_dialect() != "sqlite":
+        pytest.skip("SQLite stores timestamp keys as text")
+    bucket = datetime(2026, 1, 2, 3, 10, tzinfo=UTC)
+    async with session_factory() as session:
+        user = User(username="usage-upgrade")
+        node = Node(
+            name="usage-upgrade",
+            address="10.0.0.1",
+            port=1000,
+            api_port=1001,
+            server_ca="ca",
+            api_key="key",
+            core_config_id=None,
+        )
+        session.add_all([user, node])
+        await session.flush()
+        # The previous UNION ALL writer used sqlite3's datetime adapter.
+        await session.execute(
+            text(
+                "INSERT INTO node_user_usages (created_at, user_id, node_id, used_traffic) "
+                "VALUES ('2026-01-02 03:10:00+00:00', :uid, :node_id, 10)"
+            ),
+            {"uid": user.id, "node_id": node.id},
+        )
+        await session.commit()
+
+    row = {"uid": user.id, "node_id": node.id, "created_at": bucket, "value": 4}
+    await record_usages._write_node_user_usage_params(
+        "sqlite", [row, row, dict(row, created_at=bucket + timedelta(minutes=10))]
+    )
+    async with session_factory() as session:
+        rows = await session.execute(text("SELECT created_at, used_traffic FROM node_user_usages ORDER BY created_at"))
+        assert rows.all() == [("2026-01-02 03:10:00+00:00", 18), ("2026-01-02 03:20:00+00:00", 4)]
+
+
+@pytest.mark.asyncio
 async def test_node_user_usage_history_skips_deleted_nodes(session_factory):
     async with session_factory() as session:
         user = User(username="user", proxy_settings=ProxyTable().dict(no_obj=True))
@@ -1278,8 +1318,9 @@ class _DeadlockOrig(Exception):
 
 
 class _FakeBeginConn:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     async def execute(self, stmt, params=None):
         return await self._execute(stmt, params)
@@ -1288,18 +1329,56 @@ class _FakeBeginConn:
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
+        if self._exit_error is not None:
+            raise self._exit_error
         return False
 
 
 class _FakeEngine:
-    def __init__(self, execute):
+    def __init__(self, execute, exit_error=None):
         self._execute = execute
+        self._exit_error = exit_error
 
     def execution_options(self, **_kwargs):
         return self
 
     def begin(self):
-        return _FakeBeginConn(self._execute)
+        return _FakeBeginConn(self._execute, self._exit_error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("statement_fails", [False, True], ids=["commit", "rollback"])
+async def test_combined_traffic_does_not_replay_after_transaction_exit_error(monkeypatch, statement_fails):
+    # The exception text matches the retry predicate, but says nothing reliable
+    # about the outcome of the transaction when it comes from context exit.
+    exit_error = OperationalError(None, None, Exception("connection lost while reporting a deadlock"))
+    execute = AsyncMock(side_effect=RuntimeError("statement failed") if statement_fails else None)
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute, exit_error))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="postgresql"))
+    sleep = AsyncMock()
+    monkeypatch.setattr(record_usages.asyncio, "sleep", sleep)
+
+    with pytest.raises(OperationalError) as raised:
+        await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+
+    assert raised.value is exit_error
+    execute.assert_awaited_once_with("combined", None)
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_combined_traffic_falls_back_after_statement_deadlock_retries(monkeypatch):
+    deadlock = OperationalError("combined", {}, _DeadlockOrig())
+    execute = AsyncMock(side_effect=[deadlock] * record_usages.DEADLOCK_MAX_RETRIES + [None])
+    monkeypatch.setattr(record_usages, "engine", _FakeEngine(execute))
+    monkeypatch.setattr(record_usages, "get_dialect", AsyncMock(return_value="mysql"))
+    monkeypatch.setattr(record_usages.asyncio, "sleep", AsyncMock())
+
+    assert not await record_usages._write_traffic_with_online_at("combined", None, "traffic only", None)
+    assert [call.args[0] for call in execute.await_args_list] == [
+        *(["combined"] * record_usages.DEADLOCK_MAX_RETRIES),
+        "traffic only",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1678,3 +1757,31 @@ async def test_node_and_outbound_history_share_one_bucket(monkeypatch: pytest.Mo
         node_bucket = await session.scalar(select(NodeUsage.created_at))
         outbound_bucket = await session.scalar(select(NodeOutboundUsage.created_at))
         assert node_bucket.replace(tzinfo=UTC) == outbound_bucket.replace(tzinfo=UTC)
+
+
+def test_history_rows_are_sorted_node_major_for_fk_lock_order(monkeypatch: pytest.MonkeyPatch):
+    # FK parent locks on nodes.id must be taken in ascending node order or the
+    # multi-row VALUES upsert deadlocks against the node traffic UPDATE (#1277)
+    bucket = datetime(2026, 8, 14, 18, 30, tzinfo=UTC)
+    rows = [
+        {"uid": 329, "value": 1, "node_id": 45, "created_at": bucket},
+        {"uid": 2317, "value": 1, "node_id": 1, "created_at": bucket},
+        {"uid": 5, "value": 1, "node_id": 19, "created_at": bucket},
+        {"uid": 2, "value": 1, "node_id": None, "created_at": bucket},
+    ]
+    seen_batches = []
+
+    async def fake_safe_execute(stmt, params=None, max_retries=5):
+        seen_batches.append(params)
+
+    monkeypatch.setattr(record_usages, "safe_execute", fake_safe_execute)
+
+    asyncio.run(record_usages._write_node_user_usage_params("mysql", rows))
+
+    assert len(seen_batches) == 1
+    assert [(row["node_id"], row["uid"]) for row in seen_batches[0]] == [
+        (None, 2),
+        (1, 2317),
+        (19, 5),
+        (45, 329),
+    ]

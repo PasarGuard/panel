@@ -26,8 +26,7 @@ def setup_middleware(app: FastAPI):
         app.add_middleware(PanelGZipMiddleware, minimum_size=server_settings.gzip_minimum_size, compresslevel=6)
     if server_settings.proxy_headers:
         app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=server_settings.forwarded_allow_ips)
-    app.add_middleware(RequestProcessTimeLoggingMiddleware, access_logger=get_logger("uvicorn.access"))
-    # Added last so it is the outermost user middleware: oversized uploads are rejected before
-    # any endpoint buffers them, and it can still turn a streamed overflow into a clean 413.
+    # Outside everything that reads a body, but inside the access log, so refused requests are logged too.
     if server_settings.max_request_body_size > 0:
         app.add_middleware(MaxRequestBodySizeMiddleware, max_body_size=server_settings.max_request_body_size)
+    app.add_middleware(RequestProcessTimeLoggingMiddleware, access_logger=get_logger("uvicorn.access"))

@@ -19,6 +19,8 @@ export interface BulkActionItem {
 
 interface BulkActionsBarProps {
   selectedCount: number
+  /** Selected rows that are not on the current page */
+  offPageCount?: number
   onClear: () => void
   actions?: BulkActionItem[]
   onDelete?: () => void
@@ -28,7 +30,7 @@ interface BulkActionsBarProps {
   onApplyTemplate?: () => void
 }
 
-export const BulkActionsBar = memo(({ selectedCount, onClear, actions, onDelete, onResetUsage, onRevokeSub, onChangeOwner, onApplyTemplate }: BulkActionsBarProps) => {
+export const BulkActionsBar = memo(({ selectedCount, offPageCount = 0, onClear, actions, onDelete, onResetUsage, onRevokeSub, onChangeOwner, onApplyTemplate }: BulkActionsBarProps) => {
   const { t } = useTranslation()
   const defaultActions: Array<BulkActionItem | null> = [
     onDelete
@@ -94,6 +96,7 @@ export const BulkActionsBar = memo(({ selectedCount, onClear, actions, onDelete,
       >
         <span className="text-xs font-medium whitespace-nowrap sm:text-sm">
           {selectedCount} {t('bulk.targets')}
+          {offPageCount > 0 && <span className="text-muted-foreground block sm:inline"> ({t('bulk.onOtherPages', { count: offPageCount, defaultValue: '{{count}} on other pages' })})</span>}
         </span>
         {directActions.map(action => (
           <div key={action.key} className="contents">

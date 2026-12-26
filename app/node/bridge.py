@@ -23,12 +23,15 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 
+from packaging.version import InvalidVersion, Version
 from PasarGuardNodeBridge import Health, NodeAPIError, NodeType, PasarGuardNode
 from PasarGuardNodeBridge.common.service_pb2 import User
 from PasarGuardNodeBridge.grpclib import Node as GrpcNode
 from PasarGuardNodeBridge.rest import Node as RestNode
 from PasarGuardNodeBridge.storage import ClaimedUser, LifecycleLease, LifecycleStatus
 
+from app.core.manager import core_manager
+from app.core.xray import XRayConfig
 from config import nats_settings
 
 _queued_sync: ContextVar[bool] = ContextVar("queued_node_user_sync", default=False)
@@ -46,8 +49,34 @@ BULK_ROUND_SECONDS = 5.0
 BULK_RETRY_INITIAL_SECONDS = 1.0
 BULK_RETRY_MAX_SECONDS = 30.0
 
+# Node v0.5.8 must ship PasarGuard/node#142 before this panel is deployed.
+MIN_INBOUND_SHADOWSOCKS_NODE_VERSION = Version("0.5.8")
+# From this version (PasarGuard/node#151) a node applies the users of a Start or a full sync to its running core.
+# Older ones ignore them in a Start, or restart the core and cut every connection.
+MIN_LIVE_FULL_SYNC_NODE_VERSION = Version("0.5.8")
+
 RefreshHandler = Callable[[str, list[str]], Awaitable[list[User]]]
 _refresh_handler: RefreshHandler | None = None
+
+
+def require_inbound_shadowsocks_support(node_version: str) -> None:
+    try:
+        if Version(node_version) >= MIN_INBOUND_SHADOWSOCKS_NODE_VERSION:
+            return
+    except InvalidVersion:
+        pass
+    raise NodeAPIError(
+        412,
+        f"Classic Shadowsocks inbounds require node v{MIN_INBOUND_SHADOWSOCKS_NODE_VERSION} or newer "
+        f"(reported: {node_version or 'unknown'}). Upgrade the node first.",
+    )
+
+
+def supports_live_full_sync(node_version: str) -> bool:
+    try:
+        return Version(node_version) >= MIN_LIVE_FULL_SYNC_NODE_VERSION
+    except InvalidVersion:
+        return False
 
 
 def register_refresh_handler(handler: RefreshHandler | None) -> None:
@@ -59,10 +88,6 @@ def register_refresh_handler(handler: RefreshHandler | None) -> None:
     """
     global _refresh_handler
     _refresh_handler = handler
-
-
-def get_refresh_handler() -> RefreshHandler | None:
-    return _refresh_handler
 
 
 def _has_wireguard_identity(user: User) -> bool:
@@ -217,7 +242,20 @@ class _QueuedBatchSync:
         fresh = {user.email: user for user in await handler(self.node_id, [user.email for user in users])}
         return [_keep_removal_credentials(fresh[user.email], user) if user.email in fresh else user for user in users]
 
+    async def _require_core_node_support(self, node_version: str | None = None) -> None:
+        core_id = (await self.get_extra()).get("core_config_id")
+        if core_id is None:
+            return
+        core = await core_manager.get_core(core_id)
+        if isinstance(core, XRayConfig) and core.has_classic_shadowsocks:
+            require_inbound_shadowsocks_support(await self.node_version() if node_version is None else node_version)
+
+    async def sync_users(self, users, flush_pending=False, timeout=None):
+        await self._require_core_node_support()
+        return await super().sync_users(users, flush_pending, timeout)
+
     async def sync_users_chunked(self, users, chunk_size=100, flush_pending=False, timeout=None):
+        await self._require_core_node_support()
         if not _queued_sync.get() or not users:
             return await super().sync_users_chunked(users, chunk_size, flush_pending, timeout)
 
@@ -233,6 +271,7 @@ class _QueuedBatchSync:
         # Bounded queue claims still need the efficient delta-batch endpoint.
         # Keep explicit per-user fallbacks outside the background worker intact.
         if not _queued_sync.get() or not users:
+            await self._require_core_node_support()
             return await super()._sync_batch_users(users)
         supported, _ = await self._supports_chunked_sync()
         if supported:
@@ -241,6 +280,7 @@ class _QueuedBatchSync:
             )
 
         async def send():
+            await self._require_core_node_support()
             current = await self._current_state(users)
             return await super(_QueuedBatchSync, self)._sync_batch_users(current)
 
@@ -368,6 +408,7 @@ class _QueuedBatchSync:
             if users:
                 supported, _ = await self._supports_chunked_sync()
                 if supported:
+                    await self._require_core_node_support()
                     current = await self._current_state(users)
                     held.check()
                     failed = await super().sync_users_chunked(
@@ -409,6 +450,7 @@ class _QueuedBatchSync:
         await self._user_sync_store.clear(self.node_id)
 
     async def connect(self, node_version: str, core_version: str, tasks: list | None = None):
+        await self._require_core_node_support(node_version)
         await super().connect(node_version, core_version, tasks)
         # Work may have queued while this object was detached (or was left by
         # a sibling). An empty poll is index-only and lets the worker idle out.

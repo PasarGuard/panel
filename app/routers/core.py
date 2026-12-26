@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from app.db import AsyncSession, get_db
@@ -47,7 +47,8 @@ async def _restart_deleted_core_nodes(db: AsyncSession, node_ids: list[int]) -> 
         ),
         load_usage_logs=False,
     )
-    await node_operator.connect_nodes_bulk(db, nodes, force_start=True)
+    await NodeOperation._release_read_session(db)
+    await node_operator.connect_nodes_bulk(None, nodes, force_start=True)
 
 
 @router.post("", response_model=CoreResponse, status_code=status.HTTP_201_CREATED)
@@ -71,13 +72,15 @@ async def scan_reality_target(
 @router.post("/certificate-fingerprint", response_model=CertificateFingerprintResponse)
 async def get_core_certificate_fingerprint(
     request: CertificateFingerprintRequest,
-    _: AdminDetails = Depends(require_permission("cores", "read")),
+    admin: AdminDetails = Depends(require_permission("cores", "read")),
 ):
     """Hash a PEM string, a panel-local certificate file, or a live TLS server's leaf certificate.
 
     Provide exactly one source. Live probes support private node addresses and self-signed
     certificates. A retrieved fingerprint must be verified independently before trusting it.
     """
+    if request.pem is None and not admin.is_owner:
+        raise HTTPException(403, "Only the owner can inspect panel files or remote TLS endpoints")
     return await core_operator.certificate_fingerprint(request)
 
 
@@ -113,7 +116,9 @@ async def modify_core_config(
     if restart_nodes:
         # Nodes apply routing and outbound edits to the running Xray, so only
         # other edits need the Stop that forces a restart.
-        await node_operator.restart_all_node(db=db, core_id=core_id, admin=admin, stop_first=not result.live_on_nodes)
+        await node_operator.restart_all_node(
+            db=db, core_id=core_id, admin=admin, stop_first=not result.live_on_nodes, after_save=True
+        )
 
     return result.core
 

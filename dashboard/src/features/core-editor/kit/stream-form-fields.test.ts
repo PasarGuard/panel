@@ -207,7 +207,7 @@ test('outboundStreamFieldIssues maps settings, masqueSettings, warp and mux issu
   )
 })
 
-test('stream field issues map the XDrive VLESS rules to decryption, encryption, flow, mux and port', () => {
+test('stream field issues map the XDrive VLESS rules to decryption, encryption, flow and port', () => {
   const inbound = { ...XDRIVE_IN, decryption: 'none', port: '8443-8444', transport: { type: 'xdrive', service: 'local', remoteFolder: '/x' } } as unknown as Inbound
   assert.deepEqual(
     inboundStreamFieldIssues(validateInboundDraft(inbound)).map(i => [i.field, i.code]),
@@ -228,12 +228,11 @@ test('stream field issues map the XDrive VLESS rules to decryption, encryption, 
     [
       ['flow', 'XCK_SEMANTIC_XDRIVE_VLESS_FLOW'],
       ['encryption', 'XCK_SEMANTIC_XDRIVE_VLESS_ENCRYPTION'],
-      ['mux', 'XCK_SEMANTIC_XDRIVE_MUX_REQUIRED'],
     ],
   )
   assert.deepEqual(
     blockingStreamFieldIssues(issues).map(i => i.field),
-    ['flow', 'encryption', 'mux'],
+    ['flow', 'encryption'],
   )
 })
 

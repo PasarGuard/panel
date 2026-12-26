@@ -1,62 +1,47 @@
 from app.models.admin import AdminDetails
 from app.models.settings import NotificationSettings
 from app.notification.client import send_telegram_message
-from app.notification.helpers import get_telegram_channel, mask_password
+from app.notification.helpers import mask_password
 from app.settings import notification_settings
 from app.utils.helpers import escape_tg_html
 from app.utils.system import readable_size
 
 from . import messages
+from .utils import send_notification
 
 ENTITY = "admin"
 
 
-async def create_admin(admin: AdminDetails, by: str):
+async def _send_admin_change(admin: AdminDetails, by: str, template: str):
     username, role, by = escape_tg_html((admin.username, admin.role.name if admin.role else "unknown", by))
-    data = messages.CREATE_ADMIN.format(
+    data = template.format(
         username=username,
         role=role,
         status=admin.status.value,
         used_traffic=readable_size(admin.used_traffic),
         by=by,
     )
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
+
+
+async def create_admin(admin: AdminDetails, by: str):
+    await _send_admin_change(admin, by, messages.CREATE_ADMIN)
 
 
 async def modify_admin(admin: AdminDetails, by: str):
-    username, role, by = escape_tg_html((admin.username, admin.role.name if admin.role else "unknown", by))
-    data = messages.MODIFY_ADMIN.format(
-        username=username,
-        role=role,
-        status=admin.status.value,
-        used_traffic=readable_size(admin.used_traffic),
-        by=by,
-    )
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await _send_admin_change(admin, by, messages.MODIFY_ADMIN)
 
 
 async def remove_admin(username: str, by: str):
     username, by = escape_tg_html((username, by))
     data = messages.REMOVE_ADMIN.format(username=username, by=by)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
 
 
 async def admin_reset_usage(admin: AdminDetails, by: str):
     username, by = escape_tg_html((admin.username, by))
     data = messages.ADMIN_RESET_USAGE.format(username=username, by=by)
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)
 
 
 async def admin_usage_limit_reached(admin: AdminDetails, usage_percentage: int, threshold: int):
@@ -81,7 +66,4 @@ async def admin_login(username: str, password: str, client_ip: str, success: boo
         password="🔒" if success else password,
         client_ip=client_ip,
     )
-    settings: NotificationSettings = await notification_settings()
-    if settings.notify_telegram:
-        chat_id, topic_id = get_telegram_channel(settings, ENTITY)
-        await send_telegram_message(data, chat_id, topic_id)
+    await send_notification(ENTITY, data)

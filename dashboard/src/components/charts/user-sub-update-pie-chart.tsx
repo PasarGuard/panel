@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
-import UserSubUpdateStatsModal from '@/features/users/dialogs/user-sub-update-stats-modal'
+import StatsDistributionDialog from '@/features/users/dialogs/stats-distribution-dialog'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { useChartViewType } from '@/hooks/use-chart-view-type'
 import { useChartPeriodLimit } from '@/hooks/use-chart-period-limit'
@@ -749,7 +749,8 @@ function UserSubUpdatePieChart({ username, adminId }: UserSubUpdatePieChartProps
       )}
     </Card>
 
-    <UserSubUpdateStatsModal
+    <StatsDistributionDialog
+      variant="subscription-clients"
       open={modalOpen}
       onClose={() => setModalOpen(false)}
       data={selectedData}
