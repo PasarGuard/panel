@@ -27,8 +27,8 @@ from app.utils.crypto import hash_api_key, verify_api_key
 from config import auth_settings, runtime_settings
 
 # Content-addressed pg-node.sh from PasarGuard/scripts. Release scripts before panel.
-INSTALLER_BLOB = "b67769da7afdb3fcffb9097eb808ba2ac8a5f48d"
-INSTALLER_SHA256 = "52382f2f7fa9aa58c20dc3df554a652bad79b16dd4c416b15364f08ce6f9b33e"
+INSTALLER_BLOB = "37c8d909f1e2e76dce678eceffb92bfae5c64175"
+INSTALLER_SHA256 = "266312c1ca2b1b18f0bd873c08eba1e60b6fd67fc3444cd6d01ba742a54ff391"
 
 
 def install_command(settings: Invitation, invitation_id: str, secret: str, progress: str) -> str:
