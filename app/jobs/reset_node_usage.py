@@ -3,8 +3,7 @@ from datetime import UTC, datetime as dt, timedelta as td
 
 from app import notification, scheduler
 from app.db import GetDB
-from app.db.crud.node import bulk_reset_node_usage, get_nodes_to_reset_usage
-from app.db.models import NodeStatus
+from app.db.crud.node import reset_scheduled_node_usage
 from app.jobs.dependencies import SYSTEM_ADMIN
 from app.models.node import NodeResponse
 from app.operation import OperatorType
@@ -18,10 +17,7 @@ node_operator = NodeOperation(operator_type=OperatorType.SYSTEM)
 
 async def reset_node_data_usage():
     async with GetDB() as db:
-        nodes = await get_nodes_to_reset_usage(db)
-        limited_node_ids = {node.id for node in nodes if node.status == NodeStatus.limited}
-
-        updated_nodes = await bulk_reset_node_usage(db, nodes)
+        updated_nodes, limited_node_ids = await reset_scheduled_node_usage(db)
 
         for db_node in updated_nodes:
             node = NodeResponse.model_validate(db_node)
