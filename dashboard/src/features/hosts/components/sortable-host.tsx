@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { cn } from '@/lib/utils'
 import HostActionsMenu from './host-actions-menu'
+import HostInvalidSettings from '@/features/hosts/components/host-invalid-settings'
 import type { ReactNode } from 'react'
 
 interface SortableHostProps {
@@ -79,6 +80,7 @@ export default function SortableHost({ host, onEdit, onDuplicate, onDataChanged,
               <span>{t('inbound')}: </span>
               <span dir="ltr">{host.inbound_tag ?? ''}</span>
             </div>
+            <HostInvalidSettings host={host} />
           </div>
           <HostActionsMenu host={host} onEdit={onEdit} onDuplicate={onDuplicate} onDataChanged={onDataChanged} canUpdate={canUpdate} canCreate={canCreate} />
         </div>

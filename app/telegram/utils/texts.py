@@ -16,10 +16,8 @@ u = html_decoration.underline
 ln = html_decoration.link
 p = html_decoration.pre
 pl = html_decoration.pre_language
-sp = html_decoration.spoiler
 st = html_decoration.strikethrough
 bl = html_decoration.blockquote
-ebl = html_decoration.expandable_blockquote
 
 
 class Button:
@@ -91,14 +89,15 @@ class Message:
     syncing = "🔄 Syncing..."
     synced = "✅ Users successfully Synced"
     reconnecting_nodes = "🔌 Reconnecting all nodes..."
-    nodes_reconnected = "✅ All nodes reconnected successfully"
+    nodes_reconnected = "✅ Reconnect of all nodes requested"
     choose_a_template = "📦 Choose a Template:"
     v2ray_links_unavailable = "❌ No V2Ray links available for this user."
 
     @staticmethod
-    def start(stats: SystemStats):
+    def start(stats: SystemStats, data_limit: int | None):
         memory_percentage = int(stats.mem_used / stats.mem_total * 100) if stats.mem_total else 0
         disk_percentage = int(stats.disk_used / stats.disk_total * 100) if stats.disk_total else 0
+        data_limit_text = c(readable_size(data_limit)) if data_limit else "∞"
         return f"""\
 ⚙ {b("PasarGuard Version")}: {c(stats.version)}
 
@@ -106,7 +105,7 @@ class Message:
 🎛 {b("CPU Cores")}: {c(stats.cpu_cores)}
 📈 {b("Memory")}: {c(readable_size(stats.mem_used))} / {c(readable_size(stats.mem_total))} ({c(memory_percentage)} %)
 💽 {b("Disk")}: {c(readable_size(stats.disk_used))} / {c(readable_size(stats.disk_total))} ({c(disk_percentage)} %)
-🌐 {b("Total Data Usage")}: {c(readable_size(stats.outgoing_bandwidth + stats.incoming_bandwidth))}
+🌐 {b("Total Data Usage")}: {c(readable_size(stats.outgoing_bandwidth + stats.incoming_bandwidth))} / {data_limit_text}
 
 👥 {b("Total Users")}: {c(stats.total_user)}
 🟢 {b("Online Users")}: {c(stats.online_users)}

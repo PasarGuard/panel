@@ -234,8 +234,9 @@ class NatsNotificationQueue(NotificationQueue):
         if info.state.consumer_count:
             # Never delete messages owned by a different durable consumer.
             consumer = await self._js.consumer_info(self.STREAM_NAME, self.CONSUMER_NAME)
-        if self._retention == RetentionPolicy.LIMITS and consumer is not None:
-            # Only the contiguous acknowledged prefix is safe to purge.
+        if self._retention == RetentionPolicy.LIMITS and consumer is not None and consumer.ack_floor.stream_seq:
+            # Only the contiguous acknowledged prefix is safe to purge. Without one the call would name sequence 1,
+            # which NATS 2.10 takes as the whole stream.
             await self._js.purge_stream(self.STREAM_NAME, seq=consumer.ack_floor.stream_seq + 1)
             info = await self._js.stream_info(self.STREAM_NAME)
 

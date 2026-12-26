@@ -1,13 +1,15 @@
+import { fetcher } from '@/service/http'
 import { Card, CardContent } from '@/components/ui/card'
 import { type HostAdvanceSearchFormValues, hostAdvanceSearchFormSchema } from '@/features/hosts/forms/host-advance-search-form'
-import { HostFormSchema, hostFormDefaultValues, mapHostFragmentSettingsForForm, mapMasqueXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
+import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
 import HostAdvanceSearchModal from '@/features/hosts/dialogs/host-advance-search-modal'
 import { type HostListFilters, HostFilters } from '@/features/hosts/components/host-filters'
+import { getInvalidSettings } from '@/features/hosts/components/host-invalid-settings'
 import { ListGenerator } from '@/components/common/list-generator'
 import { ListGeneratorGrid } from '@/components/common/list-generator-grid'
 import { useHostsListColumns } from '@/features/hosts/components/use-hosts-list-columns'
 import { usePersistedViewMode } from '@/hooks/use-persisted-view-mode'
-import { BaseHost, CreateHost, createHost, getGetHostsQueryKey, modifyHosts, useBulkDeleteHosts, useBulkDisableHosts, useBulkEnableHosts, useGetInboundDetails } from '@/service/api'
+import { BaseHost, CreateHost, createHost, getGetHostsQueryKey, useBulkDeleteHosts, useBulkDisableHosts, useBulkEnableHosts, useGetInboundDetails } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { closestCenter, DndContext, DragEndEvent, KeyboardSensor, PointerSensor, UniqueIdentifier, useSensor, useSensors } from '@dnd-kit/core'
 import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
@@ -22,6 +24,160 @@ import SortableHost from './sortable-host'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
+
+function mapHostMuxSettings(settings: BaseHost['mux_settings']) {
+  return settings
+    ? {
+        xray: settings.xray
+          ? {
+              enabled: settings.xray.enabled ?? false,
+              maxInnerConns: settings.xray.maxInnerConns ?? (settings.xray.xudpMaxInnerConns != null ? 0 : (settings.xray.concurrency ?? 0) < 0 ? 0 : Math.max(128, settings.xray.concurrency ?? 0)),
+              xudpMaxInnerConns: settings.xray.xudpMaxInnerConns ?? Math.max(0, settings.xray.xudpConcurrency ?? 0),
+              maxReuseTimes: settings.xray.maxReuseTimes,
+              xudpMaxReuseTimes: settings.xray.xudpMaxReuseTimes,
+              xudp_proxy_443: settings.xray.xudpProxyUDP443 ?? 'reject',
+            }
+          : undefined,
+        sing_box: settings.sing_box
+          ? {
+              enable: settings.sing_box.enable ?? false,
+              protocol: settings.sing_box.protocol ?? 'smux',
+              max_connections: settings.sing_box.max_connections ?? null,
+              max_streams: settings.sing_box.max_streams ?? null,
+              min_streams: settings.sing_box.min_streams ?? null,
+              padding: settings.sing_box.padding ?? null,
+              brutal: settings.sing_box.brutal ?? null,
+            }
+          : undefined,
+        clash: settings.clash
+          ? {
+              enable: settings.clash.enable ?? false,
+              protocol: settings.clash.protocol ?? 'smux',
+              max_connections: settings.clash.max_connections ?? null,
+              max_streams: settings.clash.max_streams ?? null,
+              min_streams: settings.clash.min_streams ?? null,
+              padding: settings.clash.padding ?? null,
+              brutal: settings.clash.brutal ?? null,
+              statistic: settings.clash.statistic ?? null,
+              only_tcp: settings.clash.only_tcp ?? null,
+            }
+          : undefined,
+      }
+    : undefined
+}
+
+function mapHostTransportSettings(settings: BaseHost['transport_settings']) {
+  return settings
+    ? {
+        masque_settings: settings.masque_settings
+          ? {
+              remote_dns: settings.masque_settings.remote_dns ?? [],
+              xmux: mapXmuxForForm(settings.masque_settings.xmux),
+            }
+          : undefined,
+        xdrive_settings: settings.xdrive_settings
+          ? {
+              xmux: mapXmuxForForm(settings.xdrive_settings.xmux),
+            }
+          : undefined,
+        xhttp_settings: settings.xhttp_settings
+          ? {
+              mode: settings.xhttp_settings.mode ?? undefined,
+              no_grpc_header: settings.xhttp_settings.no_grpc_header === null ? undefined : !!settings.xhttp_settings.no_grpc_header,
+              x_padding_bytes: settings.xhttp_settings.x_padding_bytes ?? undefined,
+              x_padding_obfs_mode: settings.xhttp_settings.x_padding_obfs_mode === null ? undefined : !!settings.xhttp_settings.x_padding_obfs_mode,
+              x_padding_key: settings.xhttp_settings.x_padding_key ?? undefined,
+              x_padding_header: settings.xhttp_settings.x_padding_header ?? undefined,
+              x_padding_placement: settings.xhttp_settings.x_padding_placement ?? undefined,
+              x_padding_method: settings.xhttp_settings.x_padding_method ?? undefined,
+              uplink_http_method: settings.xhttp_settings.uplink_http_method ?? undefined,
+              session_placement: settings.xhttp_settings.session_placement ?? undefined,
+              session_key: settings.xhttp_settings.session_key ?? undefined,
+              session_id_table: settings.xhttp_settings.session_id_table ?? undefined,
+              session_id_length: settings.xhttp_settings.session_id_length ?? undefined,
+              seq_placement: settings.xhttp_settings.seq_placement ?? undefined,
+              seq_key: settings.xhttp_settings.seq_key ?? undefined,
+              uplink_data_placement: settings.xhttp_settings.uplink_data_placement ?? undefined,
+              uplink_data_key: settings.xhttp_settings.uplink_data_key ?? undefined,
+              uplink_chunk_size: settings.xhttp_settings.uplink_chunk_size ?? undefined,
+              sc_max_each_post_bytes: settings.xhttp_settings.sc_max_each_post_bytes ?? undefined,
+              sc_min_posts_interval_ms: settings.xhttp_settings.sc_min_posts_interval_ms ?? undefined,
+              download_settings: settings.xhttp_settings.download_settings ?? undefined,
+              xmux: mapXmuxForForm(settings.xhttp_settings.xmux),
+            }
+          : undefined,
+        grpc_settings: settings.grpc_settings
+          ? {
+              multi_mode: settings.grpc_settings.multi_mode === null ? undefined : !!settings.grpc_settings.multi_mode,
+              idle_timeout: settings.grpc_settings.idle_timeout ?? undefined,
+              health_check_timeout: settings.grpc_settings.health_check_timeout ?? undefined,
+              permit_without_stream: settings.grpc_settings.permit_without_stream ?? undefined,
+              initial_windows_size: settings.grpc_settings.initial_windows_size ?? undefined,
+            }
+          : undefined,
+        kcp_settings: settings.kcp_settings
+          ? {
+              mtu: settings.kcp_settings.mtu ?? undefined,
+              tti: settings.kcp_settings.tti ?? undefined,
+              uplink_capacity: settings.kcp_settings.uplink_capacity ?? undefined,
+              downlink_capacity: settings.kcp_settings.downlink_capacity ?? undefined,
+              congestion: settings.kcp_settings.congestion === null ? undefined : !!settings.kcp_settings.congestion,
+              read_buffer_size: settings.kcp_settings.read_buffer_size ?? undefined,
+              write_buffer_size: settings.kcp_settings.write_buffer_size ?? undefined,
+            }
+          : undefined,
+        tcp_settings: settings.tcp_settings
+          ? {
+              header: settings.tcp_settings.header ?? undefined,
+              request: settings.tcp_settings.request
+                ? {
+                    version: settings.tcp_settings.request.version ?? undefined,
+                    method: settings.tcp_settings.request.method ?? undefined,
+                    headers: settings.tcp_settings.request.headers ?? undefined,
+                  }
+                : undefined,
+              response: settings.tcp_settings.response
+                ? {
+                    version: settings.tcp_settings.response.version ?? undefined,
+                    status: settings.tcp_settings.response.status ?? undefined,
+                    reason: settings.tcp_settings.response.reason ?? undefined,
+                    headers: settings.tcp_settings.response.headers ?? undefined,
+                  }
+                : undefined,
+            }
+          : undefined,
+        websocket_settings: settings.websocket_settings
+          ? {
+              heartbeatPeriod: settings.websocket_settings.heartbeatPeriod ?? undefined,
+            }
+          : undefined,
+        mtproto_settings: settings.mtproto_settings
+          ? {
+              link_type: settings.mtproto_settings.link_type ?? undefined,
+            }
+          : undefined,
+      }
+    : undefined
+}
+
+function mapHostCommonFields(host: BaseHost) {
+  return {
+    remark: host.remark || '',
+    inbound_tag: host.inbound_tag || '',
+    status: host.status || [],
+    path: host.path || '',
+    http_headers: host.http_headers || {},
+    security: host.security || 'inbound_default',
+    fingerprint: host.fingerprint || ('' as const),
+    allowinsecure: host.allowinsecure || false,
+    random_user_agent: host.random_user_agent || false,
+    use_sni_as_host: host.use_sni_as_host || false,
+    is_disabled: host.is_disabled || false,
+    pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
+    final_mask_settings: host.final_mask_settings ?? undefined,
+    cipher_suites: host.cipher_suites ?? undefined,
+  }
+}
 
 export interface HostsListProps {
   data?: BaseHost[]
@@ -177,177 +333,29 @@ export default function HostsList({
     if (!canUpdate) return
 
     const formData: HostFormValues = {
-      remark: host.remark || '',
+      ...mapHostCommonFields(host),
       address: Array.isArray(host.address) ? host.address : host.address ? [host.address] : [],
       port: host.port ? Number(host.port) : undefined,
-      inbound_tag: host.inbound_tag || '',
-      status: host.status || [],
       host: Array.isArray(host.host) ? host.host : host.host ? [host.host] : [],
       sni: Array.isArray(host.sni) ? host.sni : host.sni ? [host.sni] : [],
-      path: host.path || '',
-      http_headers: host.http_headers || {},
-      security: host.security || 'inbound_default',
       alpn: Array.isArray(host.alpn) ? host.alpn : host.alpn ? [host.alpn] : [],
-      fingerprint: host.fingerprint || '',
-      allowinsecure: host.allowinsecure || false,
-      random_user_agent: host.random_user_agent || false,
-      use_sni_as_host: host.use_sni_as_host || false,
       vless_route: host.vless_route || '',
       priority: host.priority || 0,
-      is_disabled: host.is_disabled || false,
       ech_config_list: host.ech?.xray?.config_list || undefined,
       ech_query_strategy: host.ech?.xray?.query_strategy || undefined,
       mihomo_ech_config: host.ech?.mihomo?.config || undefined,
       mihomo_ech_query_server_name: host.ech?.mihomo?.query_server_name || undefined,
       sing_box_ech_config: host.ech?.sing_box?.config || undefined,
       sing_box_ech_query_server_name: host.ech?.sing_box?.query_server_name || undefined,
-      pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
       verify_peer_cert_by_name: host.verify_peer_cert_by_name || [],
       subscription_templates: host.subscription_templates
         ? {
             xray: host.subscription_templates.xray ?? undefined,
           }
         : undefined,
-      final_mask_settings: host.final_mask_settings ?? undefined,
-      cipher_suites: host.cipher_suites ?? undefined,
-      fragment_settings: mapHostFragmentSettingsForForm(host.fragment_settings),
-      noise_settings: host.noise_settings
-        ? {
-            xray:
-              host.noise_settings.xray?.map(noise => ({
-                type: noise.type,
-                packet: noise.packet ?? '',
-                delay: noise.delay ?? '',
-                apply_to: (noise.apply_to as 'ip' | 'ipv4' | 'ipv6') || 'ip',
-              })) ?? undefined,
-          }
-        : undefined,
-      mux_settings: host.mux_settings
-        ? {
-            xray: host.mux_settings.xray
-              ? {
-                  enabled: host.mux_settings.xray.enabled ?? false,
-                  concurrency: host.mux_settings.xray.concurrency ?? null,
-                  xudp_concurrency: host.mux_settings.xray.xudpConcurrency ?? null,
-                  xudp_proxy_443: host.mux_settings.xray.xudpProxyUDP443 ?? 'reject',
-                }
-              : undefined,
-            sing_box: host.mux_settings.sing_box
-              ? {
-                  enable: host.mux_settings.sing_box.enable ?? false,
-                  protocol: host.mux_settings.sing_box.protocol ?? 'smux',
-                  max_connections: host.mux_settings.sing_box.max_connections ?? null,
-                  max_streams: host.mux_settings.sing_box.max_streams ?? null,
-                  min_streams: host.mux_settings.sing_box.min_streams ?? null,
-                  padding: host.mux_settings.sing_box.padding ?? null,
-                  brutal: host.mux_settings.sing_box.brutal ?? null,
-                }
-              : undefined,
-            clash: host.mux_settings.clash
-              ? {
-                  enable: host.mux_settings.clash.enable ?? false,
-                  protocol: host.mux_settings.clash.protocol ?? 'smux',
-                  max_connections: host.mux_settings.clash.max_connections ?? null,
-                  max_streams: host.mux_settings.clash.max_streams ?? null,
-                  min_streams: host.mux_settings.clash.min_streams ?? null,
-                  padding: host.mux_settings.clash.padding ?? null,
-                  brutal: host.mux_settings.clash.brutal ?? null,
-                  statistic: host.mux_settings.clash.statistic ?? null,
-                  only_tcp: host.mux_settings.clash.only_tcp ?? null,
-                }
-              : undefined,
-          }
-        : undefined,
-      transport_settings: host.transport_settings
-        ? {
-            masque_settings: host.transport_settings.masque_settings
-              ? {
-                  remote_dns: host.transport_settings.masque_settings.remote_dns ?? [],
-                  xmux: mapMasqueXmuxForForm(host.transport_settings.masque_settings.xmux),
-                }
-              : undefined,
-            xhttp_settings: host.transport_settings.xhttp_settings
-              ? {
-                  mode: host.transport_settings.xhttp_settings.mode ?? undefined,
-                  no_grpc_header: host.transport_settings.xhttp_settings.no_grpc_header === null ? undefined : !!host.transport_settings.xhttp_settings.no_grpc_header,
-                  x_padding_bytes: host.transport_settings.xhttp_settings.x_padding_bytes ?? undefined,
-                  x_padding_obfs_mode: host.transport_settings.xhttp_settings.x_padding_obfs_mode === null ? undefined : !!host.transport_settings.xhttp_settings.x_padding_obfs_mode,
-                  x_padding_key: host.transport_settings.xhttp_settings.x_padding_key ?? undefined,
-                  x_padding_header: host.transport_settings.xhttp_settings.x_padding_header ?? undefined,
-                  x_padding_placement: host.transport_settings.xhttp_settings.x_padding_placement ?? undefined,
-                  x_padding_method: host.transport_settings.xhttp_settings.x_padding_method ?? undefined,
-                  uplink_http_method: host.transport_settings.xhttp_settings.uplink_http_method ?? undefined,
-                  session_placement: host.transport_settings.xhttp_settings.session_placement ?? undefined,
-                  session_key: host.transport_settings.xhttp_settings.session_key ?? undefined,
-                  session_id_table: host.transport_settings.xhttp_settings.session_id_table ?? undefined,
-                  session_id_length: host.transport_settings.xhttp_settings.session_id_length ?? undefined,
-                  seq_placement: host.transport_settings.xhttp_settings.seq_placement ?? undefined,
-                  seq_key: host.transport_settings.xhttp_settings.seq_key ?? undefined,
-                  uplink_data_placement: host.transport_settings.xhttp_settings.uplink_data_placement ?? undefined,
-                  uplink_data_key: host.transport_settings.xhttp_settings.uplink_data_key ?? undefined,
-                  uplink_chunk_size: host.transport_settings.xhttp_settings.uplink_chunk_size ?? undefined,
-                  sc_max_each_post_bytes: host.transport_settings.xhttp_settings.sc_max_each_post_bytes ?? undefined,
-                  sc_min_posts_interval_ms: host.transport_settings.xhttp_settings.sc_min_posts_interval_ms ?? undefined,
-                  download_settings: host.transport_settings.xhttp_settings.download_settings ?? undefined,
-                  xmux: host.transport_settings.xhttp_settings.xmux
-                    ? {
-                        max_concurrency: host.transport_settings.xhttp_settings.xmux.maxConcurrency ?? undefined,
-                        max_connections: host.transport_settings.xhttp_settings.xmux.maxConnections ?? undefined,
-                        c_max_reuse_times: host.transport_settings.xhttp_settings.xmux.cMaxReuseTimes ?? undefined,
-                        h_max_reusable_secs: host.transport_settings.xhttp_settings.xmux.hMaxReusableSecs ?? undefined,
-                        h_max_request_times: host.transport_settings.xhttp_settings.xmux.hMaxRequestTimes ?? undefined,
-                        h_keep_alive_period: host.transport_settings.xhttp_settings.xmux.hKeepAlivePeriod ?? undefined,
-                      }
-                    : undefined,
-                }
-              : undefined,
-            grpc_settings: host.transport_settings.grpc_settings
-              ? {
-                  multi_mode: host.transport_settings.grpc_settings.multi_mode === null ? undefined : !!host.transport_settings.grpc_settings.multi_mode,
-                  idle_timeout: host.transport_settings.grpc_settings.idle_timeout ?? undefined,
-                  health_check_timeout: host.transport_settings.grpc_settings.health_check_timeout ?? undefined,
-                  permit_without_stream: host.transport_settings.grpc_settings.permit_without_stream ?? undefined,
-                  initial_windows_size: host.transport_settings.grpc_settings.initial_windows_size ?? undefined,
-                }
-              : undefined,
-            kcp_settings: host.transport_settings.kcp_settings
-              ? {
-                  mtu: host.transport_settings.kcp_settings.mtu ?? undefined,
-                  tti: host.transport_settings.kcp_settings.tti ?? undefined,
-                  uplink_capacity: host.transport_settings.kcp_settings.uplink_capacity ?? undefined,
-                  downlink_capacity: host.transport_settings.kcp_settings.downlink_capacity ?? undefined,
-                  congestion: host.transport_settings.kcp_settings.congestion === null ? undefined : !!host.transport_settings.kcp_settings.congestion,
-                  read_buffer_size: host.transport_settings.kcp_settings.read_buffer_size ?? undefined,
-                  write_buffer_size: host.transport_settings.kcp_settings.write_buffer_size ?? undefined,
-                }
-              : undefined,
-            tcp_settings: host.transport_settings.tcp_settings
-              ? {
-                  header: host.transport_settings.tcp_settings.header ?? undefined,
-                  request: host.transport_settings.tcp_settings.request
-                    ? {
-                        version: host.transport_settings.tcp_settings.request.version ?? undefined,
-                        method: host.transport_settings.tcp_settings.request.method ?? undefined,
-                        headers: host.transport_settings.tcp_settings.request.headers ?? undefined,
-                      }
-                    : undefined,
-                  response: host.transport_settings.tcp_settings.response
-                    ? {
-                        version: host.transport_settings.tcp_settings.response.version ?? undefined,
-                        status: host.transport_settings.tcp_settings.response.status ?? undefined,
-                        reason: host.transport_settings.tcp_settings.response.reason ?? undefined,
-                        headers: host.transport_settings.tcp_settings.response.headers ?? undefined,
-                      }
-                    : undefined,
-                }
-              : undefined,
-            websocket_settings: host.transport_settings.websocket_settings
-              ? {
-                  heartbeatPeriod: host.transport_settings.websocket_settings.heartbeatPeriod ?? undefined,
-                }
-              : undefined,
-          }
-        : undefined,
+      fragment_settings: host.fragment_settings ? { sing_box: host.fragment_settings.sing_box ?? undefined } : undefined,
+      mux_settings: mapHostMuxSettings(host.mux_settings),
+      transport_settings: mapHostTransportSettings(host.transport_settings),
       wireguard_overrides: host.wireguard_overrides
         ? {
             allowed_ips: host.wireguard_overrides.allowed_ips ?? [],
@@ -365,6 +373,12 @@ export default function HostsList({
 
   const handleDuplicate = async (host: BaseHost) => {
     if (!canCreate || !host) return
+
+    const invalid = getInvalidSettings(host)
+    if (invalid.length) {
+      toast.error(t('hostsDialog.invalidSettingsCopy', { fields: invalid.join(', '), defaultValue: 'This host cannot be duplicated, its stored settings are invalid: {{fields}}. Edit it first.' }))
+      return
+    }
 
     try {
       // Assign a unique priority: one higher than the current maximum
@@ -393,7 +407,6 @@ export default function HostsList({
         pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
         verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
         fragment_settings: host.fragment_settings,
-        noise_settings: host.noise_settings,
         mux_settings: host.mux_settings,
         transport_settings: host.transport_settings as any, // Type cast needed due to Output/Input mismatch
         http_headers: host.http_headers || {},
@@ -415,25 +428,6 @@ export default function HostsList({
       toast.error(t('host.duplicateFailed', { name: host.remark || '' }))
     }
   }
-  const cleanEmptyValues = (obj: any) => {
-    if (!obj) return undefined
-    const cleaned: any = {}
-    for (const [key, value] of Object.entries(obj)) {
-      if (value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && Object.keys(value).length === 0)) {
-        continue
-      }
-      if (typeof value === 'object') {
-        const cleanedValue = cleanEmptyValues(value)
-        if (cleanedValue !== undefined) {
-          cleaned[key] = cleanedValue
-        }
-      } else {
-        cleaned[key] = value
-      }
-    }
-    return Object.keys(cleaned).length > 0 ? cleaned : undefined
-  }
-
   const handleSubmit = async (data: HostFormValues): Promise<{ status: number }> => {
     try {
       if (editingHost?.id && !canUpdate) return { status: 403 }
@@ -545,7 +539,7 @@ export default function HostsList({
   )
 
   /**
-   * Persist an unfiltered drag reorder as zero-based host priorities, retaining MASQUE DNS settings.
+   * Persist an unfiltered drag reorder as zero-based host priorities, preserving stored host settings.
    * Ignore drops when updates are disallowed or the source or target is invalid.
    * On failure, restore the previous local order and show an error without rejecting the promise.
    */
@@ -578,157 +572,10 @@ export default function HostsList({
     setIsUpdatingPriorities(true)
 
     try {
-      // Prepare the hosts data for the API call with proper data transformation
-      const hostsToUpdate: CreateHost[] = updatedHosts.map((host, index) => ({
-        id: host.id,
-        remark: host.remark || '',
-        address: host.address || [],
-        port: host.port,
-        inbound_tag: host.inbound_tag || '',
-        status: host.status || [],
-        host: host.host || [],
-        sni: host.sni || [],
-        path: host.path || '',
-        security: host.security || 'inbound_default',
-        alpn: host.alpn || [],
-        fingerprint: host.fingerprint || '',
-        allowinsecure: host.allowinsecure || false,
-        is_disabled: host.is_disabled || false,
-        random_user_agent: host.random_user_agent || false,
-        use_sni_as_host: host.use_sni_as_host || false,
-        vless_route: host.vless_route || undefined,
-        priority: index, // New priority based on position
-        ech: host.ech,
-        pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
-        verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
-        subscription_templates: host.subscription_templates ?? undefined,
-        fragment_settings: host.fragment_settings,
-        noise_settings: host.noise_settings,
-        mux_settings: host.mux_settings
-          ? {
-              xray: host.mux_settings.xray
-                ? {
-                    enabled: host.mux_settings.xray.enabled ?? false,
-                    concurrency: host.mux_settings.xray.concurrency ?? null,
-                    xudp_concurrency: host.mux_settings.xray.xudpConcurrency ?? null,
-                    xudp_proxy_443: host.mux_settings.xray.xudpProxyUDP443 ?? 'reject',
-                  }
-                : undefined,
-              sing_box: host.mux_settings.sing_box
-                ? {
-                    enable: host.mux_settings.sing_box.enable ?? false,
-                    protocol: host.mux_settings.sing_box.protocol ?? 'smux',
-                    max_connections: host.mux_settings.sing_box.max_connections ?? null,
-                    max_streams: host.mux_settings.sing_box.max_streams ?? null,
-                    min_streams: host.mux_settings.sing_box.min_streams ?? null,
-                    padding: host.mux_settings.sing_box.padding ?? undefined,
-                    brutal: host.mux_settings.sing_box.brutal ?? null,
-                  }
-                : undefined,
-              clash: host.mux_settings.clash
-                ? {
-                    enable: host.mux_settings.clash.enable ?? false,
-                    protocol: host.mux_settings.clash.protocol ?? 'smux',
-                    max_connections: host.mux_settings.clash.max_connections ?? null,
-                    max_streams: host.mux_settings.clash.max_streams ?? null,
-                    min_streams: host.mux_settings.clash.min_streams ?? null,
-                    padding: host.mux_settings.clash.padding ?? undefined,
-                    brutal: host.mux_settings.clash.brutal ?? null,
-                    statistic: host.mux_settings.clash.statistic ?? undefined,
-                    only_tcp: host.mux_settings.clash.only_tcp ?? undefined,
-                  }
-                : undefined,
-            }
-          : undefined,
-        transport_settings: host.transport_settings
-          ? {
-              masque_settings: host.transport_settings.masque_settings
-                ? {
-                    remote_dns: host.transport_settings.masque_settings.remote_dns ?? [],
-                    xmux: host.transport_settings.masque_settings.xmux ?? undefined,
-                  }
-                : undefined,
-              xhttp_settings: host.transport_settings.xhttp_settings
-                ? {
-                    mode: host.transport_settings.xhttp_settings.mode ?? undefined,
-                    no_grpc_header: host.transport_settings.xhttp_settings.no_grpc_header === null ? undefined : !!host.transport_settings.xhttp_settings.no_grpc_header,
-                    x_padding_bytes: host.transport_settings.xhttp_settings.x_padding_bytes ?? undefined,
-                    x_padding_obfs_mode: host.transport_settings.xhttp_settings.x_padding_obfs_mode === null ? undefined : !!host.transport_settings.xhttp_settings.x_padding_obfs_mode,
-                    x_padding_key: host.transport_settings.xhttp_settings.x_padding_key ?? undefined,
-                    x_padding_header: host.transport_settings.xhttp_settings.x_padding_header ?? undefined,
-                    x_padding_placement: host.transport_settings.xhttp_settings.x_padding_placement ?? undefined,
-                    x_padding_method: host.transport_settings.xhttp_settings.x_padding_method ?? undefined,
-                    uplink_http_method: host.transport_settings.xhttp_settings.uplink_http_method ?? undefined,
-                    session_placement: host.transport_settings.xhttp_settings.session_placement ?? undefined,
-                    session_key: host.transport_settings.xhttp_settings.session_key ?? undefined,
-                    session_id_table: host.transport_settings.xhttp_settings.session_id_table ?? undefined,
-                    session_id_length: host.transport_settings.xhttp_settings.session_id_length ?? undefined,
-                    seq_placement: host.transport_settings.xhttp_settings.seq_placement ?? undefined,
-                    seq_key: host.transport_settings.xhttp_settings.seq_key ?? undefined,
-                    uplink_data_placement: host.transport_settings.xhttp_settings.uplink_data_placement ?? undefined,
-                    uplink_data_key: host.transport_settings.xhttp_settings.uplink_data_key ?? undefined,
-                    uplink_chunk_size: host.transport_settings.xhttp_settings.uplink_chunk_size ?? undefined,
-                    sc_max_each_post_bytes: host.transport_settings.xhttp_settings.sc_max_each_post_bytes ?? undefined,
-                    sc_min_posts_interval_ms: host.transport_settings.xhttp_settings.sc_min_posts_interval_ms ?? undefined,
-                    download_settings: host.transport_settings.xhttp_settings.download_settings ?? undefined,
-                    xmux: host.transport_settings.xhttp_settings.xmux ?? undefined,
-                  }
-                : undefined,
-              grpc_settings: host.transport_settings.grpc_settings
-                ? {
-                    multi_mode: host.transport_settings.grpc_settings.multi_mode === null ? undefined : !!host.transport_settings.grpc_settings.multi_mode,
-                    idle_timeout: host.transport_settings.grpc_settings.idle_timeout ?? undefined,
-                    health_check_timeout: host.transport_settings.grpc_settings.health_check_timeout ?? undefined,
-                    permit_without_stream: host.transport_settings.grpc_settings.permit_without_stream ?? undefined,
-                    initial_windows_size: host.transport_settings.grpc_settings.initial_windows_size ?? undefined,
-                  }
-                : undefined,
-              kcp_settings: host.transport_settings.kcp_settings
-                ? {
-                    mtu: host.transport_settings.kcp_settings.mtu ?? undefined,
-                    tti: host.transport_settings.kcp_settings.tti ?? undefined,
-                    uplink_capacity: host.transport_settings.kcp_settings.uplink_capacity ?? undefined,
-                    downlink_capacity: host.transport_settings.kcp_settings.downlink_capacity ?? undefined,
-                    congestion: host.transport_settings.kcp_settings.congestion === null ? undefined : !!host.transport_settings.kcp_settings.congestion,
-                    read_buffer_size: host.transport_settings.kcp_settings.read_buffer_size ?? undefined,
-                    write_buffer_size: host.transport_settings.kcp_settings.write_buffer_size ?? undefined,
-                  }
-                : undefined,
-              tcp_settings: host.transport_settings.tcp_settings
-                ? {
-                    header: host.transport_settings.tcp_settings.header ?? undefined,
-                    request: host.transport_settings.tcp_settings.request
-                      ? {
-                          version: host.transport_settings.tcp_settings.request.version ?? undefined,
-                          method: host.transport_settings.tcp_settings.request.method ?? undefined,
-                          headers: host.transport_settings.tcp_settings.request.headers ?? undefined,
-                        }
-                      : undefined,
-                    response: host.transport_settings.tcp_settings.response
-                      ? {
-                          version: host.transport_settings.tcp_settings.response.version ?? undefined,
-                          status: host.transport_settings.tcp_settings.response.status ?? undefined,
-                          reason: host.transport_settings.tcp_settings.response.reason ?? undefined,
-                          headers: host.transport_settings.tcp_settings.response.headers ?? undefined,
-                        }
-                      : undefined,
-                  }
-                : undefined,
-              websocket_settings: host.transport_settings.websocket_settings
-                ? {
-                    heartbeatPeriod: host.transport_settings.websocket_settings.heartbeatPeriod ?? undefined,
-                  }
-                : undefined,
-            }
-          : undefined,
-        wireguard_overrides: host.wireguard_overrides ?? undefined,
-        http_headers: host.http_headers || {},
-        final_mask_settings: host.final_mask_settings ?? undefined,
-        cipher_suites: host.cipher_suites ?? undefined,
-      }))
-
-      // Make the API call to update priorities
-      await modifyHosts(hostsToUpdate)
+      await fetcher<void>('/api/hosts/priorities', {
+        method: 'PUT',
+        body: updatedHosts.map(host => ({ id: host.id, priority: host.priority })),
+      })
 
       // Update local state with the response data
       setHosts(updatedHosts)
@@ -1056,6 +903,7 @@ export default function HostsList({
           }}
           form={form}
           editingHost={!!editingHost}
+          storedHost={editingHost}
           inboundDetails={inbounds}
           isLoadingInbounds={isLoadingInbounds}
         />

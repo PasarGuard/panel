@@ -9,8 +9,11 @@ logger = get_logger("jobs")
 
 
 async def remove_old_inbounds():
-    await core_manager._reload_from_cache()
-    in_use_inbounds = await core_manager.get_inbounds()
+    in_use_inbounds, broken_core_ids = await core_manager.reload_from_db()
+    if broken_core_ids:
+        # Their inbounds are unknown: removing them would take them out of the groups and hosts for good
+        logger.warning(f"Old inbounds are kept, these cores cannot be loaded: {sorted(broken_core_ids)}")
+        return
 
     async with GetDB() as db:
         old_inbounds = await get_inbounds_not_in_tags(db, in_use_inbounds)

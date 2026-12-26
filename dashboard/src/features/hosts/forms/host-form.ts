@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { CreateHost, FinalMask, XMuxSettings, XrayNoiseSettings } from '@/service/api'
+import type { CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings } from '@/service/api'
 
 interface Brutal {
   enable?: boolean
@@ -9,8 +9,10 @@ interface Brutal {
 
 interface XrayMuxSettings {
   enabled?: boolean
-  concurrency: number | null
-  xudp_concurrency: number | null
+  maxInnerConns?: number | null
+  xudpMaxInnerConns?: number | null
+  maxReuseTimes?: number | null
+  xudpMaxReuseTimes?: number | null
   xudp_proxy_443: string
 }
 
@@ -79,24 +81,11 @@ export interface HostFormValues {
   pinned_peer_cert_sha256?: string
   verify_peer_cert_by_name?: string[]
   fragment_settings?: {
-    xray?: {
-      packets?: string
-      length?: string
-      interval?: string
-    }
     sing_box?: {
       fragment?: boolean
       fragment_fallback_delay?: string
       record_fragment?: boolean
     }
-  }
-  noise_settings?: {
-    xray?: {
-      type: string
-      packet?: XrayNoiseSettings['packet']
-      delay?: XrayNoiseSettings['delay']
-      apply_to: 'ip' | 'ipv4' | 'ipv6'
-    }[]
   }
   mux_settings?: MuxSettings
   wireguard_overrides?: {
@@ -113,6 +102,9 @@ export interface HostFormValues {
     masque_settings?: {
       remote_dns?: string[]
       xmux?: MasqueXMuxFormValues
+    }
+    xdrive_settings?: {
+      xmux?: MasqueXMuxFormValues & { h_max_request_times?: string }
     }
     xhttp_settings?: {
       mode?: 'auto' | 'packet-up' | 'stream-up' | 'stream-one'
@@ -178,6 +170,9 @@ export interface HostFormValues {
     websocket_settings?: {
       heartbeatPeriod?: number
     }
+    mtproto_settings?: {
+      link_type?: MtprotoHostSettingsLinkType
+    }
   }
   final_mask_settings?: FinalMask
   cipher_suites?: string
@@ -198,12 +193,29 @@ export function mapHostTransportSettingsForApi(settings: HostFormValues['transpo
         hKeepAlivePeriod: masqueXmux.h_keep_alive_period ?? undefined,
       }
     : undefined
+  const xdrive = settings.xdrive_settings
+  const xdriveXmux = xdrive?.xmux
+  const mappedXdriveXmux = xdriveXmux
+    ? {
+        maxConcurrency: xdriveXmux.max_concurrency || undefined,
+        maxConnections: xdriveXmux.max_connections || undefined,
+        cMaxReuseTimes: xdriveXmux.c_max_reuse_times || undefined,
+        hMaxReusableSecs: xdriveXmux.h_max_reusable_secs || undefined,
+        hMaxRequestTimes: xdriveXmux.h_max_request_times || undefined,
+        hKeepAlivePeriod: xdriveXmux.h_keep_alive_period ?? undefined,
+      }
+    : undefined
   return {
     ...settings,
     masque_settings: masque
       ? {
           ...masque,
           xmux: mappedMasqueXmux && Object.values(mappedMasqueXmux).some(value => value !== undefined) ? mappedMasqueXmux : undefined,
+        }
+      : undefined,
+    xdrive_settings: xdrive
+      ? {
+          xmux: mappedXdriveXmux && Object.values(mappedXdriveXmux).some(value => value !== undefined) ? mappedXdriveXmux : undefined,
         }
       : undefined,
     xhttp_settings: xhttp
@@ -224,16 +236,18 @@ export function mapHostTransportSettingsForApi(settings: HostFormValues['transpo
   }
 }
 
-export function mapMasqueXmuxForForm(xmux: XMuxSettings | null | undefined): MasqueXMuxFormValues | undefined {
+export function mapMasqueXmuxForForm(xmux: XMuxSettings | null | undefined) {
   if (!xmux) return undefined
   return {
     max_concurrency: xmux.maxConcurrency ?? undefined,
     max_connections: xmux.maxConnections ?? undefined,
     c_max_reuse_times: xmux.cMaxReuseTimes ?? undefined,
     h_max_reusable_secs: xmux.hMaxReusableSecs ?? undefined,
+    h_max_request_times: xmux.hMaxRequestTimes ?? undefined,
     h_keep_alive_period: xmux.hKeepAlivePeriod ?? undefined,
   }
 }
+export const mapXmuxForForm = mapMasqueXmuxForForm
 
 const masqueXmuxRangeField = z
   .string()
@@ -442,6 +456,39 @@ const transportSettingsSchema = z
       })
       .nullish()
       .optional(),
+    mtproto_settings: z
+      .object({
+        link_type: z.enum(['auto', 'tls', 'secure', 'classic', 'web']).optional(),
+      })
+      .nullish()
+      .optional(),
+    xdrive_settings: z
+      .object({
+        xmux: z
+          .object({
+            max_concurrency: masqueXmuxRangeField,
+            max_connections: masqueXmuxRangeField,
+            c_max_reuse_times: masqueXmuxRangeField,
+            h_max_reusable_secs: masqueXmuxRangeField,
+            h_max_request_times: masqueXmuxRangeField,
+            h_keep_alive_period: z.number().int().nullish().optional(),
+          })
+          .superRefine((value, context) => {
+            const connections = Number(value.max_connections?.split('-').pop() || 0)
+            const concurrency = Number(value.max_concurrency?.split('-').pop() || 0)
+            if (connections > 0 && concurrency > 0) {
+              context.addIssue({
+                code: 'custom',
+                path: ['max_concurrency'],
+                message: 'Max Connections and Max Concurrency cannot both be set',
+              })
+            }
+          })
+          .nullish()
+          .optional(),
+      })
+      .nullish()
+      .optional(),
   })
   .nullish()
   .optional()
@@ -475,13 +522,6 @@ export const HostFormSchema = z.object({
   verify_peer_cert_by_name: z.array(z.string()).default([]),
   fragment_settings: z
     .object({
-      xray: z
-        .object({
-          packets: z.string().optional(),
-          length: z.string().optional(),
-          interval: z.string().optional(),
-        })
-        .optional(),
       sing_box: z
         .object({
           fragment: z.boolean().optional(),
@@ -491,35 +531,15 @@ export const HostFormSchema = z.object({
         .optional(),
     })
     .optional(),
-  noise_settings: z
-    .object({
-      xray: z
-        .array(
-          z.object({
-            type: z
-              .string()
-              .regex(/^(?:rand|str|base64|hex)$/)
-              .optional(),
-            packet: z.union([z.string(), z.array(z.number().int())]).nullish(),
-            delay: z
-              .union([z.string(), z.number().int()])
-              .nullish()
-              .refine(val => val == null || val === '' || /^\d{1,16}(-\d{1,16})?$/.test(String(val)), {
-                message: "Delay must be in format like '10-20' or '10'",
-              }),
-            apply_to: z.enum(['ip', 'ipv4', 'ipv6']).default('ip'),
-          }),
-        )
-        .optional(),
-    })
-    .optional(),
   mux_settings: z
     .object({
       xray: z
         .object({
           enabled: z.boolean().optional(),
-          concurrency: z.number().nullable().optional(),
-          xudp_concurrency: z.number().nullable().optional(),
+          maxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          xudpMaxInnerConns: z.number().int().min(0).max(32767).nullish(),
+          maxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
+          xudpMaxReuseTimes: z.number().int().min(0).max(2147483647).nullish(),
           xudp_proxy_443: z.enum(['reject', 'allow', 'skip']).nullable().optional(),
         })
         .optional(),
@@ -569,7 +589,7 @@ export const HostFormSchema = z.object({
       allowed_ips: z.array(z.string()).optional(),
       mtu: z.number().min(576).max(9000).nullish(),
       reserved: z.string().max(64).optional(),
-      keepalive_seconds: z.number().min(0).max(86400).optional(),
+      keepalive_seconds: z.number().min(0).max(65535).optional(),
       dns: z.array(z.string()).optional(),
     })
     .optional(),
@@ -613,27 +633,4 @@ export const hostFormDefaultValues: HostFormValues = {
   subscription_templates: undefined,
   final_mask_settings: undefined,
   cipher_suites: undefined,
-}
-
-/** Normalize API fragment settings for the host form (accept legacy `delay` as `interval`). */
-export function mapHostFragmentSettingsForForm(
-  fragmentSettings: { xray?: Record<string, unknown> | null; sing_box?: NonNullable<HostFormValues['fragment_settings']>['sing_box'] | null } | null | undefined,
-): HostFormValues['fragment_settings'] | undefined {
-  if (!fragmentSettings) return undefined
-  const xrayRaw = fragmentSettings.xray
-  if (!xrayRaw && fragmentSettings.sing_box == null) return undefined
-
-  const intervalValue = xrayRaw?.interval ?? xrayRaw?.delay
-  const interval = typeof intervalValue === 'string' && intervalValue ? intervalValue : undefined
-
-  return {
-    xray: xrayRaw
-      ? {
-          packets: typeof xrayRaw.packets === 'string' ? xrayRaw.packets : undefined,
-          length: typeof xrayRaw.length === 'string' ? xrayRaw.length : undefined,
-          interval,
-        }
-      : undefined,
-    sing_box: fragmentSettings.sing_box ?? undefined,
-  }
 }

@@ -17,7 +17,7 @@ import { DataTable } from './data-table'
 import { setupColumns } from './columns'
 import { Filters } from './filters'
 import { useEffect, useState, useRef, useCallback } from 'react'
-import { PaginationControls } from './filters'
+import { PaginationControls } from '@/components/common/pagination-controls'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { getAdminsPerPageLimitSize, setAdminsPerPageLimitSize } from '@/utils/userPreferenceStorage'
@@ -30,6 +30,7 @@ import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-a
 import { Power, PowerOff, RefreshCw, Trash2, UserCheck, UserMinus, UserX } from 'lucide-react'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 import { translateHtml } from '@/utils/html-translation'
+import { DeleteAdminsDialog, type AdminRemovalChoice } from '@/features/admins/dialogs/delete-admins-dialog'
 
 interface AdminFilters {
   sort?: string
@@ -40,7 +41,7 @@ interface AdminFilters {
 
 interface AdminsTableProps {
   onEdit: (admin: AdminDetails) => void
-  onDelete: (admin: AdminDetails) => void
+  onDelete: (admin: AdminDetails, choice: AdminRemovalChoice) => void | Promise<void>
   onToggleStatus: (admin: AdminDetails) => void
   onResetUsage: (admin: AdminDetails) => void
   onTotalAdminsChange?: (counts: { total: number; active: number; disabled: number; limited: number } | null) => void
@@ -60,30 +61,6 @@ interface BulkActionDialogConfig {
 
 const compactAdminIds = (admins: AdminDetails[]): number[] => admins.map(admin => admin.id).filter((id): id is number => typeof id === 'number')
 const getAdminStatus = (admin: AdminDetails) => admin.status || (admin.is_disabled ? 'disabled' : 'active')
-
-const DeleteAlertDialog = ({ admin, isOpen, onClose, onConfirm }: { admin: AdminDetails; isOpen: boolean; onClose: () => void; onConfirm: () => void }) => {
-  const { t } = useTranslation()
-  const dir = useDirDetection()
-
-  return (
-    <AlertDialog open={isOpen} onOpenChange={onClose}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('admins.deleteAdmin')}</AlertDialogTitle>
-          <AlertDialogDescription>
-            <span dir={dir} dangerouslySetInnerHTML={{ __html: translateHtml(t, 'deleteAdmin.prompt', { name: admin.username }) }} />
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={onClose}>{t('cancel')}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>
-            {t('delete')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
 
 const ToggleAdminStatusModal = ({ admin, isOpen, onClose, onConfirm }: { admin: AdminDetails; isOpen: boolean; onClose: () => void; onConfirm: () => void }) => {
   const { t } = useTranslation()
@@ -456,11 +433,11 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
       }
     }
   }
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (choice: AdminRemovalChoice) => {
     if (adminToDelete) {
-      onDelete(adminToDelete)
       setDeleteDialogOpen(false)
       setAdminToDelete(null)
+      await onDelete(adminToDelete, choice)
     }
   }
 
@@ -519,13 +496,14 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
     }
   }
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = async (choice: AdminRemovalChoice) => {
     if (!selectedAdminIds.length) return
 
     try {
       const response = await bulkDeleteAdminsMutation.mutateAsync({
         data: {
           ids: selectedAdminIds,
+          ...choice,
         },
       })
       toast.success(t('success', { defaultValue: 'Success' }), {
@@ -775,18 +753,8 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
           : []),
       ]
     : []
-  const bulkActionConfigs: Record<BulkAdminActionType, BulkActionDialogConfig> = {
-    delete: {
-      title: t('admins.bulkDeleteTitle', { defaultValue: 'Delete Selected Admins' }),
-      description: t('admins.bulkDeletePrompt', {
-        count: selectedCount,
-        defaultValue: 'Are you sure you want to delete {{count}} selected admins? This action cannot be undone.',
-      }),
-      actionLabel: t('delete'),
-      onConfirm: handleBulkDelete,
-      isPending: bulkDeleteAdminsMutation.isPending,
-      destructive: true,
-    },
+  // Deletion has its own dialog, which also asks what happens to the admins' users.
+  const bulkActionConfigs: Record<Exclude<BulkAdminActionType, 'delete'>, BulkActionDialogConfig> = {
     reset: {
       title: t('admins.bulkResetTitle', { defaultValue: 'Reset Usage for Selected Admins' }),
       description: t('admins.bulkResetPrompt', {
@@ -849,7 +817,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
       destructive: true,
     },
   }
-  const activeBulkActionConfig = bulkAction ? bulkActionConfigs[bulkAction] : null
+  const activeBulkActionConfig = bulkAction && bulkAction !== 'delete' ? bulkActionConfigs[bulkAction] : null
 
   const columns = setupColumns({
     t,
@@ -893,13 +861,19 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
       <PaginationControls
         currentPage={currentPage}
         totalPages={Math.ceil((adminsResponse?.total || 0) / itemsPerPage)}
-        itemsPerPage={itemsPerPage}
-        totalItems={adminsResponse?.total || 0}
         isLoading={isPageLoading}
         onPageChange={handlePageChange}
-        onItemsPerPageChange={handleItemsPerPageChange}
+        pageSize={{ value: itemsPerPage, onChange: handleItemsPerPageChange }}
+        compact
       />
-      {adminToDelete && <DeleteAlertDialog admin={adminToDelete} isOpen={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)} onConfirm={handleConfirmDelete} />}
+      {adminToDelete && <DeleteAdminsDialog admins={[adminToDelete]} open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen} onConfirm={handleConfirmDelete} />}
+      <DeleteAdminsDialog
+        admins={selectedAdmins}
+        open={bulkAction === 'delete'}
+        onOpenChange={open => setBulkAction(open ? 'delete' : null)}
+        onConfirm={handleBulkDelete}
+        isPending={bulkDeleteAdminsMutation.isPending}
+      />
       {adminToToggleStatus && (
         <ToggleAdminStatusModal admin={adminToToggleStatus} isOpen={statusToggleDialogOpen} onClose={() => setStatusToggleDialogOpen(false)} onConfirm={handleConfirmStatusToggle} />
       )}

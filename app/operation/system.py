@@ -13,15 +13,23 @@ from app.db.models import UserStatus
 from app.models.admin import AdminDetails
 from app.models.system import InboundSummary, SystemResourceStats, SystemStats, SystemUsersStats
 from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
+from app.utils.pending_reads import PendingReads
 from app.utils.system import cpu_usage, disk_usage, get_uptime, memory_usage
 
 from . import BaseOperation
+
+_resources = PendingReads[SystemResourceStats]()
+_counts = PendingReads[tuple[dict[str, int], int]]()
 
 
 class SystemOperation(BaseOperation):
     @staticmethod
     async def get_system_resource_stats() -> SystemResourceStats:
         """Fetch system resource stats without user metrics."""
+        return await _resources.run("system", SystemOperation._sample_resources)
+
+    @staticmethod
+    async def _sample_resources() -> SystemResourceStats:
         mem_task = asyncio.create_task(asyncio.to_thread(memory_usage))
         cpu_task = asyncio.create_task(asyncio.to_thread(cpu_usage))
         disk_task = asyncio.create_task(asyncio.to_thread(disk_usage))
@@ -66,9 +74,8 @@ class SystemOperation(BaseOperation):
                 admin_param = build_admin_details(db_admin)
             else:
                 admin_param = admin
-        elif not admin.is_owner:
-            if not is_scope_all(admin, "users", "read"):
-                admin_param = admin
+        elif not admin.is_owner and not is_scope_all(admin, "users", "read"):
+            admin_param = admin
 
         system_task = None
         if not admin_param:
@@ -82,7 +89,12 @@ class SystemOperation(BaseOperation):
         else:
             system = None
 
-        user_counts, online_users = await get_users_count_metrics(db, statuses, timedelta(minutes=2), admin_id)
+        # Resolve permissions before sharing counts. Traffic is still read from
+        # each caller's own admin or system record.
+        user_counts, online_users = await _counts.run(
+            (db.get_bind(), admin_id),
+            lambda: get_users_count_metrics(db, statuses, timedelta(minutes=2), admin_id),
+        )
 
         if system is not None:
             uplink = system.uplink
@@ -122,7 +134,13 @@ class SystemOperation(BaseOperation):
         summaries: list[InboundSummary] = []
         for tag, data in sorted(inbounds.items()):
             protocol = data.get("protocol", "")
-            kwargs: dict = {"tag": tag, "protocol": protocol, "network": data.get("network")}
+            kwargs: dict = {
+                "tag": tag,
+                "protocol": protocol,
+                "network": data.get("network"),
+                "security": data.get("tls"),
+                "fingerprint": data.get("fp"),
+            }
             if protocol == "wireguard":
                 addrs = data.get("address")
                 kwargs["wireguard_public_key"] = data.get("public_key") or None

@@ -7,18 +7,17 @@ export const getSelectedRowIds = (selection: RowSelection): number[] =>
     .map(([rowId]) => Number(rowId))
 
 /**
- * Keeps only the selected rows that are still shown. The table keeps its selection when the page, search or filters
- * change or a refresh moves rows away, so without this bulk actions would also hit rows the admin no longer sees.
- * Returns the same object when nothing is dropped.
+ * Selected rows after the page on screen was loaded again. Rows from other pages stay, rows of this page get their new
+ * data, and `shownBefore` rows that left the page are dropped. Returns the same object when nothing changes.
  */
-export const keepVisibleRowSelection = (selection: RowSelection, visibleRowIds: string[]): RowSelection => {
-  const visible = new Set(visibleRowIds)
-  const kept = Object.entries(selection).filter(([rowId, selected]) => selected && visible.has(rowId))
-  return kept.length === Object.keys(selection).length ? selection : Object.fromEntries(kept)
+export const refreshSelectedRows = <T extends { id: number }>(selected: Record<number, T>, rows: T[], shownBefore: number[]): Record<number, T> => {
+  const shown = new Map(rows.map(row => [row.id, row]))
+  const next: Record<number, T> = {}
+  let changed = false
+  for (const row of Object.values(selected)) {
+    const current = shown.get(row.id)
+    if (current !== row) changed ||= current !== undefined || shownBefore.includes(row.id)
+    if (current || !shownBefore.includes(row.id)) next[row.id] = current ?? row
+  }
+  return changed ? next : selected
 }
-
-/**
- * The selection the table keeps after a render: a reset (the caller cleared the selection) wins over dropping rows
- * that are no longer shown. Applied one after the other in the same render, the pruned old selection came back.
- */
-export const nextRowSelection = (selection: RowSelection, visibleRowIds: string[], reset: boolean): RowSelection => (reset ? {} : keepVisibleRowSelection(selection, visibleRowIds))

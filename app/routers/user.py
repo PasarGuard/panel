@@ -18,12 +18,13 @@ from app.models.user import (
     BulkUsersApplyTemplate,
     BulkUsersCreateResponse,
     BulkUsersFromTemplate,
-    BulkUsersProxy,
     BulkUsersSelection,
     BulkUsersSetOwner,
     CreateUserFromTemplate,
     ExpiredUsersQuery,
     ModifyUserByTemplate,
+    MovedUsersResponse,
+    MoveOwnerlessUsers,
     RemoveUsersResponse,
     UserCreate,
     UserListQuery,
@@ -92,12 +93,12 @@ async def create_user(
 
 
 @router.put(
-    "/{username}",
+    "/{id}",
     response_model=UserResponse,
     responses={400: responses._400, 403: responses._403, 404: responses._404},
 )
 async def modify_user(
-    username: str,
+    id: int,
     modified_user: UserModify,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "update")),
@@ -105,7 +106,7 @@ async def modify_user(
     """
     Modify an existing user
 
-    - **username**: Cannot be changed. Used to identify the user.
+    - **id**: Cannot be changed. Used to identify the user.
     - **status**: User's new status. Can be 'active', 'disabled', 'on_hold', 'limited', or 'expired'.
     - **expire**: UTC datetime for new account expiration. Set to `0` for unlimited, `null` for no change.
     - **data_limit**: New max data usage in bytes (e.g., `1073741824` for 1GB). Set to `0` for unlimited, `null` for no change.
@@ -119,7 +120,7 @@ async def modify_user(
 
     Note: Fields set to `null` or omitted will not be modified.
     """
-    return await user_operator.modify_user(db, username=username, modified_user=modified_user, admin=admin)
+    return await user_operator.modify_user_by_id(db, user_id=id, modified_user=modified_user, admin=admin)
 
 
 @router.put(
@@ -151,17 +152,17 @@ async def modify_user_by_id(
 
 
 @router.put(
-    "/{username}/disabled",
+    "/{id}/disabled",
     response_model=UserResponse,
     responses={400: responses._400, 403: responses._403, 404: responses._404},
 )
 async def set_user_disabled(
-    username: str,
+    id: int,
     body: UserStatusToggle,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "update")),
 ):
-    return await user_operator.set_user_disabled(db, username=username, toggle=body, admin=admin)
+    return await user_operator.set_user_disabled_by_id(db, user_id=id, toggle=body, admin=admin)
 
 
 @router.put(
@@ -192,16 +193,14 @@ async def set_user_disabled_by_id(
     return await user_operator.set_user_disabled_by_id(db, user_id=user_id, toggle=body, admin=admin)
 
 
-@router.delete(
-    "/{username}", responses={403: responses._403, 404: responses._404}, status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{id}", responses={403: responses._403, 404: responses._404}, status_code=status.HTTP_204_NO_CONTENT)
 async def remove_user(
-    username: str,
+    id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "delete")),
 ):
     """Remove a user"""
-    return await user_operator.remove_user(db, username=username, admin=admin)
+    return await user_operator.remove_user_by_id(db, user_id=id, admin=admin)
 
 
 @router.delete(
@@ -230,14 +229,14 @@ async def remove_user_by_id(
     return await user_operator.remove_user_by_id(db, user_id=user_id, admin=admin)
 
 
-@router.post("/{username}/reset", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
+@router.post("/{id}/reset", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
 async def reset_user_data_usage(
-    username: str,
+    id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "reset_usage")),
 ):
     """Reset user data usage"""
-    return await user_operator.reset_user_data_usage(db, username=username, admin=admin)
+    return await user_operator.reset_user_data_usage_by_id(db, user_id=id, admin=admin)
 
 
 @router.post(
@@ -264,16 +263,14 @@ async def reset_user_data_usage_by_id(
     return await user_operator.reset_user_data_usage_by_id(db, user_id=user_id, admin=admin)
 
 
-@router.post(
-    "/{username}/revoke_sub", response_model=UserResponse, responses={403: responses._403, 404: responses._404}
-)
+@router.post("/{id}/revoke_sub", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
 async def revoke_user_subscription(
-    username: str,
+    id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "revoke_sub")),
 ):
     """Revoke users subscription (Subscription link and proxies)"""
-    return await user_operator.revoke_user_sub(db, username=username, admin=admin)
+    return await user_operator.revoke_user_sub_by_id(db, user_id=id, admin=admin)
 
 
 @router.post(
@@ -308,7 +305,7 @@ async def reset_users_data_usage(
 ):
     """Reset all users data usage"""
     await user_operator.reset_users_data_usage(db, admin)
-    await node_operator.restart_all_node(db, admin)
+    await node_operator.restart_all_node(db, admin, after_save=True)
     return {}
 
 
@@ -340,15 +337,15 @@ async def get_users_sub_update_chart(
     )
 
 
-@router.put("/{username}/set_owner", response_model=UserResponse, responses={403: responses._403})
+@router.put("/{id}/set_owner", response_model=UserResponse, responses={403: responses._403})
 async def set_owner(
-    username: str,
+    id: int,
     admin_username: str,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "set_owner")),
 ):
     """Set a new owner (admin) for a user."""
-    return await user_operator.set_owner(db, username=username, admin_username=admin_username, admin=admin)
+    return await user_operator.set_owner_by_id(db, user_id=id, admin_username=admin_username, admin=admin)
 
 
 @router.put("/by-username/{username}/set_owner", response_model=UserResponse, responses={403: responses._403})
@@ -371,16 +368,14 @@ async def set_owner_by_id(
     return await user_operator.set_owner_by_id(db, user_id=user_id, admin_username=admin_username, admin=admin)
 
 
-@router.post(
-    "/{username}/active_next", response_model=UserResponse, responses={403: responses._403, 404: responses._404}
-)
+@router.post("/{id}/active_next", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
 async def active_next_plan(
-    username: str,
+    id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "activate_next_plan")),
 ):
     """Reset user by next plan"""
-    return await user_operator.active_next_plan(db, username=username, admin=admin)
+    return await user_operator.active_next_plan_by_id(db, user_id=id, admin=admin)
 
 
 @router.post(
@@ -407,14 +402,14 @@ async def active_next_plan_by_id(
     return await user_operator.active_next_plan_by_id(db, user_id=user_id, admin=admin)
 
 
-@router.get("/{username}", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
+@router.get("/{id}", response_model=UserResponse, responses={403: responses._403, 404: responses._404})
 async def get_user(
-    username: str,
+    id: int,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Get user information"""
-    return await user_operator.get_user(db=db, username=username, admin=admin)
+    return await user_operator.get_user_by_id(db=db, user_id=id, admin=admin)
 
 
 @router.get(
@@ -457,19 +452,25 @@ async def get_user_subscription_by_id(
 
 
 @router.get(
-    "/{username}/sub_update",
+    "/{id}/sub_update",
     response_model=UserSubscriptionUpdateList,
     responses={403: responses._403, 404: responses._404},
 )
 async def get_user_sub_update_list(
-    username: str,
+    id: int,
     offset: int = 0,
     limit: int = 10,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Get user subscription agent list"""
-    return await user_operator.get_users_sub_update_list(db, username=username, admin=admin, offset=offset, limit=limit)
+    return await user_operator.get_users_sub_update_list_by_id(
+        db,
+        user_id=id,
+        admin=admin,
+        offset=offset,
+        limit=limit,
+    )
 
 
 @router.get(
@@ -536,17 +537,15 @@ async def get_users_simple(
     return await user_operator.get_users_simple(db=db, admin=admin, query=query)
 
 
-@router.get(
-    "/{username}/usage", response_model=UserUsageStatsList, responses={403: responses._403, 404: responses._404}
-)
+@router.get("/{id}/usage", response_model=UserUsageStatsList, responses={403: responses._403, 404: responses._404})
 async def get_user_usage(
-    username: str,
+    id: int,
     query: Annotated[UserUsageQuery, Depends(get_user_usage_query)],
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Get users usage"""
-    return await user_operator.get_user_usage(db, username=username, admin=admin, query=query)
+    return await user_operator.get_user_usage_by_id(db, user_id=id, admin=admin, query=query)
 
 
 @router.get(
@@ -607,11 +606,12 @@ async def get_expired_users(
     """
     Get cleanup-target users in the specified scope.
 
-    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
     - **expired_after** / **expired_before** UTC datetime (optional)
     - For `expired`: filters by expiration date.
     - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
     - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+    - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
     """
 
     return await user_operator.get_expired_users(db, query=query)
@@ -626,11 +626,12 @@ async def delete_expired_users(
     """
     Delete cleanup-target users in the specified scope.
 
-    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive`
+    - **target**: `expired` | `limited` | `on_hold` | `disabled` | `inactive` | `ownerless`
     - **expired_after** / **expired_before** UTC datetime (optional)
     - For `expired`: filters by expiration date.
     - For `limited` / `on_hold` / `disabled`: filters by last_status_change (when they entered that status).
     - For `inactive`: filters by last activity (online_at, or created_at if never online); expired_before is required.
+    - For `ownerless`: users without an admin (e.g. left behind by a deleted admin); takes no dates and no admin_username.
     - **dry_run**: if true, returns users that would be deleted without deleting them.
     """
     return await user_operator.delete_expired_users(db, admin, query=query)
@@ -720,6 +721,24 @@ async def bulk_set_owner(
     return await user_operator.bulk_set_owner(db, bulk_users, admin)
 
 
+@router.post(
+    "s/ownerless/set_owner",
+    response_model=MovedUsersResponse,
+    responses={403: responses._403, 404: responses._404},
+)
+async def move_ownerless_users(
+    body: MoveOwnerlessUsers,
+    db: AsyncSession = Depends(get_db),
+    admin: AdminDetails = Depends(require_scope_all("users", "set_owner")),
+):
+    """
+    Move every user without an admin to an admin, for example users left behind by a deleted admin.
+
+    `GET /api/users?no_admin=true` lists them. **disable_users** also needs `users.update` on all users.
+    """
+    return await user_operator.move_ownerless_users(db, admin, body)
+
+
 @router.post("/from_template", status_code=status.HTTP_201_CREATED, response_model=UserResponse)
 async def create_user_from_template(
     new_template_user: CreateUserFromTemplate,
@@ -767,14 +786,14 @@ async def bulk_apply_template_to_users(
     return await user_operator.bulk_apply_template_to_users(db, body, admin)
 
 
-@router.put("/from_template/{username}", response_model=UserResponse)
+@router.put("/from_template/{id}", response_model=UserResponse)
 async def modify_user_with_template(
-    username: str,
+    id: int,
     modify_template_user: ModifyUserByTemplate,
     db: AsyncSession = Depends(get_db),
     admin: AdminDetails = Depends(require_permission("users", "update")),
 ):
-    return await user_operator.modify_user_with_template(db, username, modify_template_user, admin)
+    return await user_operator.modify_user_with_template_by_id(db, id, modify_template_user, admin)
 
 
 @router.put("/from_template/by-username/{username}", response_model=UserResponse)
@@ -837,14 +856,3 @@ async def bulk_modify_users_datalimit(
     - **expire_before**: Optional UTC datetime to filter users whose expire date is on or before this date
     """
     return await user_operator.bulk_modify_datalimit(db, bulk_model, admin)
-
-
-@router.post(
-    "s/bulk/proxy_settings", summary="Bulk modify users proxy settings", response_description="Success confirmation"
-)
-async def bulk_modify_users_proxy_settings(
-    bulk_model: BulkUsersProxy,
-    db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_scope_all("users", "update")),
-):
-    return await user_operator.bulk_modify_proxy_settings(db, bulk_model)

@@ -19,7 +19,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from nats import errors as nats_errors
-from nats.js.api import DiscardPolicy, RawStreamMsg, RetentionPolicy, StreamConfig
+from nats.js.api import ConsumerConfig, DiscardPolicy, RawStreamMsg, RetentionPolicy, StreamConfig
 from nats.js.errors import BadRequestError, NotFoundError, ServiceUnavailableError
 
 from app.jobs import send_notifications as webhook_job
@@ -562,6 +562,25 @@ async def test_startup_rejects_shared_notification_stream(subjects, consumer_cou
     with pytest.raises(RuntimeError, match="dedicated subject and consumer"):
         await _queue_with(js)._initialize_stream(create_consumer=False)
     js.update_stream.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("acknowledged", "purges"), [(0, []), (5, [6])], ids=["nothing-acknowledged", "some"])
+async def test_startup_caps_an_unlimited_stream_and_purges_only_acknowledged_messages(acknowledged, purges):
+    # Up to v5.4.1 the stream had no limits and acknowledged messages stayed in it. NATS 2.10 empties the whole
+    # stream when it is asked to purge up to sequence 1, undelivered messages included.
+    config = StreamConfig(name=STREAM, subjects=[SUBJECT], retention=RetentionPolicy.LIMITS, max_msgs=-1, max_bytes=-1)
+    js = _startup_js({STREAM: _stream_info(config, consumer_count=1, messages=8)})
+    js.purge_stream = AsyncMock()
+    js.consumer_info = AsyncMock(
+        return_value=SimpleNamespace(ack_floor=SimpleNamespace(stream_seq=acknowledged), config=ConsumerConfig())
+    )
+
+    await _queue_with(js)._initialize_stream(create_consumer=False)
+
+    assert [call.kwargs["seq"] for call in js.purge_stream.await_args_list] == purges
+    updated = js.update_stream.await_args.args[0]
+    assert (updated.max_msgs, updated.max_bytes) == (QUEUE_MAX_MESSAGES, QUEUE_MAX_BYTES)
+    assert updated.discard == DiscardPolicy.NEW
 
 
 async def test_startup_rejects_incompatible_retry_stream():

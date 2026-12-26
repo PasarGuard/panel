@@ -4,6 +4,7 @@ import { ListColumn } from '@/components/common/list-generator'
 import { BaseHost } from '@/service/api'
 import { cn } from '@/lib/utils'
 import HostActionsMenu from '@/features/hosts/components/host-actions-menu'
+import HostInvalidSettings from '@/features/hosts/components/host-invalid-settings'
 import { Settings } from 'lucide-react'
 
 interface UseHostsListColumnsProps {
@@ -26,7 +27,10 @@ export const useHostsListColumns = ({ onEdit, onDuplicate, onDataChanged, canUpd
         cell: host => (
           <div className="flex min-w-0 items-center gap-2">
             <span className={cn('h-2 w-2 shrink-0 rounded-full', host.is_disabled ? 'bg-red-500' : 'bg-green-500')} />
-            <span className="truncate font-medium">{host.remark ?? ''}</span>
+            <div className="min-w-0">
+              <div className="truncate font-medium">{host.remark ?? ''}</div>
+              <HostInvalidSettings host={host} />
+            </div>
           </div>
         ),
       },

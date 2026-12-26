@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CircleCheck, CircleX, Gauge, Loader2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -9,21 +9,38 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { CoreEditorFormDialog } from '@/features/core-editor/components/shared/core-editor-form-dialog'
-import { NodeOutboundLatency, NodeStatus, nodeOutboundsLatency, useGetNodes } from '@/service/api'
+import { liveTestRequests } from '@/features/core-editor/kit/outbound-test-requests'
+import { collectOutboundSelectors } from '@/features/core-editor/kit/xray-burst-observatory'
+import { NodeOutboundLatency, NodeOutboundTestResult, NodeStatus, OutboundTestMode, nodeOutboundsLatency, testNodeOutbounds, useGetNodes } from '@/service/api'
 import dayjs from '@/lib/dayjs'
 import { dateUtils } from '@/utils/dateFormatter'
+import { formatErrorDetail } from '@/utils/error-utils'
 import { cn } from '@/lib/utils'
+import type { Profile } from '@pasarguard/xray-config-kit'
 
 interface OutboundLatencyTestDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   scope: { mode: 'single'; outboundTag: string } | { mode: 'all' } | null
   coreId: number | null
+  /** The draft in the editor. Live tests use it as it is, saved or not. */
+  profile: Profile | null
+}
+
+/** `background` shows what the observatory of the node measured last, the others test live. */
+type TestType = 'background' | OutboundTestMode
+
+interface OutboundRow {
+  name: string
+  alive: boolean
+  delay: number
+  latency?: NodeOutboundLatency
+  test?: NodeOutboundTestResult
 }
 
 type LatencyHealth = 'ok' | 'down'
 
-const getLatencyHealth = (item: NodeOutboundLatency): LatencyHealth => {
+const getLatencyHealth = (item: OutboundRow): LatencyHealth => {
   if (!item.alive || item.delay < 0) return 'down'
   return 'ok'
 }
@@ -39,17 +56,62 @@ const formatTimestamp = (timestamp: number, t: (key: string, options?: Record<st
 
 const getErrorMessage = (error: unknown, fallback: string) => {
   if (!error || typeof error !== 'object') return fallback
-  const maybeError = error as { data?: { detail?: string }; message?: string }
-  return maybeError.data?.detail || maybeError.message || fallback
+  const maybeError = error as { data?: { detail?: unknown }; message?: string }
+  return formatErrorDetail(maybeError.data?.detail) || maybeError.message || fallback
 }
 
-export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }: OutboundLatencyTestDialogProps) {
+function LiveTestDetails({ result, testTypeLabel }: { result: NodeOutboundTestResult; testTypeLabel: string }) {
   const { t } = useTranslation()
+  const details = [
+    { label: t('coreEditor.outbound.latency.testType', { defaultValue: 'Test type' }), value: testTypeLabel },
+    { label: t('coreEditor.outbound.latency.httpStatus', { defaultValue: 'HTTP status' }), value: result.http_status },
+    { label: t('coreEditor.outbound.latency.tlsDelay', { defaultValue: 'TLS handshake' }), value: result.tls_delay && `${result.tls_delay} ms` },
+    { label: t('coreEditor.outbound.latency.firstByte', { defaultValue: 'First byte (new connection)' }), value: result.first_byte_delay && `${result.first_byte_delay} ms` },
+    { label: t('coreEditor.outbound.latency.exitAddress', { defaultValue: 'Exit address' }), value: result.exit_country ? `${result.exit_ip} (${result.exit_country})` : result.exit_ip },
+  ]
+  return (
+    <div className="text-muted-foreground grid gap-2 text-xs sm:grid-cols-2">
+      {details.map(({ label, value }) =>
+        value ? (
+          <div key={label} className="min-w-0">
+            <span>{label}: </span>
+            <span className="text-foreground break-all" dir="ltr">
+              {value}
+            </span>
+          </div>
+        ) : null,
+      )}
+      {result.error ? (
+        <p className="text-destructive break-words sm:col-span-2" dir="ltr">
+          {result.error}
+        </p>
+      ) : result.mode === 'background' ? (
+        <p className="sm:col-span-2">
+          {t('coreEditor.outbound.latency.tunnelInUse', {
+            defaultValue: 'This WireGuard tunnel is in use and a test would cut its traffic, so this is the last background check.',
+          })}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId, profile }: OutboundLatencyTestDialogProps) {
+  const { t } = useTranslation()
+  // No node runs a new core yet, so there is no background result for it.
+  const [testType, setTestType] = useState<TestType>(coreId === null ? 'http' : 'background')
   const [selectedNodeId, setSelectedNodeId] = useState('')
   const [timeoutInput, setTimeoutInput] = useState('5')
-  const [latencies, setLatencies] = useState<NodeOutboundLatency[]>([])
+  const [testUrl, setTestUrl] = useState('https://www.google.com/generate_204')
+  const [rows, setRows] = useState<OutboundRow[]>([])
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isTesting, setIsTesting] = useState(false)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const isLive = testType !== 'background'
+  const requestsUrl = testType === 'http' || testType === 'real'
+  const isNewCore = coreId === null
+  const listsNodes = !isNewCore || isLive
 
   const { data: nodesResponse, isLoading: isLoadingNodes } = useGetNodes(
     {
@@ -60,7 +122,7 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
     },
     {
       query: {
-        enabled: open && coreId !== null,
+        enabled: open && listsNodes,
         refetchOnWindowFocus: false,
         staleTime: 5000,
       },
@@ -68,10 +130,10 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
   )
 
   const nodes = useMemo(() => {
-    if (coreId === null) return []
+    if (!listsNodes) return []
     const list = nodesResponse?.nodes ?? []
     return [...list].sort((a, b) => Number(a.id) - Number(b.id))
-  }, [coreId, nodesResponse?.nodes])
+  }, [listsNodes, nodesResponse?.nodes])
   const mode = scope?.mode ?? 'single'
   const isSingleMode = mode === 'single'
   const outboundTag = scope?.mode === 'single' ? scope.outboundTag : ''
@@ -85,9 +147,14 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
     setSelectedNodeId(nodes[0] ? String(nodes[0].id) : '')
   }, [nodes, open, selectedNodeId])
 
+  // Closing the dialog also stops the requests of a test that are still to come.
   useEffect(() => {
-    if (!open) {
-      setLatencies([])
+    if (!open) return
+    const controller = new AbortController()
+    abortRef.current = controller
+    return () => {
+      controller.abort()
+      setRows([])
       setErrorMessage(null)
       setIsTesting(false)
     }
@@ -95,11 +162,11 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
 
   const sortedLatencies = useMemo(
     () =>
-      [...latencies].sort((a, b) => {
+      [...rows].sort((a, b) => {
         if (a.alive !== b.alive) return a.alive ? -1 : 1
         return (a.delay < 0 ? Number.MAX_SAFE_INTEGER : a.delay) - (b.delay < 0 ? Number.MAX_SAFE_INTEGER : b.delay)
       }),
-    [latencies],
+    [rows],
   )
 
   const aliveCount = sortedLatencies.filter(item => item.alive).length
@@ -109,21 +176,39 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
     return Math.round(aliveItems.reduce((sum, item) => sum + item.delay, 0) / aliveItems.length)
   }, [sortedLatencies])
 
+  const runLiveTest = async (nodeId: number, timeout: number | undefined, signal: AbortSignal | undefined) => {
+    if (!profile || !isLive) return
+    setRows([])
+    const tags = isSingleMode ? [outboundTag] : collectOutboundSelectors(profile)
+    if (tags.length === 0) {
+      setErrorMessage(t('coreEditor.outbound.latency.nothingToTest', { defaultValue: 'None of these outbounds connects to a server, so there is nothing to test.' }))
+    }
+    for (const request of liveTestRequests(profile, tags, { mode: testType, url: requestsUrl ? testUrl : undefined, timeout })) {
+      const { results } = await testNodeOutbounds(nodeId, request, { signal })
+      setRows(current => [...current, ...results.map(test => ({ name: test.tag, alive: test.success, delay: test.delay, test }))])
+    }
+  }
+
   const runTest = async () => {
     const nodeId = Number(selectedNodeId)
+    const signal = abortRef.current?.signal
     if (!Number.isFinite(nodeId) || nodeId <= 0) return
 
     setIsTesting(true)
     setErrorMessage(null)
     try {
       const parsedTimeout = Number(timeoutInput)
-      const response = await nodeOutboundsLatency(nodeId, {
-        ...(isSingleMode ? { name: outboundTag } : {}),
-        timeout: Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : undefined,
-      })
-      setLatencies(response.latencies ?? [])
+      const timeout = Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : undefined
+      if (isLive) {
+        await runLiveTest(nodeId, timeout, signal)
+        return
+      }
+      const response = await nodeOutboundsLatency(nodeId, { ...(isSingleMode ? { name: outboundTag } : {}), timeout }, { signal })
+      setRows((response.latencies ?? []).map(latency => ({ name: latency.name, alive: latency.alive, delay: latency.delay, latency })))
     } catch (error) {
-      setLatencies([])
+      if (signal?.aborted) return
+      // The results of earlier requests of a live test stay.
+      if (!isLive) setRows([])
       setErrorMessage(
         getErrorMessage(
           error,
@@ -133,7 +218,7 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
         ),
       )
     } finally {
-      setIsTesting(false)
+      if (!signal?.aborted) setIsTesting(false)
     }
   }
 
@@ -142,9 +227,35 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
     runTest()
   }
 
-  const isNewCore = coreId === null
-  const noConnectedNodes = !isLoadingNodes && (isNewCore || nodes.length === 0)
+  const changeTestType = (value: string) => {
+    setTestType(value as TestType)
+    setRows([])
+    setErrorMessage(null)
+  }
+
+  const noConnectedNodes = !isLoadingNodes && nodes.length === 0
   const canTest = !isLoadingNodes && !noConnectedNodes && !!selectedNodeId && !isTesting
+
+  const testTypes: Record<TestType, { label: string; hint: string }> = {
+    background: {
+      label: t('coreEditor.outbound.latency.background', { defaultValue: 'Background check' }),
+      hint: t('coreEditor.outbound.latency.backgroundHint', { defaultValue: 'Shows what the observatory of the node measured last. Nothing new is tested.' }),
+    },
+    tcp: {
+      label: 'TCP',
+      hint: t('coreEditor.outbound.latency.tcpHint', {
+        defaultValue: 'Only connects to the server, which does not prove that the proxy works. Outbounds without a TCP port get the HTTP test.',
+      }),
+    },
+    http: {
+      label: 'HTTP',
+      hint: t('coreEditor.outbound.latency.httpHint', { defaultValue: 'Times a request over an open connection, and asks cloudflare.com for the exit address.' }),
+    },
+    real: {
+      label: t('coreEditor.outbound.latency.real', { defaultValue: 'Real delay' }),
+      hint: t('coreEditor.outbound.latency.realHint', { defaultValue: 'Times the first request, including everything it takes to connect.' }),
+    },
+  }
 
   return (
     <CoreEditorFormDialog
@@ -171,6 +282,25 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
         ) : null}
 
         <form id="outbound-latency-test-form" onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
+          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <Label htmlFor="outbound-latency-test-type">{t('coreEditor.outbound.latency.testType', { defaultValue: 'Test type' })}</Label>
+            <Select value={testType} onValueChange={changeTestType} disabled={isTesting}>
+              <SelectTrigger id="outbound-latency-test-type" className="h-10 min-w-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(testTypes).map(([value, { label }]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-muted-foreground text-xs">
+              {testTypes[testType].hint}
+              {isLive ? ` ${t('coreEditor.outbound.latency.liveHint', { defaultValue: 'The outbounds are tested as they are in this editor, saved or not.' })}` : null}
+            </p>
+          </div>
           <div className="flex min-w-0 flex-col gap-2">
             <Label>{t('coreEditor.outbound.latency.node', { defaultValue: 'Connected node' })}</Label>
             <Select value={selectedNodeId} onValueChange={setSelectedNodeId} disabled={isLoadingNodes || noConnectedNodes || isTesting}>
@@ -188,8 +318,34 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             <Label>{t('coreEditor.outbound.latency.timeout', { defaultValue: 'Timeout' })}</Label>
-            <Input className="h-10" value={timeoutInput} onChange={event => setTimeoutInput(event.target.value)} inputMode="numeric" type="number" min={1} disabled={isTesting} dir="ltr" />
+            <Input
+              className="h-10"
+              value={timeoutInput}
+              onChange={event => setTimeoutInput(event.target.value)}
+              inputMode="numeric"
+              type="number"
+              min={1}
+              max={isLive ? 30 : undefined}
+              disabled={isTesting}
+              dir="ltr"
+            />
           </div>
+          {requestsUrl ? (
+            <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+              <Label htmlFor="outbound-latency-test-url">{t('coreEditor.outbound.latency.url', { defaultValue: 'Test URL' })}</Label>
+              <Input
+                id="outbound-latency-test-url"
+                className="h-10"
+                value={testUrl}
+                onChange={event => setTestUrl(event.target.value)}
+                type="url"
+                pattern="https?://.+"
+                required
+                disabled={isTesting}
+                dir="ltr"
+              />
+            </div>
+          ) : null}
         </form>
 
         {noConnectedNodes && (
@@ -197,7 +353,9 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
             <AlertDescription>
               {coreId
                 ? t('coreEditor.outbound.latency.noConnectedNodesForCore', { defaultValue: 'No connected nodes are using this core.' })
-                : t('coreEditor.outbound.latency.saveCoreFirst', { defaultValue: 'Save this core and connect a node to it before testing outbound latency.' })}
+                : isLive
+                  ? t('coreEditor.outbound.latency.noConnectedNodes', { defaultValue: 'No connected nodes are available.' })
+                  : t('coreEditor.outbound.latency.saveCoreFirst', { defaultValue: 'Save this core and connect a node to it before testing outbound latency.' })}
             </AlertDescription>
           </Alert>
         )}
@@ -244,7 +402,7 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
               {sortedLatencies.map(item => {
                 const health = getLatencyHealth(item)
                 return (
-                  <div key={`${item.name}-${item.source}-${item.link}`} className="border-b p-3 last:border-b-0">
+                  <div key={`${item.name}-${item.latency?.source}-${item.latency?.link}`} className="border-b p-3 last:border-b-0">
                     <div className="flex min-w-0 flex-col gap-3 md:flex-row md:items-start md:justify-between">
                       <div className="min-w-0 space-y-2">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -253,33 +411,40 @@ export function OutboundLatencyTestDialog({ open, onOpenChange, scope, coreId }:
                             {item.name}
                           </span>
                         </div>
-                        {item.link && item.link !== item.name ? (
+                        {item.latency?.link && item.latency.link !== item.name ? (
                           <div className="text-muted-foreground line-clamp-2 font-mono text-xs break-all" dir="ltr">
-                            {item.link}
+                            {item.latency.link}
                           </div>
                         ) : null}
                       </div>
                       <Badge dir="ltr" variant="outline" className={cn('w-fit shrink-0 font-mono text-xs', getLatencyClassName(health))}>
-                        {!item.alive || item.delay < 0 ? t('coreEditor.outbound.latency.unreachable', { defaultValue: 'Unreachable' }) : `${item.delay} ms`}
+                        {health === 'ok'
+                          ? `${item.delay} ms`
+                          : item.test
+                            ? t('coreEditor.outbound.latency.failed', { defaultValue: 'Failed' })
+                            : t('coreEditor.outbound.latency.unreachable', { defaultValue: 'Unreachable' })}
                       </Badge>
                     </div>
 
                     <Separator className="my-3" />
 
-                    <div className="text-muted-foreground grid gap-2 text-xs sm:grid-cols-2">
-                      <div className="min-w-0">
-                        <span>{t('coreEditor.outbound.latency.lastTry', { defaultValue: 'Last try' })}: </span>
-                        <span className="text-foreground" dir="ltr">
-                          {formatTimestamp(item.last_try_time, t)}
-                        </span>
+                    {item.test ? <LiveTestDetails result={item.test} testTypeLabel={testTypes[item.test.mode as TestType]?.label ?? item.test.mode} /> : null}
+                    {item.latency ? (
+                      <div className="text-muted-foreground grid gap-2 text-xs sm:grid-cols-2">
+                        <div className="min-w-0">
+                          <span>{t('coreEditor.outbound.latency.lastTry', { defaultValue: 'Last try' })}: </span>
+                          <span className="text-foreground" dir="ltr">
+                            {formatTimestamp(item.latency.last_try_time, t)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <span>{t('coreEditor.outbound.latency.lastSeen', { defaultValue: 'Last seen' })}: </span>
+                          <span className="text-foreground" dir="ltr">
+                            {formatTimestamp(item.latency.last_seen_time, t)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <span>{t('coreEditor.outbound.latency.lastSeen', { defaultValue: 'Last seen' })}: </span>
-                        <span className="text-foreground" dir="ltr">
-                          {formatTimestamp(item.last_seen_time, t)}
-                        </span>
-                      </div>
-                    </div>
+                    ) : null}
                   </div>
                 )
               })}

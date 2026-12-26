@@ -1,7 +1,7 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { DecimalInput } from '@/components/common/decimal-input'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -10,18 +10,19 @@ import { Textarea } from '@/components/ui/textarea'
 import useDirDetection from '@/hooks/use-dir-detection'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
-import { CoresSimpleResponse, DataLimitResetStrategy, getNode, NodeConnectionType, NodeResponse, useCreateNode, useGetNode, useModifyNode } from '@/service/api'
+import { CoresSimpleResponse, DataLimitResetStrategy, getNode, pinExistingNode, NodeConnectionType, NodeResponse, useCreateNode, useGetNode, useModifyNode } from '@/service/api'
 import { formatBytes, gbToBytes } from '@/utils/formatByte'
 import { queryClient } from '@/utils/query-client'
-import { Loader2, RefreshCw, Settings, Server, Pencil } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCw, Settings, Server, Pencil } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { v4 as uuidv4 } from 'uuid'
 import { LoaderButton } from '@/components/ui/loader-button'
-import type { NodeFormValues } from '@/features/nodes/forms/node-form'
+import { inferNodeVerification, nodeVerificationPayload, type NodeFormValues } from '@/features/nodes/forms/node-form'
 import type { CoreSimple } from '@/service/api'
+import { NodeInstallation } from './node-installation'
 
 // A node without a core runs the default core (id 1, which cannot be deleted).
 // Editing must show and send that core, not the first one in the admin's order.
@@ -70,6 +71,11 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
   )
 
   const currentNode = node || initialNodeData
+  const [manual, setManual] = useState(false)
+  const [pinning, setPinning] = useState(false)
+  useEffect(() => {
+    if (!isDialogOpen) setManual(false)
+  }, [isDialogOpen])
   const lastSyncedNodeRef = useRef<NodeResponse | null>(null)
 
   useEffect(() => {
@@ -102,7 +108,9 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
       lastSynced.downlink === node.downlink &&
       lastSynced.name === node.name &&
       lastSynced.address === node.address &&
-      lastSynced.port === node.port
+      lastSynced.port === node.port &&
+      lastSynced.server_ca === node.server_ca &&
+      lastSynced.certificate_sha256 === node.certificate_sha256
     ) {
       return
     }
@@ -120,6 +128,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
         usage_coefficient: node.usage_coefficient,
         connection_type: node.connection_type,
         server_ca: node.server_ca,
+        certificate_sha256: node.certificate_sha256 ?? null,
+        verification: inferNodeVerification(node),
         keep_alive: node.keep_alive,
         keep_alive_unit: 'seconds',
         api_key: (node.api_key as string) || '',
@@ -176,6 +186,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
           usage_coefficient: nodeData.usage_coefficient,
           connection_type: nodeData.connection_type,
           server_ca: nodeData.server_ca,
+          certificate_sha256: nodeData.certificate_sha256 ?? null,
+          verification: inferNodeVerification(nodeData),
           keep_alive: nodeData.keep_alive,
           keep_alive_unit: 'seconds',
           api_key: (nodeData.api_key as string) || '',
@@ -206,6 +218,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
               usage_coefficient: nodeData.usage_coefficient,
               connection_type: nodeData.connection_type,
               server_ca: nodeData.server_ca,
+              certificate_sha256: nodeData.certificate_sha256 ?? null,
+              verification: inferNodeVerification(nodeData),
               keep_alive: nodeData.keep_alive,
               keep_alive_unit: 'seconds',
               api_key: (nodeData.api_key as string) || '',
@@ -237,6 +251,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
         usage_coefficient: 1,
         connection_type: NodeConnectionType.grpc,
         server_ca: '',
+        certificate_sha256: null,
+        verification: 'trusted',
         keep_alive: 60,
         keep_alive_unit: 'seconds',
         api_key: '',
@@ -300,13 +316,22 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
     }
   }, [currentNode?.status, currentNode?.message])
 
+  const saving = addNodeMutation.isPending || modifyNodeMutation.isPending
+  // Saving would restore the old PEM, and a late result would close another node's dialog.
+  const changeOpen = (open: boolean) => {
+    if (!pinning) onOpenChange(open)
+  }
+
   const onSubmit = async (values: NodeFormValues) => {
+    if (pinning) return
     try {
       const keepAliveUnit = values.keep_alive_unit ?? 'seconds'
       const keepAliveInSeconds = keepAliveUnit === 'minutes' ? values.keep_alive * 60 : keepAliveUnit === 'hours' ? values.keep_alive * 3600 : values.keep_alive
 
       const baseData = {
         ...values,
+        ...nodeVerificationPayload(values),
+        verification: undefined,
         keep_alive: keepAliveInSeconds,
         keep_alive_unit: undefined,
         data_limit: gbToBytes(values.data_limit),
@@ -361,14 +386,34 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
       onOpenChange(false)
       form.reset()
     } catch (error: any) {
-      const fields = ['name', 'address', 'port', 'core_config_id', 'api_key', 'keep_alive_unit', 'keep_alive', 'server_ca', 'connection_type', 'proxy_url', '']
+      const fields = ['name', 'address', 'port', 'core_config_id', 'api_key', 'keep_alive_unit', 'keep_alive', 'server_ca', 'certificate_sha256', 'connection_type', 'proxy_url', '']
       handleError({ error, fields, form, contextKey: 'nodes' })
     }
   }
 
+  const finishEnrollment = () => {
+    for (const path of ['/api/nodes', '/api/nodes/simple']) queryClient.invalidateQueries({ queryKey: [path] })
+    if (editingNodeId) queryClient.invalidateQueries({ queryKey: [`/api/node/${editingNodeId}`] })
+    onSuccess?.()
+    onOpenChange(false)
+  }
+
+  if (!editingNode && !manual)
+    return (
+      <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
+        <DialogContent dir={dir} className="sm:max-w-[520px]" onOpenAutoFocus={e => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle>{t('nodeModal.title')}</DialogTitle>
+            <DialogDescription>{t('nodeModal.description')}</DialogDescription>
+          </DialogHeader>
+          <NodeInstallation cores={cores ?? []} manual={() => setManual(true)} done={finishEnrollment} />
+        </DialogContent>
+      </Dialog>
+    )
+
   return (
-    <Dialog open={isDialogOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="h-full max-w-full focus:outline-none sm:max-w-[90vw] lg:h-auto lg:max-w-[1000px]" onOpenAutoFocus={e => e.preventDefault()}>
+    <Dialog open={isDialogOpen} onOpenChange={changeOpen}>
+      <DialogContent className="h-full max-w-full focus:outline-none sm:h-auto sm:max-w-[640px]" onOpenAutoFocus={e => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {editingNode ? <Pencil className="h-5 w-5" /> : <Server className="h-5 w-5" />}
@@ -377,7 +422,11 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
           <DialogDescription className="sr-only">{t('nodeModal.description', { defaultValue: 'Configure node settings and connection details.' })}</DialogDescription>
         </DialogHeader>
 
-        {/* Status Check Results - Positioned at the top of the modal */}
+        {!editingNode && (
+          <Button variant="outline" type="button" onClick={() => setManual(false)}>
+            {t('enrollment.back')}
+          </Button>
+        )}
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -437,7 +486,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
         </div>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col" inert={pinning}>
             <div
               className={cn(
                 '-mr-2 overflow-y-auto px-1 pr-2 sm:-mr-4 sm:px-2 sm:pr-4',
@@ -445,8 +494,8 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                 isFetchingNodeData && 'pointer-events-none blur-sm',
               )}
             >
-              <div className="flex h-full flex-col items-start gap-4 lg:flex-row">
-                <div className="w-full flex-1 space-y-4">
+              <div className="flex flex-col gap-4 pb-4">
+                <div className="w-full space-y-4">
                   <FormField
                     control={form.control}
                     name="name"
@@ -562,6 +611,102 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                       )
                     }}
                   />
+                  <FormField
+                    control={form.control}
+                    name="verification"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('nodeModal.verification')}</FormLabel>
+                        <Select value={field.value} onValueChange={field.onChange}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="trusted">{t('nodeModal.verificationTrusted')}</SelectItem>
+                            <SelectItem value="fingerprint">{t('nodeModal.verificationFingerprint')}</SelectItem>
+                            <SelectItem value="pem">{t('nodeModal.verificationPem')}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  {form.watch('verification') === 'trusted' && <p className="text-muted-foreground text-sm">{t('nodeModal.systemTrust')}</p>}
+                  {form.watch('verification') === 'pem' && (
+                    <div role="alert" className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <div>
+                        <p className="text-sm font-medium">{t('nodeModal.legacyPemWarning')}</p>
+                        {editingNodeId && currentNode?.server_ca && !currentNode.certificate_sha256 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-2"
+                            disabled={pinning || saving || form.formState.isDirty}
+                            onClick={async () => {
+                              setPinning(true)
+                              try {
+                                await pinExistingNode(editingNodeId)
+                                toast.success(t('enrollment.pinned'))
+                                finishEnrollment()
+                              } catch (error) {
+                                // Only a rejected verification proves that the PEM is unchanged.
+                                const rejected = [400, 409].includes((error as { status?: number }).status ?? 0)
+                                toast.error(t(rejected ? 'enrollment.pinError' : 'enrollment.requestError'))
+                                // The pin may be saved. Close, so this form cannot write the old PEM back.
+                                if (!rejected) finishEnrollment()
+                              } finally {
+                                setPinning(false)
+                              }
+                            }}
+                          >
+                            {t('enrollment.pin')}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {form.watch('verification') === 'fingerprint' && (
+                    <>
+                      <FormField
+                        control={form.control}
+                        name="certificate_sha256"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('nodeModal.verificationFingerprint')}</FormLabel>
+                            <FormControl>
+                              <Input dir="ltr" className="font-mono text-xs" {...field} value={field.value ?? ''} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <p className="text-muted-foreground text-sm">{t('nodeModal.fingerprintHelp')}</p>
+                    </>
+                  )}
+                  {form.watch('verification') === 'pem' && (
+                    <FormField
+                      control={form.control}
+                      name="server_ca"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('nodeModal.certificate')}</FormLabel>
+                          <FormControl>
+                            <Textarea
+                              dir="ltr"
+                              placeholder={t('nodeModal.certificatePlaceholder')}
+                              className={cn('h-[200px] font-mono text-xs', !!form.formState.errors.server_ca && 'border-destructive')}
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                   <Accordion type="single" collapsible className="!mt-0 mb-2 w-full pb-2">
                     <AccordionItem className="rounded-sm border px-4 [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline" value="advanced-settings">
                       <AccordionTrigger>
@@ -599,7 +744,9 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                               name="api_port"
                               render={({ field }) => (
                                 <FormItem className="flex-1">
-                                  <FormLabel>{t('nodeModal.apiPort')}</FormLabel>
+                                  <FormLabel>
+                                    {t('nodeModal.apiPort')} ({t('enrollment.zero')})
+                                  </FormLabel>
                                   <FormControl>
                                     <Input
                                       isError={!!form.formState.errors.api_port}
@@ -613,7 +760,7 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                                           field.onChange(null)
                                         } else {
                                           const numValue = parseInt(value)
-                                          if (!isNaN(numValue) && numValue > 0) {
+                                          if (!isNaN(numValue) && numValue >= 0) {
                                             field.onChange(numValue)
                                           }
                                         }
@@ -1123,39 +1270,16 @@ export default function NodeModal({ isDialogOpen, onOpenChange, form, editingNod
                     </AccordionItem>
                   </Accordion>
                 </div>
-                <FormField
-                  control={form.control}
-                  name="server_ca"
-                  render={({ field }) => (
-                    <FormItem className="h-full w-full flex-1 pb-4 lg:mb-0">
-                      <FormLabel>{t('nodeModal.certificate')}</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          dir="ltr"
-                          placeholder={t('nodeModal.certificatePlaceholder')}
-                          className={cn('h-[200px] font-mono text-xs lg:h-[92%]', !!form.formState.errors.server_ca && 'border-destructive')}
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-3">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={addNodeMutation.isPending || modifyNodeMutation.isPending}>
+            <DialogFooter className="lg:pt-3">
+              <Button type="button" variant="outline" onClick={() => changeOpen(false)} disabled={saving || pinning}>
                 {t('cancel')}
               </Button>
-              <LoaderButton
-                type="submit"
-                disabled={addNodeMutation.isPending || modifyNodeMutation.isPending}
-                isLoading={addNodeMutation.isPending || modifyNodeMutation.isPending}
-                loadingText={editingNode ? t('modifying') : t('creating')}
-              >
+              <LoaderButton type="submit" disabled={saving || pinning} isLoading={saving} loadingText={editingNode ? t('modifying') : t('creating')}>
                 {editingNode ? t('modify') : t('create')}
               </LoaderButton>
-            </div>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>

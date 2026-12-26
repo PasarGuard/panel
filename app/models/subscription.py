@@ -183,6 +183,8 @@ class XDriveTransportConfig(BaseTransportConfig):
     eager_window_ms: int | None = Field(None, serialization_alias="eagerWindowMs")
     hole_timeout_ms: int | None = Field(None, serialization_alias="holeTimeoutMs")
     template: dict[str, Any] | None = Field(None)
+    s3: dict[str, Any] | None = Field(None)
+    xmux: dict[str, Any] | None = Field(None)
 
 
 class KCPTransportConfig(BaseTransportConfig):
@@ -222,53 +224,6 @@ class MasqueProtocolData(BaseModel):
     user: str = Field("")
     password: str = Field("")
     remote_dns: list[str] = Field(default_factory=list, serialization_alias="remoteDNS")
-
-
-class VMESSProtocolData(BaseModel):
-    """VMess protocol - only vmess-specific fields"""
-
-    id: str
-    port: int | str
-    address: str
-    remark: str
-
-    model_config = {"validate_assignment": True}
-
-
-class VLESSProtocolData(BaseModel):
-    """VLESS protocol - only vless-specific fields"""
-
-    id: str
-    port: int | str
-    address: str
-    remark: str
-    encryption: str = Field("none")
-
-    model_config = {"validate_assignment": True}
-
-
-class TrojanProtocolData(BaseModel):
-    """Trojan protocol - only trojan-specific fields"""
-
-    password: str
-    port: int | str
-    address: str
-    remark: str
-
-    model_config = {"validate_assignment": True}
-
-
-class ShadowsocksProtocolData(BaseModel):
-    """Shadowsocks protocol - only ss-specific fields"""
-
-    method: str
-    password: str
-    port: int | str
-    address: str
-    remark: str
-    is_2022: bool = Field(False)
-
-    model_config = {"validate_assignment": True}
 
 
 # ========== Legacy Full Model (For backward compatibility during migration) ==========
@@ -326,15 +281,22 @@ class SubscriptionInboundData(BaseModel):
     # MASQUE DNS comes from the host or its inbound, not the user.
     masque_remote_dns: list[str] = Field(default_factory=list)
 
+    # MTProto / telemt
+    mtproto_modes: dict[str, bool] = Field(default_factory=dict)
+    mtproto_tls_domain: str = Field("")
+    mtproto_link_type: str = Field("auto")
+    mtproto_link_domains: list[str] = Field(default_factory=list)
+    mtproto_native: bool = Field(True)
+    mtproto_web_vhosts: list[dict[str, str]] = Field(default_factory=list)
+
     # Flow (from inbound, user can override)
     inbound_flow: str = Field("")
 
     # Additional settings
     random_user_agent: bool = Field(False)
     use_sni_as_host: bool = Field(False)
-    # Fragment and noise settings
+    # sing-box fragmentation and Xray FinalMask settings
     fragment_settings: dict[str, Any] | None = Field(None)
-    noise_settings: dict[str, Any] | None = Field(None)
     finalmask: dict[str, Any] | None = Field(None)
     finalmask_link: str | None = Field(None)
 

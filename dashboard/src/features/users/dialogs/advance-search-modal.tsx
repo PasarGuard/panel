@@ -2,7 +2,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DecimalInput } from '@/components/common/decimal-input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DatePicker } from '@/components/common/date-picker'
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { LoaderButton } from '@/components/ui/loader-button'
@@ -35,6 +35,7 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
   const noExpireOnly = form.watch('no_expire')
   const onlineOnly = form.watch('online')
   const noGroupOnly = form.watch('no_group')
+  const noAdminOnly = form.watch('no_admin')
 
   const { data: groupsData } = useGetGroupsSimple({ all: true })
 
@@ -499,9 +500,37 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
                     {isSudo && (
                       <FormField
                         control={form.control}
+                        name="no_admin"
+                        render={({ field }) => (
+                          <FormItem className="flex w-full items-start justify-between gap-4 space-y-0 rounded-md border p-4">
+                            <div className="space-y-1">
+                              <FormLabel>{t('advanceSearch.noAdmin', { defaultValue: 'Only users with no admin' })}</FormLabel>
+                              <FormDescription>{t('advanceSearch.noAdminDescription', { defaultValue: 'Shows users that belong to no admin.' })}</FormDescription>
+                            </div>
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                disabled={isApplying}
+                                onCheckedChange={checked => {
+                                  field.onChange(checked)
+                                  if (checked) {
+                                    form.setValue('admin', [], { shouldDirty: true })
+                                  }
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+
+                    {isSudo && (
+                      <FormField
+                        control={form.control}
                         name="admin"
                         render={({ field }) => (
-                          <FormItem className="w-full">
+                          <FormItem className={cn('w-full', noAdminOnly && 'pointer-events-none opacity-60')}>
                             <div className="flex items-center justify-between gap-3">
                               <FormLabel>{t('advanceSearch.byAdmin')}</FormLabel>
                               {!!field.value?.length && <Badge variant="secondary">{field.value.length}</Badge>}
@@ -523,10 +552,12 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
                                 </div>
                                 <Accordion type="single" collapsible className="w-full">
                                   <AccordionItem value="admin-select" className="border-none [&_[data-state=closed]]:no-underline [&_[data-state=open]]:no-underline">
-                                    <AccordionTrigger className="rounded-md border px-3 py-3 text-sm hover:no-underline">{t('advanceSearch.selectAdmin')}</AccordionTrigger>
+                                    <AccordionTrigger disabled={noAdminOnly} className="rounded-md border px-3 py-3 text-sm hover:no-underline">
+                                      {t('advanceSearch.selectAdmin')}
+                                    </AccordionTrigger>
                                     <AccordionContent>
                                       <div className="mt-2">
-                                        <AdminsSelector control={form.control} name="admin" onAdminsChange={field.onChange} disabled={isApplying} />
+                                        <AdminsSelector control={form.control} name="admin" onAdminsChange={field.onChange} disabled={isApplying || noAdminOnly} />
                                       </div>
                                     </AccordionContent>
                                   </AccordionItem>
@@ -540,69 +571,17 @@ export default function AdvanceSearchModal({ isDialogOpen, onOpenChange, form, o
                     )}
                   </div>
                 </section>
-
-                <Separator />
-
-                <section className="w-full space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <h3 className="text-sm font-semibold">{t('advanceSearch.displaySection', { defaultValue: 'Table display' })}</h3>
-                      <p className="text-muted-foreground text-xs">{t('advanceSearch.displaySectionDescription', { defaultValue: 'These options only change how the user list is shown.' })}</p>
-                    </div>
-                    <Badge variant="outline" className="shrink-0">
-                      {t('advanceSearch.uiOnly', { defaultValue: 'UI only' })}
-                    </Badge>
-                  </div>
-
-                  <div className="overflow-hidden rounded-md">
-                    {isSudo && (
-                      <FormField
-                        control={form.control}
-                        name="show_created_by"
-                        render={({ field }) => (
-                          <FormItem className="flex w-full items-start justify-between gap-4 py-3">
-                            <div className="space-y-1">
-                              <FormLabel>{t('advanceSearch.showCreatedBy', { defaultValue: 'Show created by' })}</FormLabel>
-                              <FormDescription>{t('advanceSearch.showCreatedByDescription', { defaultValue: 'Adds the creator column to the users table.' })}</FormDescription>
-                            </div>
-                            <FormControl>
-                              <Switch checked={field.value} disabled={isApplying} onCheckedChange={field.onChange} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    )}
-
-                    <FormField
-                      control={form.control}
-                      name="show_selection_checkbox"
-                      render={({ field }) => (
-                        <FormItem className={cn('flex w-full items-start justify-between gap-4 py-3', isSudo && 'border-t')}>
-                          <div className="space-y-1">
-                            <FormLabel>{t('advanceSearch.showSelectionCheckbox', { defaultValue: 'Show selection checkbox' })}</FormLabel>
-                            <FormDescription>{t('advanceSearch.showSelectionCheckboxDescription', { defaultValue: 'Shows row checkboxes for bulk selection.' })}</FormDescription>
-                          </div>
-                          <FormControl>
-                            <Switch checked={field.value} disabled={isApplying} onCheckedChange={field.onChange} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </section>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isApplying}>
                 {t('cancel')}
               </Button>
               <LoaderButton type="submit" isLoading={isApplying} loadingText={t('applying')}>
                 {t('apply')}
               </LoaderButton>
-            </div>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>
