@@ -286,11 +286,16 @@ async def remove_user_awaited(user: UserNotificationResponse) -> None:
     await _dispatch_user_update(proto_user)
 
 
-async def remove_users(users: list[User], *, await_dispatch: bool = False) -> None:
+async def remove_users(users: list[User] | list[UserNotificationResponse], *, await_dispatch: bool = False) -> None:
     """Batch-remove users, optionally awaiting dispatch before loading the next batch."""
     if not users:
         return
-    proto_users = [_serialize_user_for_node(u.id, u.proxy_settings) for u in users]
+    proto_users = [
+        _serialize_user_for_node(
+            u.id, u.proxy_settings if isinstance(u.proxy_settings, dict) else u.proxy_settings.dict()
+        )
+        for u in users
+    ]
     if await_dispatch:
         await _dispatch_users_update(proto_users, await_dispatch=True)
     else:

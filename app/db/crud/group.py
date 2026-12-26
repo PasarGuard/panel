@@ -21,6 +21,7 @@ from app.models.group import (
 )
 
 from .admin_role import remove_ids_from_role_access
+from .general import fetch_simple_list
 from .host import upsert_inbounds
 
 
@@ -164,24 +165,13 @@ async def get_groups_simple(
     if query.sort:
         stmt = stmt.order_by(*[_build_group_simple_sort_clause(sort_option) for sort_option in query.sort])
 
-    # Get count BEFORE pagination (always)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar()
-
-    # Apply pagination or safety limit
-    if not query.all:
-        if query.offset:
-            stmt = stmt.offset(query.offset)
-        if query.limit:
-            stmt = stmt.limit(query.limit)
-    else:
-        stmt = stmt.limit(10000)  # Safety limit when all=true
-
-    # Execute and return
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    return rows, total
+    return await fetch_simple_list(
+        db,
+        stmt,
+        all_rows=query.all,
+        offset=query.offset or None,
+        limit=query.limit or None,
+    )
 
 
 async def get_groups_by_ids(

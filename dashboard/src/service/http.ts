@@ -28,8 +28,6 @@ export const fetcher = <T>(url: string, ops: FetchOptions<'json'> = {}) => {
   })
 }
 
-export const fetch = fetcher
-
 export type ErrorType<Error> = FetchError<{ detail: Error }>
 export type BodyType<BodyData> = BodyData
 

@@ -2,6 +2,7 @@
 
 import time
 import tracemalloc
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -177,17 +178,26 @@ def test_a_stray_brace_does_not_hide_an_oversized_field():
 
 
 @pytest.mark.parametrize("value", ["{", "}", "Welcome {USERNAME", "Price 10}", "{USERNAME:>10}{"])
-def test_unbalanced_braces_alone_are_not_reported_as_oversized(value):
-    assert not has_oversized_format_spec(value)
+def test_text_with_a_stray_brace_can_still_be_saved(value):
+    """The subscription shows such a text as it is, see the next test."""
+    assert AdminModify.model_validate({"profile_title": value}).profile_title == value
     assert _input(Subscription, profile_title=value, rules=[]).profile_title == value
 
 
 @pytest.mark.parametrize("field", ["profile_title", "announce"])
-def test_subscription_rejects_an_oversized_field_followed_by_a_stray_brace(field):
-    with pytest.raises(ValidationError, match="too large"):
-        _input(Subscription, **{field: _STRAY_BRACE_VALUE}, rules=[])
-    with pytest.raises(ValidationError, match="too large"):
-        AdminModify.model_validate({"profile_title": _STRAY_BRACE_VALUE})
+def test_an_oversized_field_followed_by_a_stray_brace_is_never_formatted(field):
+    settings = _input(Subscription, **{field: _STRAY_BRACE_VALUE}, rules=[])
+    username = _CountingField()
+
+    if field == "announce":
+        shown = SubscriptionOperation._format_announce(settings, {"USERNAME": username})
+    else:
+        shown = SubscriptionOperation._format_profile_title(
+            SimpleNamespace(admin=None), {"USERNAME": username}, settings
+        )
+
+    assert shown == _STRAY_BRACE_VALUE
+    assert username.formatted == 0
 
 
 def test_custom_variable_with_a_stray_brace_is_refused_without_formatting():

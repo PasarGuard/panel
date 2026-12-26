@@ -17,9 +17,8 @@ import { profileToPersistedConfig } from '@/features/core-editor/kit/xray-adapte
 import { getWireGuardPersistConfig } from '@/features/core-editor/kit/wireguard-adapter'
 import { selectCoreEditorHasActualChanges } from '@/features/core-editor/kit/core-editor-change-state'
 import { carriedCoreName } from '@/features/core-editor/kit/core-kind'
-import { useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
+import { applyPendingMonacoJson, useCoreEditorStore } from '@/features/core-editor/state/core-editor-store'
 import type { WgCoreSection, XrayCoreSection } from '@/features/core-editor/state/core-editor-store'
-import type { CoreKind } from '@pasarguard/core-kit'
 import { getGetCoreConfigQueryKey, useCreateCoreConfig, useGetCoreConfig, useModifyCoreConfig } from '@/service/api'
 import { queryClient } from '@/utils/query-client'
 import { ArrowLeft } from 'lucide-react'
@@ -248,7 +247,7 @@ function StoreCoreEditorPage() {
 
   useEffect(() => {
     if (isNew) {
-      const k = (searchParams.get('kind') as CoreKind | null) === 'wg' ? 'wg' : 'xray'
+      const k = searchParams.get('kind') === 'wg' ? 'wg' : 'xray'
       // A switch from the MTProto page carries the name in the location state.
       const currentName = useCoreEditorStore.getState().coreName || carriedCoreName(location.state)
       initNew(k, currentName)
@@ -308,6 +307,13 @@ function StoreCoreEditorPage() {
       return
     }
     setNameSubmitAttempted(false)
+    const pending = applyPendingMonacoJson()
+    if (!pending.ok) {
+      toast.error(pending.error)
+      return
+    }
+    // Read after applying: the values of this render do not have the pending text yet.
+    const { xrayProfile, wgDraft } = useCoreEditorStore.getState()
     setSaving(true)
     try {
       if (kind === 'wg') {
@@ -400,24 +406,7 @@ function StoreCoreEditorPage() {
     } finally {
       setSaving(false)
     }
-  }, [
-    coreName,
-    kind,
-    wgDraft,
-    xrayProfile,
-    preSaveIssues.length,
-    isNew,
-    validId,
-    numericId,
-    fallbacksInboundTags,
-    excludeInboundTags,
-    restartNodes,
-    createMutation,
-    modifyMutation,
-    markClean,
-    navigate,
-    t,
-  ])
+  }, [coreName, kind, preSaveIssues.length, isNew, validId, numericId, fallbacksInboundTags, excludeInboundTags, restartNodes, createMutation, modifyMutation, markClean, navigate, t])
 
   const nameRequiredMessage = t('coreConfigModal.nameRequired', { defaultValue: 'Core name is required' })
   const showNameRequired = nameSubmitAttempted && coreName.trim() === ''
@@ -534,6 +523,10 @@ function StoreCoreEditorPage() {
         description: 'coreEditor.sectionDesc.balancers',
         buttonText: 'coreEditor.balancer.add',
       },
+      burstObservatory: {
+        title: 'coreEditor.section.burstObservatory',
+        description: 'coreEditor.sectionDesc.burstObservatory',
+      },
       dns: {
         title: 'coreEditor.section.dns',
         description: 'coreEditor.sectionDesc.dns',
@@ -549,6 +542,10 @@ function StoreCoreEditorPage() {
       api: {
         title: 'coreEditor.section.api',
         description: 'coreEditor.sectionDesc.api',
+      },
+      log: {
+        title: 'coreEditor.section.log',
+        description: 'coreEditor.sectionDesc.log',
       },
       advanced: {
         title: 'coreEditor.section.advanced',

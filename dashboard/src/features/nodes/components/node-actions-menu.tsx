@@ -342,7 +342,7 @@ export default function NodeActionsMenu({
       await reconnectNodeMutation.mutateAsync({
         nodeId: node.id,
       })
-      toast.success(t('nodeModal.reconnectSuccess', { defaultValue: 'Node reconnected successfully' }))
+      toast.success(t('nodeModal.reconnectSuccess', { defaultValue: 'Reconnect requested. The node status shows the result.' }))
       queryClient.invalidateQueries({ queryKey: ['/api/nodes'] })
       queryClient.invalidateQueries({ queryKey: ['/api/nodes/simple'] })
     } catch (error: any) {

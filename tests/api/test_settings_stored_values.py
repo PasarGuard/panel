@@ -172,7 +172,7 @@ def test_settings_api_loads_stored_values_and_rejects_them_as_input(access_token
     saved = client.put(
         "/api/settings",
         headers=auth_headers(access_token),
-        json={"general": {"default_method": general["default_method"]}},
+        json={"general": {"custom_variables": general["custom_variables"]}},
     )
     assert saved.status_code == status.HTTP_200_OK, saved.text
 

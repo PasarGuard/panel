@@ -7,8 +7,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.models.host import validate_format_variables
-from app.models.proxy import ShadowsocksMethods
-from app.utils.helpers import has_oversized_format_spec
+from app.utils.helpers import has_balanced_braces, has_oversized_format_spec
 
 from .notification_enable import NotificationEnable
 from .validators import DiscordValidator, ProxyValidator, URLValidator
@@ -28,8 +27,8 @@ def _is_settings_input(info: ValidationInfo) -> bool:
     return bool(info.context and info.context.get("settings_input"))
 
 
-def _validate_no_oversized_format_spec(value: str | None) -> str | None:
-    if value and has_oversized_format_spec(value):
+def validate_no_oversized_format_spec(value: str | None) -> str | None:
+    if value and has_balanced_braces(value) and has_oversized_format_spec(value):
         raise ValueError("Format width or precision is too large")
     return value
 
@@ -368,6 +367,8 @@ class CustomVariable(BaseModel):
         if has_oversized_format_spec(value):
             # Checked before format_map, which would build the padded string first. Stored values load as raw text.
             if _is_settings_input(info):
+                if not has_balanced_braces(value):
+                    raise ValueError("Invalid formatting variables")
                 raise ValueError("Format width or precision is too large")
             return value
         try:
@@ -431,7 +432,7 @@ class Subscription(BaseModel):
     @field_validator("profile_title", "announce", "announce_url")
     @classmethod
     def validate_format_specs(cls, value: str, info: ValidationInfo) -> str:
-        return _validate_no_oversized_format_spec(value) if _is_settings_input(info) else value
+        return validate_no_oversized_format_spec(value) if _is_settings_input(info) else value
 
     @field_validator("announce_url", "support_url")
     @classmethod
@@ -498,7 +499,6 @@ class NodeHealthSettings(BaseModel):
 
 
 class General(BaseModel):
-    default_method: ShadowsocksMethods = Field(default=ShadowsocksMethods.CHACHA20_POLY1305)
     on_hold_timeout_action: OnHoldTimeoutAction = Field(default=OnHoldTimeoutAction.activate)
     custom_variables: list[CustomVariable] | None = Field(default=None)
     usage: UsageSettings = Field(default_factory=UsageSettings)

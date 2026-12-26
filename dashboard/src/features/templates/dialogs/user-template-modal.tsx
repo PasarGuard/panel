@@ -2,7 +2,7 @@ import GroupsSelector from '@/components/common/groups-selector'
 import { DecimalInput } from '@/components/common/decimal-input'
 import { TimeUnitSelect, TIME_UNIT_SECONDS, type TimeUnit } from '@/components/common/time-unit-select'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { LoaderButton } from '@/components/ui/loader-button'
@@ -17,13 +17,13 @@ import {
   getGetGroupsSimpleQueryKey,
   getGetUserTemplatesQueryKey,
   getGetUserTemplatesSimpleQueryKey,
-  ShadowsocksMethods,
   useCreateUserTemplate,
   useModifyUserTemplate,
   UserStatusCreate,
 } from '@/service/api'
 import { formatBytes, formGigabytesToBytes } from '@/utils/formatByte'
 import { queryClient } from '@/utils/query-client.ts'
+import { resetStrategyForSubmit } from '@/utils/resetStrategy'
 import { toWholeSeconds } from '@/utils/timeUnitSeconds'
 import React, { useEffect, useState } from 'react'
 import { UseFormReturn } from 'react-hook-form'
@@ -197,13 +197,8 @@ export default function UserTemplateModal({ isDialogOpen, onOpenChange, form, ed
         group_ids: values.groups, // map groups to group_ids
         status,
         on_hold_timeout: status === UserStatusCreate.on_hold ? values.on_hold_timeout : undefined,
-        data_limit_reset_strategy: canUseResetStrategy && hasDataLimit ? values.data_limit_reset_strategy : DataLimitResetStrategy.no_reset,
+        data_limit_reset_strategy: resetStrategyForSubmit(values.data_limit_reset_strategy, { allowed: canUseResetStrategy, editing: editingUserTemplate, hasDataLimit }),
         reset_usages: values.reset_usages,
-        extra_settings: values.method
-          ? {
-              method: values.method,
-            }
-          : undefined,
       }
 
       if (editingUserTemplate && editingUserTemplateId) {
@@ -245,7 +240,6 @@ export default function UserTemplateModal({ isDialogOpen, onOpenChange, form, ed
         'status',
         'on_hold_timeout',
         'data_limit_reset_strategy',
-        'method',
         'reset_usages',
       ]
       handleError({ error, fields, form, contextKey: 'groups' })
@@ -509,41 +503,17 @@ export default function UserTemplateModal({ isDialogOpen, onOpenChange, form, ed
                 />
               </div>
               <div className="w-full flex-1 space-y-4">
-                <FormField
-                  control={form.control}
-                  name="method"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('templates.method')}</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder={t('userDialog.proxySettings.method', { defaultValue: 'Select Method' })} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value={ShadowsocksMethods['aes-128-gcm']}>aes-128-gcm</SelectItem>
-                          <SelectItem value={ShadowsocksMethods['aes-256-gcm']}>aes-256-gcm</SelectItem>
-                          <SelectItem value={ShadowsocksMethods['chacha20-ietf-poly1305']}>chacha20-ietf-poly1305</SelectItem>
-                          <SelectItem value={ShadowsocksMethods['xchacha20-poly1305']}>xchacha20-poly1305</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
                 <FormField control={form.control} name="groups" render={({ field }) => <GroupsSelector control={form.control} name="groups" onGroupsChange={field.onChange} />} />
               </div>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            <DialogFooter className="lg:mt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t('cancel')}
               </Button>
               <LoaderButton type="submit" isLoading={loading} loadingText={editingUserTemplate ? t('modifying', { defaultValue: 'Modifying...' }) : t('creating')}>
                 {editingUserTemplate ? t('modify', { defaultValue: 'Modify' }) : t('create')}
               </LoaderButton>
-            </div>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>
