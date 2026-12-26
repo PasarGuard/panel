@@ -204,15 +204,13 @@ class CoreOperation(BaseOperation):
             modified_core.type = db_core.type
         was_wg = bool(wg_core_interfaces(db_core))
         # What nodes run now, read before update_core replaces it.
-        running_core = await core_manager.get_core(db_core.id)
-        before = node_facing(running_core)
+        before = node_facing(await core_manager.get_core(db_core.id))
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
                 modified_core.exclude_inbound_tags if modified_core.exclude_inbound_tags is not None else db_core.exclude_inbound_tags,
                 modified_core.fallbacks_inbound_tags if modified_core.fallbacks_inbound_tags is not None else db_core.fallbacks_inbound_tags,
                 modified_core.type,
-                known_tls_files=frozenset(getattr(running_core, "tls_files_read", ())),
             )
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
