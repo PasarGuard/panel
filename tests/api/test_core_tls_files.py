@@ -97,3 +97,37 @@ def test_create_core_reusing_panel_https_key_is_accepted(access_token, tls_dirs,
 
     assert response.status_code == status.HTTP_201_CREATED, response.text
     delete_core(access_token, response.json()["id"])
+
+
+def test_core_keeps_the_files_it_already_uses(access_token, tls_dirs, monkeypatch):
+    """A core saved before the check, or before the allowed directories changed, can still be edited."""
+    allowed, outside = tls_dirs
+    cert_path, key_path = _write_self_signed(outside)
+    shadow = outside / "shadow"
+    shadow.write_text(SHADOW)
+    monkeypatch.setattr(xray.server_settings, "tls_files_allowed_dirs", str(outside))
+    response = client.post(
+        "/api/core", headers=auth_headers(access_token), json=_payload(_tls_config(cert_path, key_path))
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    core_id = response.json()["id"]
+    monkeypatch.setattr(xray.server_settings, "tls_files_allowed_dirs", str(allowed))
+
+    def save(key_file: str):
+        return client.put(
+            f"/api/core/{core_id}",
+            headers=auth_headers(access_token),
+            json=_payload(_tls_config(cert_path, key_file)),
+            params={"restart_nodes": False},
+        )
+
+    assert save(key_path).status_code == status.HTTP_200_OK
+    refused = save(str(shadow))
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert "outside the directories allowed" in refused.text
+    # Another core cannot take over the files.
+    other = client.post(
+        "/api/core", headers=auth_headers(access_token), json=_payload(_tls_config(cert_path, key_path))
+    )
+    assert other.status_code == status.HTTP_400_BAD_REQUEST
+    delete_core(access_token, core_id)

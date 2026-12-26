@@ -56,6 +56,16 @@ def _is_outside_allowed_tls_dirs(path: str) -> bool:
     return not any(_is_within(real_path, directory) for directory in allowed_dirs)
 
 
+def tls_files_in_config(config) -> frozenset[str]:
+    """Every certificateFile and keyFile a stored config names."""
+    if isinstance(config, dict):
+        own = {config[key] for key in ("certificateFile", "keyFile") if isinstance(config.get(key), str)}
+        return frozenset(own).union(*map(tls_files_in_config, config.values()))
+    if isinstance(config, list):
+        return frozenset().union(*map(tls_files_in_config, config))
+    return frozenset()
+
+
 def _read_tls_file(path: str, *, private_key: bool = False, strict: bool = True) -> bytes:
     """Read a certificate/key file referenced by a core config.
 
@@ -86,6 +96,9 @@ def _read_tls_file(path: str, *, private_key: bool = False, strict: bool = True)
         except ValueError, TypeError:
             raise ValueError(f"{path} is not an unencrypted PEM private key") from None
     return content
+
+
+DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = "chacha20-ietf-poly1305"
 
 
 def _protocols_from_inbounds_by_tag(inbounds_by_tag: dict[str, dict]) -> frozenset[ProxyProtocol]:
@@ -134,12 +147,15 @@ class XRayConfig(dict):
         skip_validation: bool = False,
         *,
         strict_tls_paths: bool = True,
+        known_tls_files: frozenset[str] = frozenset(),
     ):
         """Initialize the XRay config.
 
         strict_tls_paths=True (the default, for configs sent through the API) refuses certificateFile/keyFile
         outside TLS_FILES_ALLOWED_DIRS. Callers loading a config already saved in the database pass False:
         such files are read anyway and listed in tls_files_outside_allowed_dirs for a warning.
+        known_tls_files are paths the saved version of this core already uses: they stay allowed, so an edit of
+        something else is not refused.
         """
         if config is None:
             config = {}
@@ -167,6 +183,7 @@ class XRayConfig(dict):
         self._fallbacks_inbound = []
         self._processed_tls_sans: dict[int, list[str]] = {}
         self._strict_tls_paths = strict_tls_paths
+        self._known_tls_files = known_tls_files
         self.tls_files_outside_allowed_dirs: list[str] = []
         self._protocols: frozenset[ProxyProtocol] = frozenset()
 
@@ -295,10 +312,12 @@ class XRayConfig(dict):
     def _read_tls_file(self, path: str, *, private_key: bool = False) -> bytes:
         if not self._strict_tls_paths and _is_outside_allowed_tls_dirs(path):
             self.tls_files_outside_allowed_dirs.append(path)
-        return _read_tls_file(path, private_key=private_key, strict=self._strict_tls_paths)
+        strict = self._strict_tls_paths and path not in self._known_tls_files
+        return _read_tls_file(path, private_key=private_key, strict=strict)
 
     def _handle_tls_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
         """Handle TLS security settings."""
+        # Skip inbound ALPN in subscriptions. Inheriting h2 can break WebSockets behind a CDN.
         settings["tls"] = "tls"
         settings["pinnedPeerCertSha256"] = tls_settings.get("pinnedPeerCertSha256", "")
         settings["fp"] = tls_settings.get("fingerprint", "chrome")
@@ -366,7 +385,7 @@ class XRayConfig(dict):
         except IndexError, TypeError:
             raise ValueError(f"You need to define at least one shortID in realitySettings of {inbound_tag}")
         try:
-            settings["spx"] = tls_settings.get("spiderX")
+            settings["spx"] = tls_settings.get("spiderX", "")
         except Exception:
             settings["spx"] = ""
 
@@ -409,7 +428,7 @@ class XRayConfig(dict):
         if isinstance(path, str) or isinstance(host, str):
             raise TypeError(
                 f"Settings of {inbound_tag} for path and host must be list, not str\n"
-                "https://xtls.github.io/config/transports/tcp.html#httpheaderobject"
+                "https://xtls.github.io/en/config/transports/raw.html#httpheaderobject"
             )
 
         if path and isinstance(path, list):
@@ -428,7 +447,7 @@ class XRayConfig(dict):
         if isinstance(path, list) or isinstance(host, list):
             raise TypeError(
                 "Settings for path and host must be str, not list\n"
-                "https://xtls.github.io/config/transports/websocket.html#websocketobject"
+                "https://xtls.github.io/en/config/transports/websocket.html#websocketobject"
             )
 
         if isinstance(path, str):
@@ -555,6 +574,8 @@ class XRayConfig(dict):
         settings["xdrive_eager_window_ms"] = net_settings.get("eagerWindowMs")
         settings["xdrive_hole_timeout_ms"] = net_settings.get("holeTimeoutMs")
         settings["xdrive_template"] = net_settings.get("template")
+        settings["xdrive_s3"] = net_settings.get("s3")
+        settings["xdrive_xmux"] = net_settings.get("xmux")
 
     @staticmethod
     def _hysteria_finalmask_from_stream(stream: dict, net_settings: dict) -> dict | None:
@@ -578,7 +599,31 @@ class XRayConfig(dict):
 
     def _handle_shadowsocks_settings(self, inbound_settings: dict, settings: dict):
         """Handle shadowsocks special settings."""
-        settings["method"] = inbound_settings.get("method", "")
+        method = inbound_settings.get("method")
+        if method is not None and not isinstance(method, str):
+            raise ValueError("Shadowsocks method must be a string")
+        method = method or DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        if not method.startswith("2022-blake3"):
+            method = method.lower()
+            aliases = {
+                "aead_aes_128_gcm": "aes-128-gcm",
+                "aead_aes_256_gcm": "aes-256-gcm",
+                "aead_chacha20_poly1305": "chacha20-ietf-poly1305",
+                "aead_xchacha20_poly1305": "xchacha20-poly1305",
+            }
+            method = aliases.get(method, method)
+            if method not in {
+                "aes-128-gcm",
+                "aes-256-gcm",
+                "chacha20-poly1305",
+                "chacha20-ietf-poly1305",
+                "xchacha20-poly1305",
+                "xchacha20-ietf-poly1305",
+            }:
+                # Legacy classic inbounds could carry placeholders such as "none" and "plain"
+                # because the actual cipher was selected per user.
+                method = DEFAULT_CLASSIC_SHADOWSOCKS_METHOD
+        settings["method"] = method
         if settings["method"] == "2022-blake3-chacha20-poly1305":
             raise ValueError("only 2022-blake3-aes-*-gcm methods are supported")
         if settings["method"].startswith("2022-blake3"):
@@ -715,6 +760,9 @@ class XRayConfig(dict):
 
         if inbound["protocol"] == "shadowsocks":
             self._handle_shadowsocks_settings(inbound["settings"], settings)
+            # The config is a deep copy. Send the same cipher that subscriptions advertise.
+            if not settings["is_2022"]:
+                inbound["settings"]["method"] = settings["method"]
 
         if inbound["protocol"] == "masque":
             settings["remote_dns"] = inbound["settings"].get("remoteDNS") or inbound["settings"].get("remote_dns")
@@ -795,15 +843,16 @@ class XRayConfig(dict):
             if inbound["tag"] == tag:
                 return inbound
 
-    def get_outbound(self, tag) -> dict:
-        """Get an outbound by tag."""
-        for outbound in self["outbounds"]:
-            if outbound["tag"] == tag:
-                return outbound
-
     def to_str(self, **json_kwargs) -> str:
         """Convert the config to a JSON string."""
         return json.dumps(self, **json_kwargs)
+
+    @property
+    def has_classic_shadowsocks(self) -> bool:
+        return any(
+            inbound["protocol"] == "shadowsocks" and not inbound["is_2022"]
+            for inbound in self._inbounds_by_tag.values()
+        )
 
     @property
     def inbounds_by_tag(self) -> dict:

@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 
 from nats.aio.subscription import Subscription
 from PasarGuardNodeBridge import NodeAPIError
@@ -13,11 +14,14 @@ from app.db import GetDB
 from app.db.crud.node import get_node_by_id, get_nodes
 from app.db.models import NodeStatus
 from app.models.node import NodeCoreUpdate, NodeGeoFilesUpdate, NodeListQuery
+from app.models.stats import NodeOutboundTestRequest
+from app.nats.node_rpc import node_sync_subject
 from app.nats.proto_utils import deserialize_proto_message, deserialize_proto_messages
 from app.nats.rpc_service import BaseRpcService
 from app.node import node_manager
 from app.operation import OperatorType
 from app.operation.node import NodeOperation
+from app.operation.node_enrollment import connection_digest, verify_legacy
 from app.utils.logger import get_logger
 from config import nats_settings, runtime_settings
 
@@ -32,6 +36,7 @@ class NodeWorkerService(BaseRpcService):
             role_check=lambda: runtime_settings.role.runs_node,
         )
         self._command_sub: Subscription | None = None
+        self._sync_sub: Subscription | None = None
         self._log_tasks: dict[str, asyncio.Task] = {}
         self._stop_events: dict[str, asyncio.Event] = {}
         self._node_operator = NodeOperation(operator_type=OperatorType.SYSTEM)
@@ -50,14 +55,18 @@ class NodeWorkerService(BaseRpcService):
         self.register_command_handler("connect_node", self._connect_node)
         self.register_command_handler("connect_nodes_bulk", self._connect_nodes_bulk)
         self.register_command_handler("disconnect_node", self._disconnect_node)
+        # Sent as a command by an API process that predates the RPC
         self.register_command_handler("sync_node_users", self._sync_node_users)
 
+        self.register_rpc_handler("verify_legacy_node", self._verify_legacy_node)
         self.register_rpc_handler("get_node_system_stats", self._get_node_system_stats)
         self.register_rpc_handler("get_nodes_system_stats", self._get_nodes_system_stats)
         self.register_rpc_handler("get_outbounds_latency", self._get_outbounds_latency)
+        self.register_rpc_handler("test_outbounds", self._test_outbounds)
         self.register_rpc_handler("get_user_online_stats", self._get_user_online_stats_by_node)
         self.register_rpc_handler("get_user_ip_list", self._get_user_ip_list_by_node)
         self.register_rpc_handler("get_user_ip_list_all", self._get_user_ip_list_all_nodes)
+        self.register_rpc_handler("hard_reset_node", self._hard_reset_node)
         self.register_rpc_handler("update_node_api", self._update_node_api)
         self.register_rpc_handler("update_core", self._update_core)
         self.register_rpc_handler("update_geofiles", self._update_geofiles)
@@ -69,6 +78,8 @@ class NodeWorkerService(BaseRpcService):
             return
 
         self._command_sub = await self._nc.subscribe(nats_settings.node_command_subject, cb=self._handle_command)
+        # The queue group gives each sync to one worker. The others would refuse it while that one runs.
+        self._sync_sub = await self._nc.subscribe(node_sync_subject(), queue="node-workers", cb=self._handle_sync)
         logger.info("Node worker service started")
 
     async def stop(self):
@@ -91,6 +102,9 @@ class NodeWorkerService(BaseRpcService):
         if self._command_sub:
             await self._command_sub.unsubscribe()
             self._command_sub = None
+        if self._sync_sub:
+            await self._sync_sub.unsubscribe()
+            self._sync_sub = None
         await super().stop()
         logger.info("Node worker service stopped")
 
@@ -103,6 +117,9 @@ class NodeWorkerService(BaseRpcService):
             logger.warning("Invalid node command message")
             return
 
+        if msg.reply:
+            # The sender waits only to know that somebody has the command
+            await msg.respond(b"")
         asyncio.create_task(self._run_command(action, data))
 
     async def _run_command(self, action: str | None, data: dict):
@@ -112,21 +129,36 @@ class NodeWorkerService(BaseRpcService):
             except Exception:
                 logger.exception(f"Node command failed: {action}")
 
+    async def _handle_sync(self, msg):
+        asyncio.create_task(self._run_sync(msg))
+
+    async def _run_sync(self, msg):
+        # A slot of the commands, as before: long syncs must not hold up the RPCs
+        async with self._command_semaphore:
+            await self._answer(msg, lambda: self._sync_node_users(json.loads(msg.data)["payload"]))
+
     async def _run_rpc(self, msg, action: str | None, data: dict):
         async with self._rpc_semaphore:
-            try:
-                result = await self._dispatch_rpc(action, data)
-                await msg.respond(json.dumps({"ok": True, "data": result}).encode())
-            except Exception as exc:
-                error_msg = str(exc)
-                # Determine error code based on error message content
-                if "NotFound" in error_msg or "not found" in error_msg.lower():
-                    error_code = 404
-                elif "not allowed" in error_msg.lower() or "permission" in error_msg.lower():
-                    error_code = 403
-                else:
-                    error_code = 500
-                await msg.respond(json.dumps({"ok": False, "error": error_msg, "code": error_code}).encode())
+            await self._answer(msg, lambda: self._dispatch_rpc(action, data))
+
+    @staticmethod
+    async def _answer(msg, work: Callable[[], Awaitable[dict]]):
+        try:
+            result = await work()
+            await msg.respond(json.dumps({"ok": True, "data": result}).encode())
+        except Exception as exc:
+            error_msg = str(exc)
+            code = getattr(exc, "code", None)
+            if isinstance(code, int) and 400 <= code <= 599:
+                error_code = code
+            # Determine error code based on error message content
+            elif "NotFound" in error_msg or "not found" in error_msg.lower():
+                error_code = 404
+            elif "not allowed" in error_msg.lower() or "permission" in error_msg.lower():
+                error_code = 403
+            else:
+                error_code = 500
+            await msg.respond(json.dumps({"ok": False, "error": error_msg, "code": error_code}).encode())
 
     async def _dispatch_command(self, action: str | None, data: dict):
         if not action:
@@ -162,24 +194,23 @@ class NodeWorkerService(BaseRpcService):
         node_id = data.get("node_id")
         if not node_id:
             return
-        await node_manager.remove_node(node_id)
+        # Not only from the manager: the shared sync queue of the node goes too
+        await self._node_operator._remove_node_impl(node_id)
 
     async def _connect_node(self, data: dict):
         node_id = data.get("node_id")
         if not node_id:
             return
-        # Refresh from KV before connecting to avoid stale core cache races.
-        await core_manager._reload_from_cache()
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
-            await self._node_operator.connect_single_node(
-                db, node_id, force_start=bool(data.get("force_start"))
-            )
+            await self._node_operator.connect_single_node(db, node_id, force_start=bool(data.get("force_start")))
 
     async def _connect_nodes_bulk(self, data: dict):
         node_ids = data.get("node_ids")
         core_id = data.get("core_id")
-        # Refresh from KV before bulk reconnect to avoid stale core cache races.
-        await core_manager._reload_from_cache()
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
             if node_ids:
                 nodes, _ = await get_nodes(db, query=NodeListQuery(ids=node_ids), load_usage_logs=False)
@@ -192,13 +223,13 @@ class NodeWorkerService(BaseRpcService):
                     ),
                     load_usage_logs=False,
                 )
-            await self._node_operator.connect_nodes_bulk(
-                db,
-                nodes,
-                force_start=bool(data.get("force_start")),
-                # A missing key comes from an API process that predates stop_first.
-                stop_first=bool(data.get("stop_first", True)),
-            )
+        await self._node_operator.connect_nodes_bulk(
+            None,
+            nodes,
+            force_start=bool(data.get("force_start")),
+            # A missing key comes from an API process that predates stop_first.
+            stop_first=bool(data.get("stop_first", True)),
+        )
 
     async def _disconnect_node(self, data: dict):
         node_id = data.get("node_id")
@@ -206,15 +237,24 @@ class NodeWorkerService(BaseRpcService):
             return
         await self._node_operator.disconnect_single_node(node_id)
 
-    async def _sync_node_users(self, data: dict):
+    async def _sync_node_users(self, data: dict) -> None:
         node_id = data.get("node_id")
         flush_users = data.get("flush_users", False)
         if not node_id:
-            return
-        # Refresh from KV before syncing to avoid stale core/inbound cache races.
-        await core_manager._reload_from_cache()
+            raise RuntimeError("node_id is required")
+        # Another process may have changed the cores.
+        await core_manager.reload_from_db()
         async with GetDB() as db:
+            # Not returned: the API reads the node itself, its key has no business on NATS
             await self._node_operator.sync_node_users(db, node_id=node_id, flush_users=flush_users)
+
+    async def _verify_legacy_node(self, data: dict) -> dict:
+        async with GetDB() as db:
+            node = await get_node_by_id(db, data["node_id"], load_usage_logs=False)
+            # The panel must get an answer about the settings it read, not about a concurrent edit.
+            if not node or connection_digest(node) != data["connection"]:
+                return {"matched": False}
+            return {"matched": await verify_legacy(node, data["fingerprint"])}
 
     async def _get_node_system_stats(self, data: dict) -> dict:
         node_id = data.get("node_id")
@@ -239,30 +279,43 @@ class NodeWorkerService(BaseRpcService):
         )
         return latency.model_dump()
 
+    async def _test_outbounds(self, data: dict) -> dict:
+        node_id = data.get("node_id")
+        request = data.get("request")
+        if not node_id or request is None:
+            raise RuntimeError("node_id and request are required")
+
+        response = await self._node_operator.test_outbounds(node_id, NodeOutboundTestRequest.model_validate(request))
+        return response.model_dump()
+
     async def _get_user_online_stats_by_node(self, data: dict) -> dict:
         node_id = data.get("node_id")
         user_id = data.get("user_id")
         if not node_id or not user_id:
             raise RuntimeError("node_id and user_id are required")
-        async with GetDB() as db:
-            return await self._node_operator.get_user_online_stats_by_node(db, node_id, user_id)
+        return await self._node_operator.get_user_online_stats_by_node(node_id, user_id)
 
     async def _get_user_ip_list_by_node(self, data: dict) -> dict:
         node_id = data.get("node_id")
         user_id = data.get("user_id")
         if not node_id or not user_id:
             raise RuntimeError("node_id and user_id are required")
-        async with GetDB() as db:
-            user_ips = await self._node_operator.get_user_ip_list_by_node(db, node_id, user_id)
+        user_ips = await self._node_operator.get_user_ip_list_by_node(node_id, user_id)
         return user_ips.model_dump()
 
     async def _get_user_ip_list_all_nodes(self, data: dict) -> dict:
         user_id = data.get("user_id")
         if not user_id:
             raise RuntimeError("user_id is required")
-        async with GetDB() as db:
-            user_ips = await self._node_operator.get_user_ip_list_all_nodes(db, user_id)
+        user_ips = await self._node_operator.get_user_ip_list_all_nodes(user_id)
         return user_ips.model_dump()
+
+    async def _hard_reset_node(self, data: dict) -> dict:
+        node_id = data.get("node_id")
+        if not node_id:
+            raise RuntimeError("node_id is required")
+        async with GetDB() as db:
+            return await self._node_operator.hard_reset_node(db, node_id)
 
     async def _update_node_api(self, data: dict) -> dict:
         node_id = data.get("node_id")

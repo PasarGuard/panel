@@ -1,17 +1,28 @@
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
-import { buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
+import { upgradeXrayConfig, buildXrayConfig, importXrayConfig, normalizeProfile } from '@pasarguard/xray-config-kit'
 import type { Issue, JsonValue, Profile } from '@pasarguard/xray-config-kit'
 import type { CoreKitValidationIssue } from '@pasarguard/core-kit'
 import { validateCoreConfig } from '@pasarguard/core-kit'
 import { filterCoreKitIssuesHidingInboundClients } from './inbound-clients-issue-filter'
+import { flattenOutboundSettings, flattenProxyOutboundSettings } from './outbound-editor-json'
 import { sanitizeProfileInbounds } from './sanitize-inbound'
+import { validateXrayGeodata } from './xray-geodata'
 
 function isEmptyCompiledConfig(config: unknown): boolean {
   return typeof config === 'object' && config !== null && !Array.isArray(config) && Object.keys(config as object).length === 0
 }
 
 function prepareProfileForKit(profile: Profile): Profile {
-  return stripHysteriaInboundAuth(stripRealityInboundXverForKit(sanitizeProfileInbounds(normalizeProfile(JSON.parse(JSON.stringify(profile)) as Profile))))
+  const prepared = stripHysteriaInboundAuth(stripRealityInboundXverForKit(sanitizeProfileInbounds(normalizeProfile(JSON.parse(JSON.stringify(profile)) as Profile))))
+  const inbounds = prepared.inbounds.map(inbound => {
+    if (!('streamAdvanced' in inbound) || !inbound.streamAdvanced) return inbound
+    const streamAdvanced = { ...inbound.streamAdvanced }
+    if (streamAdvanced.finalmask) streamAdvanced.finalmask = omitFinalmaskEmptyStrings(streamAdvanced.finalmask) as typeof streamAdvanced.finalmask
+    // The kit validates and compiles this typed copy of FinalMask's QUIC settings.
+    if (streamAdvanced.quicParams) streamAdvanced.quicParams = omitFinalmaskEmptyStrings(streamAdvanced.quicParams) as typeof streamAdvanced.quicParams
+    return { ...inbound, streamAdvanced }
+  })
+  return { ...prepared, inbounds }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -322,7 +333,17 @@ function addFinalmaskFragmentCompatibility(finalmask: Record<string, unknown>): 
   return changed ? { ...finalmask, tcp } : finalmask
 }
 
-function applyFinalmaskFragmentCompatibilityToCompiledConfig(config: Record<string, unknown>): Record<string, unknown> {
+function omitFinalmaskEmptyStrings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.filter(item => item !== '').map(omitFinalmaskEmptyStrings)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== '')
+      .map(([key, item]) => [key, omitFinalmaskEmptyStrings(item)]),
+  )
+}
+
+function applyFinalmaskPersistenceRules(config: Record<string, unknown>): Record<string, unknown> {
   let changed = false
   const result = { ...config }
 
@@ -336,7 +357,9 @@ function applyFinalmaskFragmentCompatibilityToCompiledConfig(config: Record<stri
       const finalmask = asRecord(streamSettings?.finalmask)
       if (!streamSettings || !finalmask) return entry
 
-      const compatibleFinalmask = addFinalmaskFragmentCompatibility(finalmask)
+      // Imported source JSON and raw patches can supply FinalMask values after compilation.
+      const cleanFinalmask = section === 'inbounds' ? (omitFinalmaskEmptyStrings(finalmask) as Record<string, unknown>) : finalmask
+      const compatibleFinalmask = addFinalmaskFragmentCompatibility(cleanFinalmask)
       if (compatibleFinalmask === finalmask) return entry
       changed = true
       return {
@@ -495,6 +518,39 @@ function applyWireguardOutboundSettingsFromProfile(profile: Profile, config: Rec
   return changed ? { ...config, outbounds } : config
 }
 
+function flattenLegacyProxyOutbounds(config: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(config.outbounds)) return config
+  const outbounds = config.outbounds.map(outbound => {
+    if (!isRecord(outbound) || typeof outbound.protocol !== 'string' || !isRecord(outbound.settings)) return outbound
+    const settings = outbound.settings
+    if (!('vnext' in settings) && !('servers' in settings)) return outbound
+    return { ...outbound, settings: flattenProxyOutboundSettings(outbound.protocol, settings) }
+  })
+  return { ...config, outbounds }
+}
+
+// The kit's source merge preserves missing reverse settings. Let the edited outbound own this object.
+function prepareVlessReverseSettings(profile: Profile): Profile {
+  const raw = profile.raw
+  const source = raw?.source
+  if (!isRecord(source) || !Array.isArray(source.outbounds)) return profile
+
+  const vlessOutbounds = new Map(profile.outbounds?.filter(outbound => outbound.protocol === 'vless').map(outbound => [outbound.tag, outbound]))
+  let changed = false
+  const outbounds = source.outbounds.map(outbound => {
+    if (!isRecord(outbound) || outbound.protocol !== 'vless' || typeof outbound.tag !== 'string' || !isRecord(outbound.settings)) return outbound
+    const model = vlessOutbounds.get(outbound.tag)
+    if (!model) return outbound
+    const settings = flattenProxyOutboundSettings('vless', outbound.settings)
+    if (!('reverse' in settings) || JSON.stringify(settings.reverse) === JSON.stringify(flattenOutboundSettings(model).reverse)) return outbound
+    delete settings.reverse
+    changed = true
+    return { ...outbound, settings }
+  })
+
+  return changed ? { ...profile, raw: { ...raw, source: { ...source, outbounds }, sourceProfileFingerprint: undefined } } : profile
+}
+
 /**
  * Issues from {@link buildXrayConfig} in strict mode when the profile does not compile (schema / semantic / unsafe patches, …).
  */
@@ -508,6 +564,7 @@ export function getXrayStrictCompileBlockers(profile: Profile): Issue[] {
 export type XrayPersistValidationResult = { ok: true; config: Record<string, unknown> } | { ok: false; strictBlockers: Issue[]; coreKitIssues: CoreKitValidationIssue[] }
 
 export function importRawToProfile(raw: unknown): { profile: Profile; issues: Issue[] } {
+  if (isRecord(raw)) raw = upgradeXrayConfig(raw as Record<string, JsonValue>).config
   const imported = importXrayConfig(raw)
   const normalized = sanitizeProfileInbounds(normalizeProfile(imported.profile))
   const withVlessEncryption = patchVlessInboundEncryptionFromRaw(normalized, raw)
@@ -525,7 +582,7 @@ export function importRawToProfile(raw: unknown): { profile: Profile; issues: Is
 }
 
 export function profileToPersistedConfig(profile: Profile): Record<string, unknown> {
-  const prepared = prepareProfileForKit(profile)
+  const prepared = prepareVlessReverseSettings(prepareProfileForKit(profile))
   const { config } = buildXrayConfig(prepared, { mode: 'permissive' })
   const result = normalizeHysteriaSettingsForCore(
     applyHysteriaTransportUdpmasksToCompiledConfig(
@@ -534,13 +591,20 @@ export function profileToPersistedConfig(profile: Profile): Record<string, unkno
     ),
   )
 
-  const withTopLevel = applyFinalmaskFragmentCompatibilityToCompiledConfig(applyUnmodeledTopLevelSectionsToCompiledConfig(prepared, result))
-  return keepWireguardInboundStreamOptions(applyWireguardOutboundSettingsFromProfile(prepared, withTopLevel))
+  const withTopLevel = applyFinalmaskPersistenceRules(applyUnmodeledTopLevelSectionsToCompiledConfig(prepared, result))
+  const withWireguardSettings = keepWireguardInboundStreamOptions(applyWireguardOutboundSettingsFromProfile(prepared, withTopLevel))
+  return flattenLegacyProxyOutbounds(withWireguardSettings)
 }
 
-export function validateProfileForSave(profile: Profile) {
-  const config = profileToPersistedConfig(profile)
-  return validateCoreConfig('xray', config)
+function validateXrayCoreConfig(config: Record<string, unknown>) {
+  const result = validateCoreConfig('xray', config)
+  const log = asRecord(config.log)
+  if (!log || result.ok || !result.issues.some(issue => issue.code === 'XCK_XRAY_STRICT_UNKNOWN_FIELD' && issue.path === '/log/logLevel')) return result
+
+  // The bundled parity manifest uses the legacy spelling, which Xray also accepts.
+  const { logLevel, ...rest } = log
+  const compatible = validateCoreConfig('xray', { ...config, log: { ...rest, loglevel: logLevel } })
+  return compatible.ok ? { ...compatible, config } : compatible
 }
 
 /**
@@ -548,9 +612,9 @@ export function validateProfileForSave(profile: Profile) {
  * (inbound clients noise filtered out). Warnings and info-level issues do not block save.
  */
 export function validateProfileForPersist(profile: Profile): XrayPersistValidationResult {
-  const strictBlockers = getXrayStrictCompileBlockers(profile)
   const config = profileToPersistedConfig(profile)
-  const r = validateCoreConfig('xray', config)
+  const strictBlockers = [...getXrayStrictCompileBlockers(profile), ...validateXrayGeodata(config.geodata)]
+  const r = validateXrayCoreConfig(config)
   const coreKitIssues = r.ok ? [] : filterCoreKitIssuesHidingInboundClients([...r.issues])
 
   const blockingStrict = strictBlockers.filter(i => i.severity !== 'warning' && i.severity !== 'info')

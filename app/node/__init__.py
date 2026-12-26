@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from functools import partial
 from typing import Any
 
 from aiorwlock import RWLock
@@ -32,6 +33,8 @@ class NodeManager:
         self._user_sync_locks: dict[int, asyncio.Lock] = {}
         self._user_sync_tasks: dict[int, set[asyncio.Task]] = {}
         self._lock = RWLock(fast=True)
+        # Counts the user changes this process has sent to nodes, see SharedNodeUserReads.
+        self.user_changes = 0
         self.logger = get_logger("node-manager")
 
     @staticmethod
@@ -43,6 +46,7 @@ class NodeManager:
             node.port,
             node.api_port,
             node.server_ca,
+            node.certificate_sha256,
             node.api_key,
             node.default_timeout,
             node.internal_timeout,
@@ -56,13 +60,14 @@ class NodeManager:
             "port": node.port,
             "api_port": node.api_port,
             "server_ca": node.server_ca,
+            "certificate_sha256": node.certificate_sha256,
             "api_key": node.api_key,
             "name": node.name,
             "logger": self.logger,
             "default_timeout": node.default_timeout,
             "internal_timeout": node.internal_timeout,
             "proxy": node.proxy_url,
-            "extra": {"id": node.id, "usage_coefficient": node.usage_coefficient},
+            "extra": self._node_metadata(node),
             "node_id": str(node.id),
             # A delivery claim must outlive the slowest single RPC so an expired
             # claim always means its send is no longer in flight.
@@ -75,6 +80,14 @@ class NodeManager:
             kwargs["worker_id"] = worker_id
         return kwargs
 
+    @staticmethod
+    def _node_metadata(node: Node) -> dict:
+        return {
+            "id": node.id,
+            "usage_coefficient": node.usage_coefficient,
+            "core_config_id": node.core_config_id or 1,
+        }
+
     async def _shutdown_node(self, node: PasarGuardNode | None, *, remote_stop: bool = True):
         if node is None:
             return
@@ -85,6 +98,13 @@ class NodeManager:
                 await node.stop()
         except Exception:
             pass
+        finally:
+            close = getattr(node, "aclose", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    self.logger.exception("Failed to close retired node connections")
 
     async def _cancel_user_syncs(self, node_id: int) -> None:
         current = asyncio.current_task()
@@ -116,6 +136,7 @@ class NodeManager:
 
         self._keep_alives[node.id] = node.keep_alive or 0
         signature = self._connection_signature(node)
+        metadata = self._node_metadata(node)
         async with self._lock.reader_lock:
             existing = self._nodes.get(node.id)
             existing_signature = self._node_signatures.get(node.id)
@@ -125,7 +146,7 @@ class NodeManager:
         # connection actually changed, reuse the live object without interrupting sync.
         if existing is not None and existing_signature == signature:
             existing_extra = await existing.get_extra()
-            if existing.name == node.name and existing_extra.get("usage_coefficient") == node.usage_coefficient:
+            if existing.name == node.name and existing_extra == metadata:
                 return existing
 
         # A connection change takes precedence over an old user sync: the sync talks to
@@ -145,16 +166,27 @@ class NodeManager:
                 existing_signature = self._node_signatures.get(node.id)
             if existing is not None and existing_signature == signature:
                 existing_extra = await existing.get_extra()
-                if existing.name == node.name and existing_extra.get("usage_coefficient") == node.usage_coefficient:
+                if existing.name == node.name and existing_extra == metadata:
                     return existing
 
+            creation_error: Exception | None = None
             async with self._lock.writer_lock:
                 old_node: PasarGuardNode | None = self._nodes.pop(node.id, None)
+                self._node_signatures.pop(node.id, None)
+                try:
+                    new_node = create_node(**self._create_node_kwargs(node))
+                except Exception as exc:
+                    creation_error = exc
+                else:
+                    self._nodes[node.id] = new_node
+                    self._node_signatures[node.id] = signature
 
-                new_node = create_node(**self._create_node_kwargs(node))
-
-                self._nodes[node.id] = new_node
-                self._node_signatures[node.id] = signature
+            if creation_error is not None:
+                try:
+                    await self._shutdown_node(old_node, remote_stop=False)
+                except Exception:
+                    self.logger.exception("Failed to shut down old node after creation failure")
+                raise creation_error
 
             # Metadata-only changes require a fresh bridge object, but must not stop a
             # healthy remote backend. The reconnect path will attach the replacement.
@@ -207,20 +239,6 @@ class NodeManager:
         async with self._lock.reader_lock:
             nodes: list[tuple[int, PasarGuardNode]] = [
                 (id, node) for id, node in self._nodes.items() if (await node.get_health() == Health.HEALTHY)
-            ]
-            return nodes
-
-    async def get_broken_nodes(self) -> list[tuple[int, PasarGuardNode]]:
-        async with self._lock.reader_lock:
-            nodes: list[tuple[int, PasarGuardNode]] = [
-                (id, node) for id, node in self._nodes.items() if (await node.get_health() == Health.BROKEN)
-            ]
-            return nodes
-
-    async def get_not_connected_nodes(self) -> list[tuple[int, PasarGuardNode]]:
-        async with self._lock.reader_lock:
-            nodes: list[tuple[int, PasarGuardNode]] = [
-                (id, node) for id, node in self._nodes.items() if (await node.get_health() == Health.NOT_CONNECTED)
             ]
             return nodes
 
@@ -372,8 +390,13 @@ class NodeManager:
         users: list[ProtoUser] | Callable[[], Awaitable[list[ProtoUser]]],
         *,
         flush_pending: bool = False,
+        expected: PasarGuardNode | None = None,
+        send: Callable[[list[ProtoUser]], Awaitable[object]] | None = None,
     ) -> PasarGuardNode | None:
         """Push a full user snapshot to a node, coordinated with update_node/remove_node.
+
+        With ``expected`` nothing is sent, and None returned, when that is no longer the node's
+        connection. ``send`` replaces the full user sync, e.g. by a Start that carries the users.
 
         ``users`` may be a deferred loader. It is resolved inside the node's
         full-sync fence, so every update queued afterwards stays queued until
@@ -392,7 +415,9 @@ class NodeManager:
         the caller gets ``UserSyncPreemptedError`` instead. Cancelling the caller still
         cancels the sync.
         """
-        return await self._run_preemptible_sync(node_id, self._sync_full(node_id, users, flush_pending=flush_pending))
+        return await self._run_preemptible_sync(
+            node_id, self._sync_full(node_id, users, flush_pending=flush_pending, expected=expected, send=send)
+        )
 
     async def _sync_full(
         self,
@@ -400,19 +425,24 @@ class NodeManager:
         users: list[ProtoUser] | Callable[[], Awaitable[list[ProtoUser]]],
         *,
         flush_pending: bool,
+        expected: PasarGuardNode | None = None,
+        send: Callable[[list[ProtoUser]], Awaitable[object]] | None = None,
     ) -> PasarGuardNode | None:
         lock = self._user_sync_locks.setdefault(node_id, asyncio.Lock())
         async with lock:
             node = await self.get_node(node_id)
-            if node is None:
+            if node is None or (expected is not None and node is not expected):
                 return None
+            shared = self._supports_shared_sync(node)
+            if send is None:
+                send = partial(node.sync_users, flush_pending=flush_pending and not shared)
 
             # Do not call full_sync_fence merely because bridge 0.9.x exposes
             # it: without a shared snapshot store it raises NodeAPIError.
-            if not self._supports_shared_sync(node):
+            if not shared:
                 if callable(users):
                     users = await users()
-                await node.sync_users(users, flush_pending=flush_pending)
+                await send(users)
                 return node
             async with node.full_sync_fence() as held:
                 # Always wait for in-flight deliveries to settle; retire the
@@ -425,7 +455,7 @@ class NodeManager:
                         users = await users()
                     # A fence this worker no longer owns must not send or retire.
                     held.check()
-                    await node.sync_users(users, flush_pending=False)
+                    await send(users)
                     held.check()
                 except BaseException:
                     await node.release_queued_work(captured)
@@ -457,12 +487,14 @@ class NodeManager:
         Per-node failures are logged, never raised: a node that misses a batch gets a
         full snapshot when it reconnects.
         """
+        self.user_changes += 1
         if await_dispatch:
             await self._update_users(users)
         else:
             asyncio.create_task(self._update_users(users))
 
     async def update_user(self, user: ProtoUser) -> None:
+        self.user_changes += 1
         nodes = await self._snapshot_nodes()
         if not nodes:
             return

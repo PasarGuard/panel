@@ -11,6 +11,7 @@ import { useNodeReleases } from '@/hooks/use-node-releases'
 import NodeUsageDisplay from './node-usage-display'
 import NodeActionsMenu from './node-actions-menu'
 import UpdateCoreDialog from '@/features/nodes/dialogs/update-core-modal'
+import { isXrayCoreType } from '@/features/core-editor/kit/core-kind'
 import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 
@@ -50,11 +51,10 @@ export default function Node({
   const { latestVersion: latestNodeVersion, hasUpdate: hasNodeUpdate } = useNodeReleases()
   const coreVersion = node.core_version ?? node.xray_version
   const resolvedCoreType = coresData?.cores?.find(c => c.id === node.core_config_id)?.type ?? null
-  const isWireGuardCore = resolvedCoreType === 'wg'
-  const isXrayBackend = resolvedCoreType !== 'wg'
+  const isXrayBackend = isXrayCoreType(resolvedCoreType)
   const coreUpdateVersion = node.xray_version ?? coreVersion
   const hasCoreUpdate = !!(isXrayBackend && coreUpdateVersion && latestXrayVersion && hasXrayUpdate(coreUpdateVersion))
-  const hasNodeVersionUpdate = !isWireGuardCore && !!latestNodeVersion && !!node.node_version && hasNodeUpdate(node.node_version)
+  const hasNodeVersionUpdate = !!latestNodeVersion && !!node.node_version && hasNodeUpdate(node.node_version)
 
   const getStatusConfig = () => {
     switch (node.status) {
@@ -137,10 +137,12 @@ export default function Node({
                     </TooltipContent>
                   </Tooltip>
                   <h3 className="truncate text-sm leading-tight font-semibold tracking-tight sm:text-base">{node.name}</h3>
-                  {node.status === 'error' && node.message ? (
+                  {(node.status === 'error' || node.status === 'connected') && node.message ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <AlertCircle className="text-destructive h-3.5 w-3.5 shrink-0 cursor-help sm:h-4 sm:w-4" />
+                        <button type="button" className="shrink-0 cursor-help" aria-label={node.message} onClick={event => event.stopPropagation()}>
+                          <AlertCircle className={cn('h-3.5 w-3.5 sm:h-4 sm:w-4', node.status === 'error' ? 'text-destructive' : 'text-amber-500')} />
+                        </button>
                       </TooltipTrigger>
                       <TooltipContent className="max-w-xs" side="top">
                         <p className="text-xs">{node.message}</p>
@@ -238,7 +240,7 @@ export default function Node({
                               <span>{t('version.currentVersion', { defaultValue: 'Current' })}</span>
                               <span className="font-mono font-medium">{node.node_version}</span>
                             </div>
-                            {!isWireGuardCore && latestNodeVersion && (
+                            {latestNodeVersion && (
                               <div className="flex items-center justify-between gap-4">
                                 <span>{t('version.latestVersion', { defaultValue: 'Latest' })}</span>
                                 <span className="font-mono font-medium">{latestNodeVersion}</span>

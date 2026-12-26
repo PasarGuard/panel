@@ -206,8 +206,8 @@ async def test_saved_core_with_tls_files_outside_allowed_dirs_loads_on_startup(t
 
 
 @pytest.mark.asyncio
-async def test_core_update_from_another_worker_is_loaded_softly(tls_dirs, monkeypatch):
-    """A NATS update carries a config another worker already saved; it must not be dropped here."""
+async def test_saved_core_without_a_validated_copy_is_loaded_softly(tls_dirs, monkeypatch):
+    """The config was already saved, so it must not be dropped here."""
     from app.core.manager import CoreManager
     from app.db.models import CoreType
     from tests.test_xray_tls_fallback import _write_self_signed
@@ -222,7 +222,16 @@ async def test_core_update_from_another_worker_is_loaded_softly(tls_dirs, monkey
 
     monkeypatch.setattr(manager, "_persist_state", noop_persist)
 
-    await manager._apply_core_payload({"id": 3, "type": CoreType.xray, "config": _tls_core_config(cert_path, key_path)})
+    await manager._update_core_local(
+        SimpleNamespace(
+            id=3,
+            name="main",
+            type=CoreType.xray,
+            config=_tls_core_config(cert_path, key_path),
+            exclude_inbound_tags=set(),
+            fallbacks_inbound_tags=set(),
+        )
+    )
 
     assert "vless-tls" in (await manager.get_cores())[3].inbounds_by_tag
 

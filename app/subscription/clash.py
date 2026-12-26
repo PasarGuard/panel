@@ -1,4 +1,6 @@
+import ipaddress
 from random import choice
+from typing import ClassVar
 
 from pydantic import BaseModel
 
@@ -13,6 +15,7 @@ from app.models.subscription import (
 from app.templates import render_template_string
 
 from . import BaseSubscription
+from .base import SHADOWSOCKS_IETF_METHODS
 
 
 class ClashConfiguration(BaseSubscription):
@@ -57,9 +60,11 @@ class ClashConfiguration(BaseSubscription):
         }
 
     def render(self):
+        # An empty group (`proxies:` -> null) makes Mihomo/Clash reject the whole profile;
+        # the built-in DIRECT policy keeps it loadable when the user has no usable host.
         return render_template_string(
             self.clash_template_content,
-            {"conf": self.data, "proxy_remarks": self.proxy_remarks},
+            {"conf": self.data, "proxy_remarks": self.proxy_remarks or ["DIRECT"]},
         )
 
     def __str__(self) -> str:
@@ -69,19 +74,27 @@ class ClashConfiguration(BaseSubscription):
         return self.render()
 
     def _transport_http(self, config: TCPTransportConfig, path: str, random_user_agent: bool = False):
-        """Build HTTP transport config"""
+        """Build HTTP transport config (http-opts: method string, path and every header value are lists)"""
         host = config.host if isinstance(config.host, str) else ""
-        result = {
-            "path": [path] if path else None,
-            "Host": host,
-            "headers": {},
-        }
-        if config.request:
-            result.update(config.request)
+        request = config.request or {}
 
+        def as_list(value) -> list[str]:
+            return [str(item) for item in value] if isinstance(value, list) else [str(value)]
+
+        headers = {name: as_list(value) for name, value in (request.get("headers") or {}).items()}
+        if host:
+            headers = {k: v for k, v in headers.items() if k.lower() != "host"}
+            headers["Host"] = [host]
         if random_user_agent:
-            result["headers"]["User-Agent"] = choice(self.user_agent_list)
+            headers = {k: v for k, v in headers.items() if k.lower() != "user-agent"}
+            headers["User-Agent"] = [choice(self.user_agent_list)]
 
+        request_path = request.get("path")
+        result = {
+            "method": request.get("method"),
+            "path": [path] if path else (as_list(request_path) if request_path else None),
+            "headers": headers,
+        }
         return self._normalize_and_remove_none_values(result)
 
     def _transport_ws(
@@ -171,6 +184,7 @@ class ClashConfiguration(BaseSubscription):
             "sc-min-posts-interval-ms": config.sc_min_posts_interval_ms,
             "reuse-settings": self._mihomo_reuse_settings(config.xmux),
             "download-settings": self._mihomo_download_settings(config.download_settings),
+            **self._mihomo_session_id_opts(config.session_id_table, config.session_id_length),
         }
 
         if random_user_agent:
@@ -186,6 +200,63 @@ class ClashConfiguration(BaseSubscription):
 
         return self._normalize_mihomo_xhttp_opts(result)
 
+    # Named tables from Mihomo transport/xhttp/config.go (predefinedTable); any other value is the literal charset.
+    _MIHOMO_SESSION_TABLES: ClassVar[dict[str, str]] = {
+        "ALPHABET": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "Alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+        "BASE36": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "Base62": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+        "HEX": "0123456789ABCDEF",
+        "alphabet": "abcdefghijklmnopqrstuvwxyz",
+        "base36": "0123456789abcdefghijklmnopqrstuvwxyz",
+        "hex": "0123456789abcdef",
+        "number": "0123456789",
+    }
+
+    @classmethod
+    def _mihomo_session_id_opts(cls, table: str | None, length: str | int | None) -> dict:
+        """Map sessionIDTable/sessionIDLength to Mihomo's session-table/session-length.
+
+        Mihomo rejects the whole profile when the pair is unusable, so emit the keys only when
+        they pass the same checks as Config.GetGenerateSessionID in transport/xhttp/config.go.
+        """
+        # "" keeps Mihomo's default hex id; "uuid" is a Mihomo-only keyword, not the charset Xray would use.
+        if not table or table == "uuid":
+            return {}
+        length = None if length is None else str(length).strip()
+
+        charset = cls._MIHOMO_SESSION_TABLES.get(table, table)
+        if any(ord(char) >= 0x80 for char in charset):
+            return {}
+
+        # ParseRange(session-length, "16-32"): "N" or "MIN-MAX", 0 <= MIN <= MAX.
+        parts = [part.strip() for part in (length or "16-32").split("-")]
+        if not all(part.isascii() and part.isdigit() for part in parts):
+            return {}
+        parts = [int(part) for part in parts]
+        if len(parts) == 1:
+            parts = parts * 2
+        if len(parts) != 2:
+            return {}
+        min_length, max_length = parts
+        # An absurd length only makes Mihomo overflow or stall while it sizes the id space.
+        if min_length <= 0 or max_length < min_length or max_length > 1024:
+            return {}
+
+        # roomSize(len(table), min, max) = sum(len(table) ** k) must reach 2 << 30.
+        threshold = 2 << 30
+        size = len(charset)
+        if size == 1:
+            room = max_length - min_length + 1
+        elif size >= 2 and max_length >= threshold.bit_length():
+            room = threshold  # size ** max_length alone is already at least 2 ** 31
+        else:
+            room = sum(size**k for k in range(min_length, max_length + 1))
+        if room < threshold:
+            return {}
+
+        return {"session-table": table, "session-length": length or None}
+
     @staticmethod
     def _select_host(host: list[str] | str) -> str:
         if isinstance(host, str):
@@ -193,6 +264,11 @@ class ClashConfiguration(BaseSubscription):
         if host:
             return host[0]
         return ""
+
+    @staticmethod
+    def _mihomo_reality_opts(public_key: str, short_id: str | None) -> dict:
+        # Mihomo strips the hybrid key share by default, independently of mldsa65Verify.
+        return {"public-key": public_key, "short-id": short_id or "", "support-x25519mlkem768": True}
 
     def _mihomo_download_settings(self, download_settings: SubscriptionInboundData | dict | None) -> dict | None:
         if isinstance(download_settings, SubscriptionInboundData):
@@ -228,17 +304,14 @@ class ClashConfiguration(BaseSubscription):
             "host": xhttp_settings.get("host"),
             "headers": self._mihomo_http_headers(extra.get("headers")),
             "reuse-settings": self._mihomo_reuse_settings(extra.get("xmux")),
-            "server": download_settings.get("address"),
+            "server": self._clash_server(download_settings.get("address")),
             "port": self._select_port(download_settings.get("port")),
             "tls": True if security and security != "none" else None,
             "alpn": tls_settings.get("alpn"),
             "skip-cert-verify": tls_settings.get("allowInsecure"),
             "servername": tls_settings.get("serverName"),
             "client-fingerprint": self._mihomo_client_fingerprint(tls_settings.get("fingerprint")),
-            "reality-opts": {
-                "public-key": tls_settings.get("publicKey"),
-                "short-id": tls_settings.get("shortId") or "",
-            }
+            "reality-opts": self._mihomo_reality_opts(tls_settings["publicKey"], tls_settings.get("shortId"))
             if security == "reality" and tls_settings.get("publicKey")
             else None,
         }
@@ -248,7 +321,7 @@ class ClashConfiguration(BaseSubscription):
     def _mihomo_download_settings_from_inbound(self, inbound: SubscriptionInboundData) -> dict:
         transport_config = inbound.transport_config
         result = {
-            "server": self._select_address(inbound.address),
+            "server": self._clash_server(self._select_address(inbound.address)),
             "port": self._select_port(inbound.port),
         }
 
@@ -283,8 +356,18 @@ class ClashConfiguration(BaseSubscription):
         return ""
 
     @staticmethod
+    def _clash_server(address):
+        # Links need "[2001:db8::1]", but Mihomo joins server and port itself
+        # (net.JoinHostPort), so a bracketed value becomes "[[...]]:port" and fails.
+        if isinstance(address, str) and len(address) > 1 and address.startswith("[") and address.endswith("]"):
+            return address[1:-1]
+        return address
+
+    @staticmethod
     def _mihomo_client_fingerprint(fingerprint: str | None) -> str | None:
-        return "chrome" if fingerprint == "unsafe" else fingerprint
+        # Mihomo's names are in component/tls/utls.go; unknown names silently disable uTLS,
+        # and REALITY nodes then refuse to start.
+        return {"unsafe": "chrome", "randomizednoalpn": "random"}.get(fingerprint, fingerprint)
 
     def _apply_mihomo_download_tls(self, node: dict, tls_config: TLSConfig):
         if not tls_config.tls:
@@ -303,11 +386,7 @@ class ClashConfiguration(BaseSubscription):
             node["client-fingerprint"] = self._mihomo_client_fingerprint(tls_config.fingerprint)
 
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 
@@ -509,7 +588,7 @@ class ClashConfiguration(BaseSubscription):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks node"""
-        return {
+        node = {
             "name": remark,
             "type": "ss",
             "server": address,
@@ -517,8 +596,12 @@ class ClashConfiguration(BaseSubscription):
             "network": inbound.network,
             "udp": True,
             "password": settings["password"],
-            "cipher": settings["method"],
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(inbound.method, inbound.method),
         }
+        if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
+            node["plugin"] = "obfs"
+            node["plugin-opts"] = {"mode": "http", "host": obfs_host} if obfs_host else {"mode": "http"}
+        return node
 
     def _build_wireguard(
         self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict
@@ -583,7 +666,7 @@ class ClashConfiguration(BaseSubscription):
         if not handler:
             return
 
-        node = handler(proxy_remark, address, inbound, settings)
+        node = handler(proxy_remark, self._clash_server(address), inbound, settings)
         if node:
             self.data["proxies"].append(node)
             self.proxy_remarks.append(proxy_remark)
@@ -625,11 +708,7 @@ class ClashMetaConfiguration(ClashConfiguration):
 
         # Add Reality opts
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 
@@ -662,15 +741,9 @@ class ClashMetaConfiguration(ClashConfiguration):
 
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks node with 2022 support"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            inbound.password,
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
-        return {
+        node = {
             "name": remark,
             "type": "ss",
             "server": address,
@@ -678,9 +751,13 @@ class ClashMetaConfiguration(ClashConfiguration):
             "network": inbound.network,
             "udp": True,
             "method": method,
-            "cipher": method,
+            "cipher": SHADOWSOCKS_IETF_METHODS.get(method, method),
             "password": password,
         }
+        if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
+            node["plugin"] = "obfs"
+            node["plugin-opts"] = {"mode": "http", "host": obfs_host} if obfs_host else {"mode": "http"}
+        return node
 
     def _build_hysteria(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Hysteria node with Clash Meta support"""
@@ -697,7 +774,7 @@ class ClashMetaConfiguration(ClashConfiguration):
         udp_hop = quic_params.get("udpHop") or {}
         node["ports"] = udp_hop.get("ports", "")
         hop_interval = udp_hop.get("interval")
-        node["hop-interval"] = f"{str(hop_interval).rstrip('s')}s" if hop_interval not in (None, "") else None
+        node["hop-interval"] = self._mihomo_hop_interval(hop_interval)
 
         if obfs_password:
             node["obfs"] = "salamander"
@@ -709,6 +786,17 @@ class ClashMetaConfiguration(ClashConfiguration):
         self._apply_mux(node, inbound.mux_settings)
 
         return self._normalize_and_remove_none_values(node)
+
+    @staticmethod
+    def _mihomo_hop_interval(interval) -> int | None:
+        """Seconds as a plain number: a "s" suffix breaks the profile in every Mihomo, a range in older ones (v1.19.21 and before).
+
+        A "min-max" range becomes its lower bound. Anything else is left out, Mihomo then uses its default.
+        """
+        value = str(interval or "").strip().removesuffix("s").strip()
+        low, dash, high = value.partition("-")
+        bounds = [low, high] if dash else [low]
+        return int(low) if all(bound.isascii() and bound.isdigit() for bound in bounds) else None
 
     def _build_wireguard(
         self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict
@@ -745,7 +833,26 @@ class ClashMetaConfiguration(ClashConfiguration):
             "udp": True,
         }
 
+        # WireGuard reads the keepalive as an unsigned 16-bit number
+        if inbound.wireguard_keepalive and 0 < inbound.wireguard_keepalive <= 65535:
+            node["persistent-keepalive"] = inbound.wireguard_keepalive
+
+        # Mihomo uses "dns" only with remote-dns-resolve, and one bad entry fails the whole profile
+        # (dns.ParseNameServer in adapter/outbound/wireguard.go), so pass plain IP addresses only.
+        if inbound.wireguard_dns and all(self._is_ip_address(server) for server in inbound.wireguard_dns):
+            node["remote-dns-resolve"] = True
+            node["dns"] = list(inbound.wireguard_dns)
+
         return self._normalize_and_remove_none_values(node)
+
+    @staticmethod
+    def _is_ip_address(value) -> bool:
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError, TypeError:
+            return False
+        # Mihomo turns the entry into a URL, where an IPv6 zone ("%eth0") is an invalid escape.
+        return not getattr(address, "scope_id", None)
 
     @staticmethod
     def _parse_wireguard_reserved(reserved: str | None) -> list[int] | str | None:
@@ -780,7 +887,7 @@ class ClashMetaConfiguration(ClashConfiguration):
         if not handler:
             return
 
-        node = handler(proxy_remark, address, inbound, settings)
+        node = handler(proxy_remark, self._clash_server(address), inbound, settings)
         if node:
             self.data["proxies"].append(node)
             self.proxy_remarks.append(proxy_remark)

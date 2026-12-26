@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 from random import choice
 
 from pydantic import BaseModel
@@ -20,6 +21,26 @@ from app.models.subscription import (
 
 from . import BaseSubscription
 from .base import dumps_compact
+from .share_links import SHARE_LINK_ERRORS, parse_share_link
+
+type OutboundResult = tuple[dict, list[dict]]
+
+
+def _native_multiplex(mux: dict | None, network: str | None) -> dict | None:
+    if not mux or not mux.get("enabled"):
+        return None
+    result = {
+        k: mux[k]
+        for k in ("maxInnerConns", "xudpMaxInnerConns", "maxReuseTimes", "xudpMaxReuseTimes", "xudpProxyUDP443")
+        if mux.get(k) is not None
+    }
+    if "maxInnerConns" not in result and "xudpMaxInnerConns" not in result:
+        tcp = mux.get("concurrency") or 0
+        result["maxInnerConns"] = 0 if tcp < 0 else max(128, tcp)
+        result["xudpMaxInnerConns"] = max(0, mux.get("xudpConcurrency") or 0)
+    if network == "xdrive" and result.get("xudpProxyUDP443") == "skip":
+        result.pop("xudpProxyUDP443")
+    return result
 
 
 class XrayConfiguration(BaseSubscription):
@@ -80,6 +101,30 @@ class XrayConfiguration(BaseSubscription):
     def render(self):
         return dumps_compact(self.config)
 
+    def add_share_links(self, links: Iterable[str]):
+        """Add a configuration for each vmess, vless, trojan or shadowsocks share link in ``links``.
+
+        A link of another scheme or transport, or one that does not parse, is skipped.
+        """
+        for link in links:
+            try:
+                parsed = parse_share_link(link)
+                if parsed is None:
+                    continue
+                remark, inbound, settings, xhttp_extra = parsed
+                result = self.protocol_handlers[inbound.protocol](
+                    address=inbound.address, inbound=inbound, settings=settings
+                )
+                if result is None:
+                    continue
+                outbound, extra_outbounds = result
+                if xhttp_extra:
+                    # The link already carries xHTTP extra in Xray's own field names.
+                    outbound["streamSettings"].setdefault(f"{inbound.network}Settings", {})["extra"] = xhttp_extra
+            except SHARE_LINK_ERRORS:
+                continue
+            self.add_config(remarks=remark, outbounds=[outbound, *extra_outbounds])
+
     def add(
         self,
         remark: str,
@@ -88,27 +133,17 @@ class XrayConfiguration(BaseSubscription):
         settings: dict,
         template_content: str | None = None,
     ):
-        """Add outbound using registry pattern"""
-
-        # Get protocol handler from registry
+        """Add a subscription configuration for a supported inbound."""
         handler = self.protocol_handlers.get(inbound.protocol)
-        if not handler:
+        if handler is None:
             return
 
-        # Build outbound(s)
         result = handler(address=address, inbound=inbound, settings=settings)
-        if not result:
+        if result is None:
             return
 
-        # Handle different return types
-        if isinstance(result, tuple):
-            # VMess, VLESS, Trojan, Shadowsocks, WireGuard return (main_outbound, extra_outbounds_list)
-            main_outbound, extra_outbounds = result
-            all_outbounds = [main_outbound] + extra_outbounds
-        else:
-            all_outbounds = [result]
-
-        self.add_config(remarks=remark, outbounds=all_outbounds, template_content=template_content)
+        outbound, extra_outbounds = result
+        self.add_config(remarks=remark, outbounds=[outbound, *extra_outbounds], template_content=template_content)
 
     # ========== Transport Handlers (Registry Methods) ==========
 
@@ -117,7 +152,7 @@ class XrayConfiguration(BaseSubscription):
         host = config.host if isinstance(config.host, str) else (config.host[0] if config.host else "")
 
         ws_settings = {
-            "headers": config.http_headers if config.http_headers else {},
+            "headers": dict(config.http_headers) if config.http_headers else {},
             "heartbeatPeriod": config.heartbeat_period,
             "path": path,
             "host": host,
@@ -133,7 +168,7 @@ class XrayConfiguration(BaseSubscription):
         host = config.host if isinstance(config.host, str) else (config.host[0] if config.host else "")
 
         httpupgrade_settings = {
-            "headers": config.http_headers if config.http_headers else {},
+            "headers": dict(config.http_headers) if config.http_headers else {},
             "path": path,
             "host": host,
         }
@@ -153,38 +188,9 @@ class XrayConfiguration(BaseSubscription):
             "host": host if host else None,
         }
 
-        extra = {
-            "headers": config.http_headers if config.http_headers else {},
-            "scMaxEachPostBytes": config.sc_max_each_post_bytes,
-            "scMinPostsIntervalMs": config.sc_min_posts_interval_ms,
-            "xPaddingBytes": config.x_padding_bytes,
-            "xPaddingObfsMode": config.x_padding_obfs_mode,
-            "xPaddingKey": config.x_padding_key,
-            "xPaddingHeader": config.x_padding_header,
-            "xPaddingPlacement": config.x_padding_placement,
-            "xPaddingMethod": config.x_padding_method,
-            "uplinkHTTPMethod": config.uplink_http_method,
-            "sessionIDPlacement": config.session_placement,
-            "sessionIDKey": config.session_key,
-            "sessionIDTable": config.session_id_table,
-            "sessionIDLength": config.session_id_length,
-            "seqPlacement": config.seq_placement,
-            "seqKey": config.seq_key,
-            "uplinkDataPlacement": config.uplink_data_placement,
-            "uplinkDataKey": config.uplink_data_key,
-            "uplinkChunkSize": config.uplink_chunk_size,
-            "noGRPCHeader": config.no_grpc_header,
-            "xmux": config.xmux,
-            "downloadSettings": self._xhttp_download_config(config.download_settings)
-            if config.download_settings
-            else None,
-        }
-
-        if config.random_user_agent:
-            if config.mode in ("stream-one", "stream-up") and not config.no_grpc_header:
-                extra["headers"]["User-Agent"] = choice(self.grpc_user_agent_data)
-            else:
-                extra["headers"]["User-Agent"] = choice(self.user_agent_list)
+        download_settings = self._xhttp_download_config(config.download_settings) if config.download_settings else None
+        extra = self._xhttp_extra(config)
+        extra = {"headers": extra.pop("headers"), **extra, "downloadSettings": download_settings}
 
         xhttp_settings["extra"] = extra
         return self._normalize_and_remove_none_values(xhttp_settings)
@@ -341,7 +347,7 @@ class XrayConfiguration(BaseSubscription):
     def _apply_transport(self, network: str, inbound: SubscriptionInboundData, path: str) -> dict | None:
         """Apply transport settings using registry pattern"""
         handler = self.transport_handlers.get(network)
-        if not handler:
+        if handler is None:
             return None
 
         # Use stored config instance
@@ -382,24 +388,7 @@ class XrayConfiguration(BaseSubscription):
 
             return self._normalize_and_remove_none_values(config)
 
-    def make_dialer_outbound(
-        self, fragment: dict | None = None, noises: dict | None = None, dialer_tag: str = "dialer"
-    ) -> dict | None:
-        """
-        Create Freedom protocol outbound with fragment/noise settings.
-        This is the CORRECT way to handle fragment/noise in xray-core.
-        """
-        xray_noises = noises.get("xray", []) if noises else []
-        dialer_settings = {
-            "fragment": fragment.get("xray") if fragment else None,
-            "noises": [{self.snake_to_camel(k): v for k, v in noise.items()} for noise in xray_noises] or None,
-        }
-        dialer_settings = self._normalize_and_remove_none_values(dialer_settings)
-
-        if dialer_settings:
-            return {"tag": dialer_tag, "protocol": "freedom", "settings": dialer_settings}
-
-    def _download_config(self, download_settings: SubscriptionInboundData, link_format: bool = False) -> dict:
+    def _download_config(self, download_settings: SubscriptionInboundData) -> dict:
         """Build download settings block for xHTTP transports"""
 
         network = download_settings.network
@@ -416,20 +405,12 @@ class XrayConfiguration(BaseSubscription):
         security = security if security and security != "none" else None
         tls_settings = self._apply_tls(download_settings.tls_config, security) if security else None
 
-        dialer_proxy = ""
-        if (download_settings.fragment_settings or download_settings.noise_settings) and not link_format:
-            dialer_proxy = "dsdialer"
-        if dialer_proxy:
-            sockopt = {"dialerProxy": dialer_proxy}
-        else:
-            sockopt = None
-
         stream_settings = self._stream_setting_config(
             network=network,
             security=security,
             network_setting=network_setting,
             tls_settings=tls_settings,
-            sockopt=sockopt,
+            finalmask=download_settings.finalmask,
         )
 
         return self._normalize_and_remove_none_values(
@@ -442,120 +423,100 @@ class XrayConfiguration(BaseSubscription):
 
     # ========== Protocol Builders (Registry Methods) ==========
 
-    def _build_vmess(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
-        """Build VMess outbound - returns (main_outbound, extra_outbounds_list)"""
+    def _build_vmess(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         return self._build_outbound(
-            protocol_type="vmess",
             address=address,
             inbound=inbound,
-            user_settings={"id": str(settings["id"]), "alterId": 0, "security": "auto"},
+            user_settings={"id": str(settings["id"]), "security": "auto"},
         )
 
-    def _build_vless(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
-        """Build VLESS outbound - returns (main_outbound, extra_outbounds_list)"""
-        # Handle vless-route if needed (only affects ID)
-        id = str(settings["id"])
+    def _build_vless(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
+        user_id = str(settings["id"])
         if inbound.vless_route:
-            id = self.vless_route(id, inbound.vless_route)
-
-        user_settings = {"id": id, "encryption": inbound.encryption}
-
-        if flow := inbound.inbound_flow:
-            user_settings["flow"] = flow
+            user_id = self.vless_route(user_id, inbound.vless_route)
 
         return self._build_outbound(
-            protocol_type="vless",
             address=address,
             inbound=inbound,
-            user_settings=user_settings,
+            user_settings={"id": user_id, "encryption": inbound.encryption, "flow": inbound.inbound_flow},
         )
 
-    def _build_trojan(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
-        """Build Trojan outbound - returns (main_outbound, extra_outbounds_list)"""
-        user_settings = {"password": settings["password"]}
-
+    def _build_trojan(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         return self._build_outbound(
-            protocol_type="trojan",
             address=address,
             inbound=inbound,
-            user_settings=user_settings,
+            user_settings={"password": settings["password"]},
         )
 
-    def _build_shadowsocks(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
+    def _build_shadowsocks(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         """Build Shadowsocks outbound"""
-        method, password = self.detect_shadowsocks_2022(
-            inbound.is_2022,
-            inbound.method,
-            settings["method"],
-            getattr(inbound, "password", None),
-            settings["password"],
-        )
+        method, password = self.shadowsocks_credentials(inbound, settings["password"])
 
         outbound = {
             "protocol": "shadowsocks",
             "tag": "proxy",
             "settings": {
-                "servers": [
-                    {
-                        "address": address,
-                        "port": self._select_port(inbound.port),
-                        "password": password,
-                        "method": method,
-                    }
-                ]
+                "address": address,
+                "port": self._select_port(inbound.port),
+                "password": password,
+                "method": method,
             },
         }
 
-        # Handle fragment/noise - create dialer outbound
-        extra_outbounds = []
-        sockopt = None
-        if inbound.fragment_settings or inbound.noise_settings:
-            dialer_outbound = self.make_dialer_outbound(inbound.fragment_settings, inbound.noise_settings, "dialer")
-            if dialer_outbound:
-                extra_outbounds.append(dialer_outbound)
-                sockopt = {"dialerProxy": "dialer"}
+        network_setting = None
+        if (host := self._shadowsocks_http_obfs_host(inbound)) is not None:
+            request = dict(inbound.transport_config.request or {})
+            if inbound.transport_config.path:
+                request["path"] = [inbound.transport_config.path]
+            if host:
+                headers = dict(request.get("headers") or {})
+                headers["Host"] = [host]
+                request["headers"] = headers
+            request = self._normalize_and_remove_none_values(request)
+            network_setting = {"header": {"type": "http", "request": request}}
 
-        if sockopt or inbound.finalmask:
+        if inbound.finalmask or network_setting:
             outbound["streamSettings"] = self._stream_setting_config(
                 network=inbound.network,
-                sockopt=sockopt,
+                network_setting=network_setting,
                 finalmask=inbound.finalmask,
             )
 
-        return self._normalize_and_remove_none_values(outbound), extra_outbounds
+        return self._normalize_and_remove_none_values(outbound), []
 
-    def _build_hysteria(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
-        """Build Hysteria outbound - returns (main_outbound, extra_outbounds_list)"""
+    def _build_hysteria(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         return self._build_outbound(
-            protocol_type="hysteria",
             address=address,
             inbound=inbound,
             user_settings={"auth": str(settings["auth"])},
         )
 
-    def _build_masque(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
+    def _build_masque(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult:
         """Build MASQUE outbound with user credentials and host/inbound DNS.
 
         Read credentials from a ``masque`` mapping in ``settings`` when present,
         otherwise from ``settings`` itself; ``pass`` takes precedence over
-        ``password``. Return ``(main_outbound, extra_outbounds)``. Invalid
-        credentials or DNS values raise ``pydantic.ValidationError``; port
-        conversion errors from outbound construction also propagate.
+        ``password``. If no login is supplied, use the panel user ID, which
+        the node uses as the MASQUE account email. Return ``(main_outbound,
+        extra_outbounds)``. Validation and port conversion errors propagate.
         """
         masque_settings = settings.get("masque")
         if not isinstance(masque_settings, dict):
             masque_settings = settings
 
+        user = masque_settings.get("user", "")
+        if user == "" and (user_id := settings.get("_user_id")) is not None:
+            user = str(user_id)
+
         masque_data = MasqueProtocolData.model_validate(
             {
-                "user": masque_settings.get("user", ""),
+                "user": user,
                 "password": masque_settings.get("pass", masque_settings.get("password", "")),
                 "remote_dns": inbound.masque_remote_dns,
             }
         )
 
         return self._build_outbound(
-            protocol_type="masque",
             address=address,
             inbound=inbound,
             user_settings={
@@ -565,13 +526,13 @@ class XrayConfiguration(BaseSubscription):
             },
         )
 
-    def _build_wireguard(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> tuple:
+    def _build_wireguard(self, address: str, inbound: SubscriptionInboundData, settings: dict) -> OutboundResult | None:
         """Build WireGuard outbound for Xray subscriptions."""
         private_key = settings.get("private_key", "")
         peer_ips = list(settings.get("peer_ips") or [])
         public_key = inbound.wireguard_public_key
         if not private_key or not peer_ips or not public_key:
-            return {}
+            return None
 
         peer = {
             "endpoint": f"{address}:{self._select_port(inbound.port)}",
@@ -595,32 +556,21 @@ class XrayConfiguration(BaseSubscription):
             },
         }
 
-        # Handle fragment/noise - create dialer outbound
-        extra_outbounds = []
-        sockopt = None
-        if inbound.fragment_settings or inbound.noise_settings:
-            dialer_outbound = self.make_dialer_outbound(inbound.fragment_settings, inbound.noise_settings, "dialer")
-            if dialer_outbound:
-                extra_outbounds.append(dialer_outbound)
-                sockopt = {"dialerProxy": "dialer"}
-
-        # Use streamSettings for sockopt and finalmask
-        if sockopt or inbound.finalmask:
+        # Use streamSettings for finalmask
+        if inbound.finalmask:
             outbound["streamSettings"] = self._stream_setting_config(
-                sockopt=sockopt,
                 finalmask=inbound.finalmask,
             )
 
-        return self._normalize_and_remove_none_values(outbound), extra_outbounds
+        return self._normalize_and_remove_none_values(outbound), []
 
     def _build_outbound(
         self,
-        protocol_type: str,
         address: str,
         inbound: SubscriptionInboundData,
         user_settings: dict,
-    ) -> dict:
-        """Return a proxy outbound and a list of optional fragment/noise dialers.
+    ) -> OutboundResult:
+        """Return a proxy outbound and a list of extra outbounds.
 
         Apply the inbound's transport, TLS, final mask, and enabled Xray mux
         settings. MASQUE always uses the MASQUE transport, places credentials
@@ -628,13 +578,11 @@ class XrayConfiguration(BaseSubscription):
 
         Raises:
             ValueError: A selected port from a comma-separated string is not an integer.
-            IndexError: A gRPC multi-mode path beginning with ``/`` lacks the
-                ``|`` stream separator.
         """
-        network = "masque" if protocol_type == "masque" else inbound.network
+        protocol_type = inbound.protocol
+        is_masque = protocol_type == "masque"
+        network = "masque" if is_masque else inbound.network
         path = inbound.transport_config.path
-        vnext_protocols = ("vmess", "vless")
-        servers_protocols = ("trojan", "shadowsocks")
 
         # Process GRPC path
         if network in ("grpc", "gun"):
@@ -643,75 +591,25 @@ class XrayConfiguration(BaseSubscription):
             else:
                 path = self.get_grpc_gun(path)
 
-        if protocol_type in vnext_protocols:
-            outbound = {
-                "protocol": protocol_type,
-                "tag": "proxy",
-                "settings": {
-                    "vnext": [
-                        {
-                            "address": address,
-                            "port": self._select_port(inbound.port),
-                            "users": [
-                                user_settings,
-                            ],
-                        },
-                    ]
-                },
-            }
-        elif protocol_type in servers_protocols:
-            outbound = {
-                "protocol": protocol_type,
-                "tag": "proxy",
-                "settings": {
-                    "servers": [
-                        {
-                            "address": address,
-                            "port": self._select_port(inbound.port),
-                            **user_settings,
-                        },
-                    ]
-                },
-            }
-        elif protocol_type == "hysteria":
-            outbound = {
-                "protocol": protocol_type,
-                "tag": "proxy",
-                "settings": {
-                    "version": 2,
-                    "address": address,
-                    "port": self._select_port(inbound.port),
-                },
-            }
-        elif protocol_type == "masque":
-            outbound = {
-                "protocol": protocol_type,
-                "tag": "proxy",
-                "settings": {
-                    "address": address,
-                    "port": self._select_port(inbound.port),
-                    "remoteDNS": user_settings.get("remoteDNS"),
-                },
-            }
+        outbound_settings = {"address": address, "port": self._select_port(inbound.port)}
+        if protocol_type == "hysteria":
+            outbound_settings["version"] = 2
+        elif is_masque:
+            outbound_settings["remoteDNS"] = user_settings.get("remoteDNS")
+        else:
+            outbound_settings.update(user_settings)
+        outbound = {"protocol": protocol_type, "tag": "proxy", "settings": outbound_settings}
 
         # Build stream settings
         if network == "hysteria":
-            auth = ""
-            if protocol_type == "hysteria":
-                auth = user_settings.get("auth", "")
-            elif protocol_type in vnext_protocols:
-                auth = user_settings.get("id", "")
-            elif protocol_type in servers_protocols:
-                auth = user_settings.get("password", "")
-
             network_setting = {
                 "version": 2,
-                "auth": auth,
+                "auth": user_settings.get("auth") or user_settings.get("id") or user_settings.get("password"),
             }
 
         else:
             network_setting = self._apply_transport(network, inbound, path)
-            if protocol_type == "masque" and isinstance(network_setting, dict):
+            if is_masque and isinstance(network_setting, dict):
                 network_setting.update(
                     {
                         "user": user_settings.get("user"),
@@ -722,37 +620,30 @@ class XrayConfiguration(BaseSubscription):
         security = inbound.tls_config.tls if inbound.tls_config.tls != "none" else None
         tls_settings = self._apply_tls(inbound.tls_config, security) if security else None
 
-        # Handle fragment/noise - create dialer outbound
-        extra_outbounds = []
-        sockopt = None
-        if inbound.fragment_settings or inbound.noise_settings:
-            dialer_outbound = self.make_dialer_outbound(inbound.fragment_settings, inbound.noise_settings, "dialer")
-            if dialer_outbound:
-                extra_outbounds.append(dialer_outbound)
-                sockopt = {"dialerProxy": "dialer"}
-
         outbound["streamSettings"] = self._stream_setting_config(
-            network=None if protocol_type == "masque" else network,
+            network=None if is_masque else network,
             security=security,
-            network_setting=None if protocol_type == "masque" else network_setting,
+            network_setting=None if is_masque else network_setting,
             tls_settings=tls_settings,
-            sockopt=sockopt,
             finalmask=inbound.finalmask,
         )
-        if protocol_type == "masque":
+        if is_masque:
             outbound["streamSettings"]["method"] = "masque"
             outbound["streamSettings"]["masqueSettings"] = network_setting
 
-        # Add mux
-        if (
-            protocol_type != "masque"
-            and inbound.mux_settings
-            and (xray_mux := inbound.mux_settings.get("xray"))
-            and xray_mux.get("enabled")
-        ):
-            outbound["mux"] = self._normalize_and_remove_none_values(xray_mux)
-
-        return self._normalize_and_remove_none_values(outbound), extra_outbounds
+        # Empty XMC paddings disables padding, while an omitted key selects the preset.
+        mask = outbound.get("streamSettings", {}).get("finalmask")
+        outbound = self._normalize_and_remove_none_values(outbound)
+        if mask:
+            outbound.setdefault("streamSettings", {})["finalmask"] = mask
+        if protocol_type in ("vless", "vmess"):
+            multiplex = _native_multiplex((inbound.mux_settings or {}).get("xray"), network)
+            if multiplex:
+                outbound["settings"]["multiplex"] = multiplex
+        if network == "xdrive" and network_setting:
+            # S3 pathStyle defaults to true, so preserve an explicit false.
+            outbound["streamSettings"]["xdriveSettings"] = network_setting
+        return outbound, []
 
     @staticmethod
     def _stream_setting_config(
@@ -776,7 +667,7 @@ class XrayConfiguration(BaseSubscription):
                 finalmask = finalmask.model_dump(exclude_none=True, by_alias=True, mode="json")
             try:
                 finalmask = FinalMask.model_validate(finalmask)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 pass
             if isinstance(finalmask, (FinalMask, dict)):
                 stream_settings["finalmask"] = dump_final_mask_for_xray(finalmask)
@@ -784,35 +675,3 @@ class XrayConfiguration(BaseSubscription):
                 stream_settings["finalmask"] = finalmask
 
         return stream_settings
-
-    def _select_port(self, port: int | str) -> int:
-        """Select a random port if multiple are provided"""
-        if isinstance(port, str):
-            ports = port.split(",")
-            return int(choice(ports))
-        return port
-
-    @staticmethod
-    def _parse_wireguard_reserved(reserved: str | None) -> list[int] | None:
-        """Parse WireGuard reserved bytes from common persisted string formats."""
-        if not reserved:
-            return None
-
-        raw = reserved.strip()
-        if not raw:
-            return None
-
-        if raw.startswith("[") and raw.endswith("]"):
-            raw = raw[1:-1]
-
-        values: list[int] = []
-        for part in raw.split(","):
-            piece = part.strip()
-            if not piece:
-                continue
-            try:
-                values.append(int(piece))
-            except ValueError:
-                return None
-
-        return values or None

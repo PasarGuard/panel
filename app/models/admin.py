@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Literal
 
 import bcrypt
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, computed_field, field_validator, model_validator
 
 from app.db.models import AdminStatus
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleHWIDSettings, RoleLimits, RolePermissions
@@ -14,7 +14,7 @@ from app.models.settings import CustomVariable, validate_custom_variables
 from app.models.stats import Period
 from app.utils.helpers import has_markup_unsafe_chars
 
-from .notification_enable import UserNotificationEnable
+from .notification_enable import OwnerNotificationEnable
 from .validators import (
     DiscordValidator,
     ListValidator,
@@ -96,7 +96,7 @@ class AdminContactInfo(AdminBase):
     profile_title: str | None = None
     support_url: str | None = None
     custom_variables: list[CustomVariable] = Field(default_factory=list)
-    notification_enable: UserNotificationEnable | None = None
+    notification_enable: OwnerNotificationEnable | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -113,13 +113,13 @@ class AdminContactInfo(AdminBase):
     @field_validator("notification_enable", mode="before")
     @classmethod
     def convert_notification_enable(cls, value):
-        """Convert dict to UserNotificationEnable object when loading from database."""
+        """Convert dict to OwnerNotificationEnable object when loading from database."""
         if value is None:
             return None
-        if isinstance(value, UserNotificationEnable):
+        if isinstance(value, OwnerNotificationEnable):
             return value
         if isinstance(value, dict):
-            return UserNotificationEnable(**value)
+            return OwnerNotificationEnable(**value)
         return value
 
 
@@ -176,7 +176,7 @@ class AdminModify(BaseModel):
     support_url: str | None = None
     custom_variables: list[CustomVariable] | None = None
     note: str | None = None
-    notification_enable: UserNotificationEnable | None = None
+    notification_enable: OwnerNotificationEnable | None = None
     role_id: int | None = None
     permission_overrides: RoleLimits | None = None
 
@@ -212,16 +212,6 @@ class AdminCreate(AdminModify):
     username: str
     password: str
     role_id: int
-
-
-class AdminInDB(AdminDetails):
-    hashed_password: str
-
-    def verify_password(self, plain_password):
-        return _verify_password_sync(plain_password, self.hashed_password)
-
-    async def verify_password_async(self, plain_password):
-        return await verify_password(plain_password, self.hashed_password)
 
 
 class AdminValidationResult(BaseModel):
@@ -352,11 +342,46 @@ class BulkAdminSelection(BaseModel):
         return ListValidator.not_null_list(list(v), "admin")
 
 
+class AdminUsersAction(str, Enum):
+    """What happens to the users of an admin that is being deleted."""
+
+    keep = "keep"  # users stay as they are, without an owner (the behavior before this option existed)
+    transfer = "transfer"  # users move to another admin, with their traffic
+    delete = "delete"  # users are deleted
+
+
+class AdminRemovalOptions(BaseModel):
+    """How to handle the users of the admins being deleted."""
+
+    users_action: AdminUsersAction = Field(default=AdminUsersAction.keep)
+    transfer_to: int | None = Field(
+        default=None, description="ID of the admin that receives the users; required when users_action is transfer."
+    )
+    disable_users: bool = Field(
+        default=False, description="Also disable the active and on_hold users that move; only with transfer."
+    )
+
+    @model_validator(mode="after")
+    def validate_transfer_options(self):
+        if self.users_action == AdminUsersAction.transfer:
+            if self.transfer_to is None:
+                raise ValueError("transfer_to is required when users_action is transfer")
+        elif self.transfer_to is not None or self.disable_users:
+            raise ValueError("transfer_to and disable_users are only allowed when users_action is transfer")
+        return self
+
+
+class BulkAdminRemove(BulkAdminSelection, AdminRemovalOptions):
+    """Model for bulk admin deletion, with what to do with their users."""
+
+
 class RemoveAdminsResponse(BaseModel):
     """Response model for bulk admin deletion"""
 
     admins: list[str]
     count: int
+    users_action: AdminUsersAction = AdminUsersAction.keep
+    users_count: int = Field(default=0, description="Number of users the users_action was applied to.")
 
 
 class BulkAdminsActionResponse(BaseModel):
