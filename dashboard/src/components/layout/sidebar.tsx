@@ -352,11 +352,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   url: '/settings/hwid',
                   icon: Fingerprint,
                 },
-                {
-                  title: 'settings.telegram.title',
-                  url: '/settings/telegram',
-                  icon: Send,
-                },
+                ...(isOwner(admin)
+                  ? [
+                      {
+                        title: 'settings.telegram.title',
+                        url: '/settings/telegram',
+                        icon: Send,
+                      },
+                    ]
+                  : []),
                 {
                   title: 'settings.webhook.title',
                   url: '/settings/webhook',

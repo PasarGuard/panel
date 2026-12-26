@@ -13,6 +13,8 @@ from .notification_enable import NotificationEnable
 from .validators import DiscordValidator, ProxyValidator, URLValidator
 
 TELEGRAM_TOKEN_PATTERN = r"^\d{8,12}:[A-Za-z0-9_-]{35}$"
+# Replaces a stored token in responses. Sent back on save, it keeps the stored one.
+HIDDEN_TOKEN = "********"
 BLOCKED_URL_SCHEMES = {"javascript", "data", "vbscript", "file", "blob"}
 # An icon only ends up in <img src>, where a data: image is inert.
 BLOCKED_ICON_URL_SCHEMES = BLOCKED_URL_SCHEMES - {"data"}
