@@ -4,13 +4,15 @@ import asyncio
 
 import pytest
 from fastapi import status
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.models import Admin, Settings
-from app.models.admin import hash_password
-from app.models.settings import HIDDEN_TOKEN
+from app.models.admin import AdminDetails, AdminRoleData, hash_password
+from app.models.settings import HIDDEN_TOKEN, SettingsSchema
+from app.operation import OperatorType, settings as settings_operation
 from app.operation.settings import SettingsOperation
-from tests.api import TestSession, client
+from tests.api import IS_SQLITE, TestSession, client
 from tests.api.helpers import auth_headers, create_admin, delete_admin, strong_password, unique_name
 
 BOT_TOKEN = "12345678:" + "A" * 35
@@ -213,3 +215,53 @@ def test_hidden_token_is_never_stored(settings_admin):
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, response.text
     assert asyncio.run(_read_db_sections())["notification_settings"] == cleared
+
+
+def test_saving_the_hidden_token_does_not_undo_a_concurrent_token_change(monkeypatch, tmp_path):
+    """The owner replaces the token after another admin's save has read the stored one."""
+    new_token = "33333333:" + "E" * 35
+    operation = SettingsOperation(OperatorType.API)
+    save = settings_operation.modify_settings
+    changes = []
+
+    async def no_reload():
+        return None
+
+    monkeypatch.setattr(SettingsOperation, "_sync_settings_cache", staticmethod(no_reload))
+
+    async def race(sessions) -> dict:
+        async def save_as(is_owner: bool, token: str) -> None:
+            body = SettingsSchema(notification_settings=NOTIFICATIONS | {"telegram_api_token": token})
+            async with sessions() as db:
+                await operation.modify_settings(
+                    db, body, AdminDetails(username="admin", role=AdminRoleData(is_owner=is_owner))
+                )
+
+        async def save_after_the_owner(*args):
+            if not changes:
+                changes.append(asyncio.create_task(save_as(True, new_token)))
+                await asyncio.wait(changes, timeout=1)  # with the row locked it cannot finish yet
+            return await save(*args)
+
+        monkeypatch.setattr(settings_operation, "modify_settings", save_after_the_owner)
+        await save_as(False, HIDDEN_TOKEN)
+        await asyncio.gather(*changes)
+        async with sessions() as db:
+            return (await db.execute(select(Settings.notification_settings))).scalar_one()
+
+    async def run() -> dict:
+        if not IS_SQLITE:
+            return await race(TestSession)
+        # The SQLite test engine shares one connection, which cannot race with itself.
+        async with TestSession() as session:
+            row = dict((await session.execute(select(Settings.__table__))).mappings().one())
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'settings.db'}")
+        try:
+            async with engine.begin() as connection:
+                await connection.run_sync(Settings.__table__.create)
+                await connection.execute(insert(Settings.__table__), row)
+            return await race(async_sessionmaker(engine, expire_on_commit=False))
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(run())["telegram_api_token"] == new_token

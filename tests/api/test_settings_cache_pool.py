@@ -202,7 +202,7 @@ async def test_settings_save_releases_its_connection_before_reloading_caches(col
     async def published(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr("app.operation.settings.get_settings", lambda db: _read_row(db, row))
+    monkeypatch.setattr("app.operation.settings.get_settings", lambda db, **_: _read_row(db, row))
     monkeypatch.setattr("app.operation.settings.modify_settings", fake_modify_settings)
     monkeypatch.setattr("app.operation.settings.router.publish", published)
     monkeypatch.setattr(SettingsOperation, "reset_services", staticmethod(published))

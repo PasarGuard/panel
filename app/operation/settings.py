@@ -60,7 +60,7 @@ class SettingsOperation(BaseOperation):
         if modify.telegram is not None and not admin.is_owner:
             await self.raise_error(message="Only the owner can change the Telegram settings", code=403)
 
-        db_settings = await get_settings(db)
+        db_settings = await get_settings(db, for_update=True)
         old_settings = SettingsSchema.model_validate(db_settings)
         notifications = modify.notification_settings
         if notifications and notifications.telegram_api_token == HIDDEN_TOKEN:

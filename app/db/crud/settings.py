@@ -2,21 +2,27 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.base import begin_immediate_if_sqlite
 from app.db.models import Settings
 from app.models.settings import SettingsSchema
 
 
-async def get_settings(db: AsyncSession) -> Settings | None:
+async def get_settings(db: AsyncSession, for_update: bool = False) -> Settings | None:
     """
     Retrieves the Settings.
 
     Args:
         db (AsyncSession): Database session.
+        for_update (bool): Lock the row until the transaction ends, so a save does not undo a concurrent one.
 
     Returns:
         Settings | None: Settings information.
     """
-    return (await db.execute(select(Settings))).scalar_one_or_none()
+    query = select(Settings)
+    if for_update:
+        await begin_immediate_if_sqlite(db)
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await db.execute(query)).scalar_one_or_none()
 
 
 def merge_settings_section(stored: dict | None, modify: BaseModel) -> dict:
