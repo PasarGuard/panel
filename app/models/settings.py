@@ -265,7 +265,7 @@ class SubRule(BaseModel):
             raise ValueError("pattern must be between 1 and 512 characters")
         try:
             re.compile(value)
-        except re.error as exc:
+        except (re.error, OverflowError) as exc:
             raise ValueError(f"invalid regular expression: {exc}")
         return value
 

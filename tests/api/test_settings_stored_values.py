@@ -85,7 +85,7 @@ def test_stored_values_load_through_the_real_validators(mock_settings):
     SettingsSchema.model_validate(Settings(**{**mock_settings, "subscription": stored}))
 
 
-def test_subscription_settings_cache_loads_stored_values(monkeypatch, mock_settings):
+def test_subscription_settings_cache_loads_stored_values(disable_cache, monkeypatch, mock_settings):
     stored = _with_stored_bad_values(mock_settings["subscription"])
     monkeypatch.setattr(
         "app.settings.get_settings", AsyncMock(return_value=Settings(**{**mock_settings, "subscription": stored}))
@@ -101,7 +101,7 @@ def test_subscription_settings_cache_loads_stored_values(monkeypatch, mock_setti
     assert asyncio.run(load()).announce == "{USERNAME:>9999}"
 
 
-def test_subscription_page_and_apps_survive_stored_values(access_token, monkeypatch, mock_settings):
+def test_subscription_page_and_apps_survive_stored_values(disable_cache, access_token, monkeypatch, mock_settings):
     stored = _with_stored_bad_values(mock_settings["subscription"])
     monkeypatch.setattr(
         "app.settings.get_settings", AsyncMock(return_value=Settings(**{**mock_settings, "subscription": stored}))

@@ -139,7 +139,7 @@ class SubscriptionOperation(BaseOperation):
             try:
                 if re.match(rule.pattern, user_agent[:1024]):
                     return rule
-            except re.error:
+            except re.error, OverflowError:
                 continue
         return None
 

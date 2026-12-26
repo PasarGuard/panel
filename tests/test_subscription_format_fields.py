@@ -142,6 +142,8 @@ def test_sub_rule_rejects_invalid_or_oversized_regex():
         _input(SubRule, pattern="(", target=ConfigFormat.links)
     with pytest.raises(ValidationError):
         _input(SubRule, pattern="a" * 513, target=ConfigFormat.links)
+    with pytest.raises(ValidationError):
+        _input(SubRule, pattern="a{" + "9" * 30 + "}", target=ConfigFormat.links)
     assert _input(SubRule, pattern=".*Clash.*", target=ConfigFormat.links).pattern == ".*Clash.*"
 
 
