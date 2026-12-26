@@ -549,10 +549,9 @@ async def modify_node(db: AsyncSession, db_node: Node, modify: NodeModify) -> No
     db_node.message = None
     db_node.node_version = None
 
-    if db_node.is_limited:
-        db_node.status = NodeStatus.limited
-    elif db_node.status == NodeStatus.limited or db_node.status not in (NodeStatus.disabled, NodeStatus.limited):
-        db_node.status = NodeStatus.connecting
+    # Disabling a node wins over its data limit, or it would come back on its own when the usage is reset.
+    if db_node.status != NodeStatus.disabled:
+        db_node.status = NodeStatus.limited if db_node.is_limited else NodeStatus.connecting
 
     await db.commit()
     await db.refresh(db_node)
