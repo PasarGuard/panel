@@ -69,8 +69,9 @@ class MaxRequestBodySizeMiddleware:
         try:
             await self.app(scope, receive_wrapper, send_wrapper)
         except RequestBodyTooLarge:
-            if not response_started:
-                await self._reject(send)
+            if response_started:
+                raise
+            await self._reject(send)
 
     @staticmethod
     def _content_length(scope: Scope) -> int | None:

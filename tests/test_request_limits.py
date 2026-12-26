@@ -168,3 +168,16 @@ def test_refused_requests_are_in_the_access_log(monkeypatch):
     assert client.post("/echo", content=b"x" * 17).status_code == 413
 
     assert any("413" in " ".join(map(str, line)) for line in lines)
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_refused_requests_keep_the_cors_headers(monkeypatch, chunked):
+    """Without them the browser reports a network error instead of the reason."""
+    monkeypatch.setattr(middlewares.cors_settings, "allowed_origins", ["https://panel.example.com"])
+    client = _app_with_body_limit(monkeypatch, 16)
+    body = (b"x" * 10 for _ in range(2)) if chunked else b"x" * 17
+
+    response = client.post("/echo", content=body, headers={"origin": "https://panel.example.com"})
+
+    assert response.status_code == 413
+    assert response.headers["access-control-allow-origin"] == "https://panel.example.com"

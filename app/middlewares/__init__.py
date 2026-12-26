@@ -14,6 +14,10 @@ def setup_middleware(app: FastAPI):
     allowed_origins = cors_settings.allowed_origins
     # With a wildcard plus credentials, Starlette echoes every Origin back with Allow-Credentials.
     allow_credentials = "*" not in allowed_origins
+    # Added first, so it is the innermost one: a refused request still gets its CORS headers and an access log line.
+    # None of the others reads the body.
+    if server_settings.max_request_body_size > 0:
+        app.add_middleware(MaxRequestBodySizeMiddleware, max_body_size=server_settings.max_request_body_size)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -26,7 +30,4 @@ def setup_middleware(app: FastAPI):
         app.add_middleware(PanelGZipMiddleware, minimum_size=server_settings.gzip_minimum_size, compresslevel=6)
     if server_settings.proxy_headers:
         app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=server_settings.forwarded_allow_ips)
-    # Outside everything that reads a body, but inside the access log, so refused requests are logged too.
-    if server_settings.max_request_body_size > 0:
-        app.add_middleware(MaxRequestBodySizeMiddleware, max_body_size=server_settings.max_request_body_size)
     app.add_middleware(RequestProcessTimeLoggingMiddleware, access_logger=get_logger("uvicorn.access"))
