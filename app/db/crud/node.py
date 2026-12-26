@@ -780,9 +780,9 @@ def _is_reset_due(now: datetime, last_reset: datetime, strategy: DataLimitResetS
     return (last_reset - start).total_seconds() < scheduled <= (now - start).total_seconds()
 
 
-async def get_nodes_to_reset_usage(db: AsyncSession) -> list[Node]:
+async def get_nodes_to_reset_usage(db: AsyncSession, node_ids: list[int] | None = None) -> list[Node]:
     """
-    Retrieves nodes whose usage needs to be reset based on their reset strategy and reset_time.
+    Retrieves nodes whose usage needs to be reset based on their reset strategy and reset_time, among `node_ids` if given.
     For reset_time == -1: Uses interval-based calculation (days since last reset)
     For reset_time >= 0: Uses absolute time calculation based on strategy
     """
@@ -827,7 +827,10 @@ async def get_nodes_to_reset_usage(db: AsyncSession) -> list[Node]:
                 else_=True,  # For time-based, fetch all candidates and filter in Python
             ),
         )
+        .execution_options(populate_existing=True)
     )
+    if node_ids is not None:
+        stmt = stmt.where(Node.id.in_(node_ids))
 
     nodes = (await db.execute(stmt)).unique().all()
 
@@ -847,22 +850,34 @@ async def get_nodes_to_reset_usage(db: AsyncSession) -> list[Node]:
     return filtered_nodes
 
 
-async def _log_and_zero_usage(db: AsyncSession, node_ids: list[int]) -> None:
+async def _lock_nodes(db: AsyncSession, node_ids: list[int]) -> None:
+    await db.execute(select(Node.id).where(Node.id.in_(node_ids)).order_by(Node.id).with_for_update(key_share=True))
+
+
+async def _log_and_zero_usage(db: AsyncSession, node_ids: list[int]) -> set[int]:
     """Log and zero the usage of the nodes and let limited ones connect again. Does not commit.
+
+    Returns the IDs of the nodes that were limited, the caller has to reconnect them.
 
     Works on the rows, not on the copies loaded before, so traffic, another reset or a disable in the meantime is not
     overwritten. The rows are locked first (PostgreSQL/MySQL); on SQLite the INSERT is the first write, so it takes the
     write lock before it reads them."""
     if not node_ids:
-        return
+        return set()
     selected = Node.id.in_(node_ids)
-    await db.execute(select(Node.id).where(selected).order_by(Node.id).with_for_update(key_share=True))
+    await _lock_nodes(db, node_ids)
 
     reset_at = bindparam("reset_at", datetime.now(UTC), type_=NodeUsageResetLogs.created_at.type)
     await db.execute(
         insert(NodeUsageResetLogs.__table__).from_select(
             ["node_id", "uplink", "downlink", "created_at"],
             select(Node.id, Node.uplink, Node.downlink, reset_at).where(selected),
+        )
+    )
+    # A locking read, because a plain one can return an older status on MySQL
+    limited_ids = set(
+        await db.scalars(
+            select(Node.id).where(selected, Node.status == NodeStatus.limited).with_for_update(key_share=True)
         )
     )
     await db.execute(
@@ -875,9 +890,10 @@ async def _log_and_zero_usage(db: AsyncSession, node_ids: list[int]) -> None:
         )
         .execution_options(synchronize_session=False)
     )
+    return limited_ids
 
 
-async def reset_node_usage(db: AsyncSession, db_node: Node) -> Node:
+async def reset_node_usage(db: AsyncSession, db_node: Node) -> tuple[Node, bool]:
     """
     Resets the usage data for a node and logs the reset.
 
@@ -886,16 +902,16 @@ async def reset_node_usage(db: AsyncSession, db_node: Node) -> Node:
         db_node (Node): The node object whose usage is to be reset.
 
     Returns:
-        Node: The updated node object.
+        tuple[Node, bool]: The updated node object, and whether it was limited and has to be reconnected.
     """
-    await _log_and_zero_usage(db, [db_node.id])
+    limited_ids = await _log_and_zero_usage(db, [db_node.id])
     await db.commit()
     await db.refresh(db_node)
     await load_node_attrs(db_node)
-    return db_node
+    return db_node, db_node.id in limited_ids
 
 
-async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Node]:
+async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> tuple[list[Node], set[int]]:
     """
     Resets the usage data for a list of nodes and logs the resets.
 
@@ -904,10 +920,11 @@ async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Nod
         nodes (list[Node]): The list of node objects whose usage is to be reset.
 
     Returns:
-        list[Node]: The updated list of node objects.
+        tuple[list[Node], set[int]]: The updated node objects, and the IDs of those that were limited and have to be
+            reconnected.
     """
     node_ids = [node.id for node in nodes]
-    await _log_and_zero_usage(db, node_ids)
+    limited_ids = await _log_and_zero_usage(db, node_ids)
     await db.commit()
 
     # Refresh both existing history and new log timestamps from the database so
@@ -927,7 +944,21 @@ async def bulk_reset_node_usage(db: AsyncSession, nodes: list[Node]) -> list[Nod
     )
     # Preserve input order
     refreshed_by_id = {n.id: n for n in refreshed}
-    return [refreshed_by_id[nid] for nid in node_ids if nid in refreshed_by_id]
+    return [refreshed_by_id[nid] for nid in node_ids if nid in refreshed_by_id], limited_ids
+
+
+async def reset_scheduled_node_usage(db: AsyncSession) -> tuple[list[Node], set[int]]:
+    """Reset the nodes whose scheduled reset is due. Returns the same as `bulk_reset_node_usage`.
+
+    The nodes are selected again once they are locked, so one that was reset, disabled or taken off its schedule in the
+    meantime is left alone."""
+    node_ids = [node.id for node in await get_nodes_to_reset_usage(db)]
+    if not node_ids:
+        return [], set()
+    await db.rollback()  # MySQL would keep reading the state of the first query
+    await begin_immediate_if_sqlite(db)
+    await _lock_nodes(db, node_ids)
+    return await bulk_reset_node_usage(db, await get_nodes_to_reset_usage(db, node_ids))
 
 
 async def remove_nodes(db: AsyncSession, node_ids: list[int]) -> None:

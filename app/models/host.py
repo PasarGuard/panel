@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from enum import Enum
 from ipaddress import ip_address, ip_network
@@ -1089,8 +1090,38 @@ class HostResponse(BaseHost):
             return cls.model_validate({**fields, "invalid_settings": invalid})
 
 
+def _normalize_hop_ports(value: str | None) -> str | None:
+    ports = ",".join(filter(None, re.sub(r"\s", "", value or "").split(",")))
+    for part in ports.split(",") if ports else ():
+        bounds = [int(port) for port in part.split("-")] if re.fullmatch(r"[0-9]{1,5}(-[0-9]{1,5})?", part) else [0]
+        if any(not 1 <= port <= 65535 for port in bounds) or bounds != sorted(bounds):
+            raise ValueError("Port hopping ports must be ports or ascending ranges between 1 and 65535")
+    return ports or None
+
+
+def _normalize_hop_interval(value: str | int | None) -> str | None:
+    interval = re.sub(r"\s", "", "" if value is None else str(value)).removesuffix("s")
+    if not interval:
+        return None
+    bounds = (
+        [int(bound) for bound in interval.split("-")] if re.fullmatch(r"[0-9]{1,10}(-[0-9]{1,10})?", interval) else [0]
+    )
+    if any(not 5 <= bound <= 2_147_483_647 for bound in bounds) or bounds != sorted(bounds):
+        raise ValueError("Port hopping interval must be seconds, at least 5, or an ascending range such as 5-10")
+    return interval
+
+
 class CreateHost(BaseHost):
     wireguard_overrides: WireGuardHostOverrides | None = Field(None)
+
+    @field_validator("final_mask_settings", mode="after")
+    @classmethod
+    def validate_port_hopping(cls, value: FinalMask | None):
+        """Only checked on saving: in FinalMask it would stop serving hosts that are already stored."""
+        if value and value.quic_params and (udp_hop := value.quic_params.udp_hop):
+            udp_hop.ports = _normalize_hop_ports(udp_hop.ports)
+            udp_hop.interval = _normalize_hop_interval(udp_hop.interval)
+        return value
 
     @field_validator("remark", mode="after")
     def validate_remark(cls, v):

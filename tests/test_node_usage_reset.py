@@ -136,9 +136,9 @@ async def test_traffic_recorded_during_a_reset_is_kept(sessions, bulk):
             await recorder.execute(update(Node).values(uplink=Node.uplink + 30, downlink=Node.downlink + 40))
             await recorder.commit()
         if bulk:
-            [node] = await node_crud.bulk_reset_node_usage(db, [node])
+            [node], _ = await node_crud.bulk_reset_node_usage(db, [node])
         else:
-            node = await node_crud.reset_node_usage(db, node)
+            node, _ = await node_crud.reset_node_usage(db, node)
 
     async with sessions() as db:
         [log] = (await db.scalars(select(NodeUsageResetLogs))).all()
@@ -178,8 +178,80 @@ async def test_reset_reconnects_a_limited_node_unless_it_was_disabled_meanwhile(
             await other.execute(update(Node).values(status=changed_to))
             await other.commit()
         if bulk:
-            [node] = await node_crud.bulk_reset_node_usage(db, [node])
+            [node], _ = await node_crud.bulk_reset_node_usage(db, [node])
         else:
-            node = await node_crud.reset_node_usage(db, node)
+            node, _ = await node_crud.reset_node_usage(db, node)
 
     assert node.status == expected
+
+
+@pytest.fixture
+async def due_node(sessions) -> int:
+    """A limited node whose daily reset is due."""
+    node_id = await _add_node(
+        sessions, uplink=10, data_limit=5, data_limit_reset_strategy=DataLimitResetStrategy.day, reset_time=0
+    )
+    async with sessions() as db:
+        await db.execute(update(Node).values(status=NodeStatus.limited, created_at=datetime(2025, 10, 1, tzinfo=UTC)))
+        await db.commit()
+    return node_id
+
+
+@pytest.mark.parametrize("change", ["manual-reset", "schedule-off", "disabled", "removed"])
+async def test_scheduled_reset_skips_a_node_that_is_no_longer_due(sessions, due_node, monkeypatch, change):
+    """Another writer changes the node after the job has selected it."""
+    select_due = node_crud.get_nodes_to_reset_usage
+    changed = False
+
+    async def select_then_change(db, *args, **kwargs):
+        nonlocal changed
+        nodes = await select_due(db, *args, **kwargs)
+        if not changed:
+            changed = True
+            async with sessions() as other:
+                if change == "manual-reset":
+                    await node_crud.reset_node_usage(other, await other.get(Node, due_node))
+                elif change == "schedule-off":
+                    await other.execute(update(Node).values(data_limit_reset_strategy=DataLimitResetStrategy.no_reset))
+                elif change == "disabled":
+                    await other.execute(update(Node).values(status=NodeStatus.disabled))
+                else:
+                    await node_crud.remove_nodes(other, [due_node])
+                await other.commit()
+        return nodes
+
+    monkeypatch.setattr(node_crud, "get_nodes_to_reset_usage", select_then_change)
+    async with sessions() as db:
+        nodes, reconnect_ids = await node_crud.reset_scheduled_node_usage(db)
+
+    assert changed
+    assert (nodes, reconnect_ids) == ([], set())
+    async with sessions() as db:
+        logs = (await db.scalars(select(NodeUsageResetLogs))).all()
+    assert len(logs) == (1 if change == "manual-reset" else 0)
+
+
+async def test_scheduled_reset_resets_a_due_node_once(sessions, due_node):
+    async with sessions() as db:
+        [node], reconnect_ids = await node_crud.reset_scheduled_node_usage(db)
+        again = await node_crud.reset_scheduled_node_usage(db)
+
+    assert (node.uplink, node.status, reconnect_ids) == (0, NodeStatus.connecting, {due_node})
+    assert again == ([], set())
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+async def test_reset_reports_whether_it_moved_a_node_from_limited(sessions, bulk):
+    """The status counts at the moment of the reset, not when the node was loaded."""
+    node_id = await _add_node(sessions, uplink=10, data_limit=5)
+    async with sessions() as db:
+        node = await db.get(Node, node_id)
+        async with sessions() as other:
+            await other.execute(update(Node).values(status=NodeStatus.limited))
+            await other.commit()
+        if bulk:
+            reported = [(await node_crud.bulk_reset_node_usage(db, [node]))[1] for _ in range(2)]
+        else:
+            reported = [(await node_crud.reset_node_usage(db, node))[1] for _ in range(2)]
+
+    assert reported == ([{node_id}, set()] if bulk else [True, False])
