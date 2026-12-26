@@ -250,16 +250,14 @@ async def test_restored_queue_retries_and_drains_after_attach(jetstream, monkeyp
         await store.close()
 
 
-async def test_health_poll_recovers_claim_that_expires_after_startup(jetstream, monkeypatch):
+async def test_worker_recovers_claim_that_expires_after_startup(jetstream, monkeypatch):
+    """The worker outlives its idle timeout while another worker holds a claim, and takes it over once it expires."""
     import time
     from unittest.mock import AsyncMock
 
     import certifi
-    from PasarGuardNodeBridge import Health
     from PasarGuardNodeBridge.controller import Controller
 
-    from app.db.models import NodeStatus
-    from app.jobs import node_checker
     from app.node import nats_memory
     from app.operation import node as node_operation
 
@@ -278,23 +276,18 @@ async def test_health_poll_recovers_claim_that_expires_after_startup(jetstream, 
     )
     node._worker_idle_timeout = 0.02
     monkeypatch.setattr(node_operation, "needs_shared_bridge_memory", lambda: True)
-    monkeypatch.setattr(node_checker, "needs_shared_bridge_memory", lambda: True)
-    monkeypatch.setattr(node_checker, "_sync_recovery_deadlines", {})
-    monkeypatch.setattr(
-        node_checker, "verify_node_backend_health", AsyncMock(return_value=(Health.HEALTHY, None, None))
-    )
     sync = AsyncMock(return_value=[])
-    monkeypatch.setattr(node, "_sync_batch_users", sync, raising=False)
+    monkeypatch.setattr(node, "sync_users_chunked", sync, raising=False)
     try:
         await node.connect("0.5.4", "26.3.27")
         await node_operation.NodeOperation._resume_shared_sync(node)
-        await asyncio.wait_for(node._sync_worker_task, timeout=5)
+        await asyncio.sleep(0.5)
+        assert not node._sync_worker_task.done()
         sync.assert_not_awaited()
         now[0] += 61
-        await node_checker.process_node_health_check(
-            SimpleNamespace(id=93, name="restored", status=NodeStatus.connected, default_timeout=10), node
-        )
-        await asyncio.wait_for(node._sync_worker_task, timeout=5)
+        async with asyncio.timeout(5):
+            while not sync.await_count:
+                await asyncio.sleep(0.01)
         assert [user.email for user in sync.await_args.args[0]] == ["orphan"]
         await wait_for_keys(store, "c.93.", 0)
         await wait_for_keys(store, "p.93.", 0)
