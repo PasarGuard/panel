@@ -63,7 +63,7 @@ def intersect_permissions(requested: RolePermissions, ceiling: RolePermissions) 
     return RolePermissions.model_validate(effective)
 
 
-_READ_ACTIONS = frozenset({"read", "read_simple", "read_general", "logs", "stats"})
+_READ_ACTIONS = frozenset({"read", "read_simple", "read_general", "read_node_usage", "logs", "stats"})
 
 
 def enforce_permission(admin: AdminDetails, resource: str, action: str) -> None:
@@ -129,6 +129,30 @@ def is_scope_all(admin: AdminDetails, resource: str, action: str) -> bool:
         # True = allowed with no scope restriction = effectively all
         return action_perm is True
     return scope is PermissionScope.ALL
+
+
+def can_read_user_node_usage(admin: AdminDetails, target_admin_id: int | None) -> bool:
+    """
+    Return whether admin may see one user's traffic split by node.
+
+    The dedicated users.read_node_usage grant is scoped like the other user
+    actions, so an Own grant only covers that admin's users. Existing
+    nodes.stats holders keep the breakdown they already had; the dedicated
+    grant itself never implies nodes.stats or global statistics access.
+    """
+    if admin.is_owner:
+        return True
+    try:
+        enforce_permission(admin, "nodes", "stats")
+        return True
+    except PermissionDenied:
+        pass
+    try:
+        enforce_permission(admin, "users", "read_node_usage")
+        enforce_scope(admin, "users", "read_node_usage", target_admin_id)
+    except PermissionDenied:
+        return False
+    return True
 
 
 def get_scope_admin_id(admin: AdminDetails, resource: str, action: str) -> int | None:

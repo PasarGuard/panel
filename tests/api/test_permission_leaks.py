@@ -1,15 +1,16 @@
 """Regression tests for RBAC permission leaks."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db.crud.admin import build_admin_details, get_admin_by_id
-from app.db.models import Admin
+from app.db.models import Admin, Node, NodeUserUsage
 from app.models.admin import hash_password
 from app.models.user import UserListQuery
 from app.operation import OperatorType
@@ -26,6 +27,7 @@ from tests.api.helpers import (
     delete_admin,
     delete_core,
     delete_group,
+    delete_user,
     set_user_hwids,
     strong_password,
     unique_name,
@@ -678,3 +680,132 @@ def test_deleting_group_or_template_drops_it_from_role_allowlists(access_token, 
             path = "/api/group" if item_kind == "group" else "/api/user_template"
             client.delete(f"{path}/{item_id}", headers=auth_headers(access_token))
         delete_core(access_token, core["id"])
+
+
+def test_scoped_admin_per_node_user_usage_without_global_stats(access_token):
+    """Issue #1354: users.read_node_usage (Own) splits only own users by node."""
+    role = _create_role(
+        access_token,
+        {"users": {"create": True, "read": SCOPE_OWN, "read_node_usage": SCOPE_OWN}},
+    )
+    no_grant_role = _create_role(access_token, {"users": {"read": SCOPE_ALL}})
+    actor = create_admin(access_token, role_id=role["id"])
+    no_grant_actor = create_admin(access_token, role_id=no_grant_role["id"])
+    other_user = create_user(access_token)
+    own_user = None
+    node_ids: list[int] = []
+    try:
+        token = _login(actor["username"], actor["password"])
+        response = client.post(
+            "/api/user",
+            headers=auth_headers(token),
+            json={
+                "username": unique_name("node_usage_user"),
+                "proxy_settings": {},
+                "data_limit": 1024 * 1024,
+                "data_limit_reset_strategy": "no_reset",
+                "status": "active",
+            },
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.text
+        own_user = response.json()
+
+        recorded_at = datetime.now(UTC) - timedelta(minutes=10)
+
+        async def _seed_nodes_and_usage() -> list[int]:
+            async with TestSession() as session:
+                nodes = [
+                    Node(
+                        name=unique_name(f"node_usage_{index}"),
+                        address="127.0.0.1",
+                        port=8080,
+                        api_port=62051,
+                        server_ca="ca",
+                        api_key=None,
+                        core_config_id=None,
+                    )
+                    for index in range(2)
+                ]
+                session.add_all(nodes)
+                await session.flush()
+                session.add_all(
+                    [
+                        NodeUserUsage(
+                            created_at=recorded_at,
+                            user_id=own_user["id"],
+                            node_id=nodes[0].id,
+                            used_traffic=300,
+                        ),
+                        NodeUserUsage(
+                            created_at=recorded_at,
+                            user_id=own_user["id"],
+                            node_id=nodes[1].id,
+                            used_traffic=700,
+                        ),
+                    ]
+                )
+                await session.commit()
+                return [node.id for node in nodes]
+
+        node_ids = asyncio.run(_seed_nodes_and_usage())
+        params = {
+            "period": "hour",
+            "start": (recorded_at - timedelta(days=1)).isoformat(),
+            "end": (recorded_at + timedelta(hours=1)).isoformat(),
+            "group_by_node": True,
+        }
+
+        response = client.get(f"/api/user/by-id/{own_user['id']}/usage", headers=auth_headers(token), params=params)
+        assert response.status_code == status.HTTP_200_OK, response.text
+        stats = response.json()["stats"]
+        totals = {node_id: sum(point["total_traffic"] for point in points) for node_id, points in stats.items()}
+        assert totals == {str(node_ids[0]): 300, str(node_ids[1]): 700}
+
+        # A single-node filter uses the same grant.
+        response = client.get(
+            f"/api/user/by-id/{own_user['id']}/usage",
+            headers=auth_headers(token),
+            params={**params, "group_by_node": False, "node_id": node_ids[1]},
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        stats = response.json()["stats"]
+        assert sum(point["total_traffic"] for points in stats.values() for point in points) == 700
+
+        # Node labels for the selector, but no global statistics or node access.
+        response = client.get("/api/nodes/simple", headers=auth_headers(token), params={"all": True})
+        assert response.status_code == status.HTTP_200_OK, response.text
+        assert {node["id"] for node in response.json()["nodes"]} >= set(node_ids)
+        assert client.get("/api/node/usage", headers=auth_headers(token), params={"period": "day"}).status_code == 403
+        assert client.get("/api/nodes", headers=auth_headers(token)).status_code == 403
+        assert client.post("/api/nodes/reconnect", headers=auth_headers(token)).status_code == 403
+
+        # Another admin's user stays invisible, breakdown included.
+        response = client.get(f"/api/user/by-id/{other_user['id']}/usage", headers=auth_headers(token), params=params)
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+        # Without the grant, even read-all stays aggregate-only.
+        no_grant_token = _login(no_grant_actor["username"], no_grant_actor["password"])
+        response = client.get(
+            f"/api/user/by-id/{own_user['id']}/usage", headers=auth_headers(no_grant_token), params=params
+        )
+        assert response.status_code == status.HTTP_200_OK, response.text
+        stats = response.json()["stats"]
+        assert set(stats) == {"-1"}
+        assert sum(point["total_traffic"] for point in stats["-1"]) == 1000
+        assert client.get("/api/nodes/simple", headers=auth_headers(no_grant_token)).status_code == 403
+    finally:
+        if own_user is not None:
+            delete_user(access_token, own_user["username"])
+        delete_user(access_token, other_user["username"])
+        if node_ids:
+
+            async def _delete_nodes() -> None:
+                async with TestSession() as session:
+                    await session.execute(delete(Node).where(Node.id.in_(node_ids)))
+                    await session.commit()
+
+            asyncio.run(_delete_nodes())
+        delete_admin(access_token, actor["username"])
+        delete_admin(access_token, no_grant_actor["username"])
+        _delete_role(access_token, role["id"])
+        _delete_role(access_token, no_grant_role["id"])

@@ -54,7 +54,13 @@ from app.utils.logger import get_logger
 from app.utils.pending_reads import PendingReads
 from config import runtime_settings
 
-from .authentication import StreamAuthorization, oauth2_scheme, require_permission, require_permission_for_request
+from .authentication import (
+    StreamAuthorization,
+    oauth2_scheme,
+    require_any_permission,
+    require_permission,
+    require_permission_for_request,
+)
 from .dependencies import (
     get_node_clear_usage_query,
     get_node_list_query,
@@ -210,9 +216,15 @@ async def get_nodes(
 async def get_nodes_simple(
     query: Annotated[NodeSimpleListQuery, Depends(get_node_simple_list_query)],
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("nodes", "read_simple")),
+    _: AdminDetails = Depends(
+        require_any_permission(("nodes", "read_simple"), ("nodes", "stats"), ("users", "read_node_usage"))
+    ),
 ):
-    """Get lightweight node list with only id and name"""
+    """Get lightweight node list with only id and name.
+
+    The per-user node-usage grant may read these id/name labels for its chart
+    selector without gaining node management or global statistics access.
+    """
     return await node_operator.get_nodes_simple(db=db, query=query)
 
 

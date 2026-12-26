@@ -976,6 +976,7 @@
         "revoke_sub": "لغو اشتراک",
         "set_owner": "تغییر مالک",
         "activate_next_plan": "فعال‌سازی پلن بعدی",
+        "read_node_usage": "مشاهده مصرف به تفکیک گره",
         "reconnect": "اتصال مجدد",
         "update_core": "به‌روزرسانی هسته",
         "stats": "مشاهده آمار",
@@ -986,7 +987,8 @@
         "reset_usage": "بازنشانی مصرف کاربر",
         "revoke_sub": "لغو اشتراک",
         "set_owner": "تغییر مالک کاربر",
-        "activate_next_plan": "فعال‌سازی پلن بعدی"
+        "activate_next_plan": "فعال‌سازی پلن بعدی",
+        "read_node_usage": "مشاهده مصرف به تفکیک گره"
       },
       "admins": {
         "reset_usage": "بازنشانی مصرف مدیر",

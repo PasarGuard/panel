@@ -53,6 +53,7 @@ class CRUDPermissions(_ResourcePermissions):
 
 
 class UsersPermissions(CRUDPermissions):
+    read_node_usage: RoleActionValue | None = None
     reset_usage: RoleActionValue | None = None
     revoke_sub: RoleActionValue | None = None
     set_owner: RoleActionValue | None = None

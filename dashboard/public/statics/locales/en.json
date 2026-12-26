@@ -1137,6 +1137,7 @@
         "revoke_sub": "Revoke subscription",
         "set_owner": "Set owner",
         "activate_next_plan": "Activate next plan",
+        "read_node_usage": "View per-node usage",
         "reconnect": "Reconnect",
         "update_core": "Update core",
         "stats": "View statistics",
@@ -1147,7 +1148,8 @@
         "reset_usage": "Reset user usage",
         "revoke_sub": "Revoke subscription",
         "set_owner": "Set user owner",
-        "activate_next_plan": "Activate next plan"
+        "activate_next_plan": "Activate next plan",
+        "read_node_usage": "View per-node usage"
       },
       "admins": {
         "reset_usage": "Reset admin usage",

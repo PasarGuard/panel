@@ -63,6 +63,7 @@ extend-immutable-calls = [
     "fastapi.Depends",
     "fastapi.params.Depends",
     "app.routers.authentication.require_permission",
+    "app.routers.authentication.require_any_permission",
     "app.routers.authentication.require_scope_all",
 ]
 

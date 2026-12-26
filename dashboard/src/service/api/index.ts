@@ -48,6 +48,8 @@ export type UsersPermissionsUpdate = boolean | {[key: string]: PermissionScope |
 
 export type UsersPermissionsDelete = boolean | {[key: string]: PermissionScope | number} | null;
 
+export type UsersPermissionsReadNodeUsage = boolean | {[key: string]: PermissionScope | number} | null;
+
 export type UsersPermissionsResetUsage = boolean | {[key: string]: PermissionScope | number} | null;
 
 export type UsersPermissionsRevokeSub = boolean | {[key: string]: PermissionScope | number} | null;
@@ -62,6 +64,7 @@ export interface UsersPermissions {
   read_simple?: UsersPermissionsReadSimple;
   update?: UsersPermissionsUpdate;
   delete?: UsersPermissionsDelete;
+  read_node_usage?: UsersPermissionsReadNodeUsage;
   reset_usage?: UsersPermissionsResetUsage;
   revoke_sub?: UsersPermissionsRevokeSub;
   set_owner?: UsersPermissionsSetOwner;

@@ -111,6 +111,7 @@ from app.operation.admin_sync import admin_users_sync_blocked, sync_moved_users,
 from app.operation.permissions import (
     PermissionDenied,
     apply_template_access,
+    can_read_user_node_usage,
     enforce_permission,
     get_effective_limits,
     get_scope_admin_id,
@@ -1470,7 +1471,7 @@ class UserOperation(BaseOperation):
     ) -> UserUsageStatsList:
         start, end = await self.validate_dates(start, end, True, period=period, granularity=USAGE_RECORD_GRANULARITY)
 
-        if not _has_permission(admin, "nodes", "stats"):
+        if not can_read_user_node_usage(admin, db_user.admin_id):
             node_id = None
             group_by_node = False
 

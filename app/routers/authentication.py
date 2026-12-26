@@ -391,6 +391,22 @@ def require_permission(resource: str, action: str):
     return _check
 
 
+def require_any_permission(*permissions: tuple[str, str]):
+    """FastAPI dependency factory — allow if any resource+action grant passes."""
+
+    async def _check(admin: AdminDetails = Depends(get_current)):
+        for resource, action in permissions:
+            try:
+                enforce_permission(admin, resource, action)
+                return admin
+            except PermissionDenied:
+                continue
+        detail = " or ".join(f"{resource}.{action}" for resource, action in permissions)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Permission denied: {detail}")
+
+    return _check
+
+
 def require_scope_all(resource: str, action: str):
     """
     FastAPI dependency factory — checks RBAC permission AND requires scope=all (or owner).
