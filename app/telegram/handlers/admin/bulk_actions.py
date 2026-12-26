@@ -106,7 +106,7 @@ async def bulk_template_count(event: Message, state: FSMContext):
     await state.set_state(forms.BulkCreateFromTemplate.strategy)
 
 
-@router.callback_query(UsernameStrategySelector.Callback.filter())
+@router.callback_query(HasPermission("users", "create"), UsernameStrategySelector.Callback.filter())
 async def bulk_template_strategy(
     event: CallbackQuery,
     db: AsyncSession,
@@ -160,7 +160,7 @@ async def bulk_template_sequence_username(event: Message, db: AsyncSession, stat
     await state.set_state(forms.BulkCreateFromTemplate.start_number)
 
 
-@router.message(forms.BulkCreateFromTemplate.start_number)
+@router.message(HasPermission("users", "create"), forms.BulkCreateFromTemplate.start_number)
 async def bulk_template_start_number(event: Message, db: AsyncSession, state: FSMContext, admin: AdminDetails):
     await delete_messages(event, state, message_ids=[event.message_id])
 

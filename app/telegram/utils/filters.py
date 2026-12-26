@@ -42,6 +42,6 @@ class IsScopeAll(Filter):
         self.action = action
 
     async def __call__(self, _, admin: AdminDetails | None = None) -> bool:
-        if not admin:
+        if not await HasPermission(self.resource, self.action)(_, admin=admin):
             return False
         return is_scope_all(admin, self.resource, self.action)
