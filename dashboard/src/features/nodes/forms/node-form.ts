@@ -14,7 +14,7 @@ export const nodeFormSchema = z
     name: z.string().min(1, 'Name is required'),
     address: z.string().min(1, 'Address is required'),
     port: z.number().min(1, 'Port is required'),
-    api_port: z.number().min(1).optional().nullable(),
+    api_port: z.number().int().min(0).max(65535).optional().nullable(),
     usage_coefficient: z.number().min(0, 'Usage ratio cannot be negative').optional(),
     connection_type: z.enum([NodeConnectionType.grpc, NodeConnectionType.rest]),
     verification: z.enum(['trusted', 'fingerprint', 'pem']),

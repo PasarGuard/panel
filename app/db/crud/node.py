@@ -13,6 +13,7 @@ from app.db.compiles_types import DateDiff
 from app.db.models import (
     DataLimitResetStrategy,
     Node,
+    NodeEnrollment,
     NodeOutboundUsage,
     NodeStat,
     NodeStatus,
@@ -459,7 +460,7 @@ async def get_node_stats(
     return NodeStatsList(period=period, start=start, end=end, stats=stats)
 
 
-async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
+async def create_node(db: AsyncSession, node: NodeCreate, *, enrollment: NodeEnrollment | None = None) -> Node:
     """
     Creates a new node in the database.
 
@@ -470,11 +471,19 @@ async def create_node(db: AsyncSession, node: NodeCreate) -> Node:
     Returns:
         Node: The newly created Node object.
     """
-    await begin_immediate_if_sqlite(db)
+    # Completion has already locked the pending row. Restarting a SQLite
+    # transaction here would discard the invitation claim.
+    if enrollment is None:
+        await begin_immediate_if_sqlite(db)
     next_sort_order = (await db.execute(select(coalesce(func.max(Node.sort_order), -1) + 1))).scalar_one()
     db_node = Node(**node.model_dump(), sort_order=next_sort_order)
 
     db.add(db_node)
+    if enrollment is not None:
+        db_node.verify_maintenance = bool(node.api_port)
+        await db.flush()
+        enrollment.node_id = db_node.id
+        enrollment.reservation = None
     await db.commit()
     await db.refresh(db_node)
     await load_node_attrs(db_node)
@@ -502,6 +511,7 @@ async def remove_node(db: AsyncSession, db_node: Node) -> None:
     await db.execute(delete(NodeOutboundUsage).where(NodeOutboundUsage.node_id == node_id))
     await db.execute(delete(NodeUsageResetLogs).where(NodeUsageResetLogs.node_id == node_id))
     await db.execute(delete(NodeStat).where(NodeStat.node_id == node_id))
+    await db.execute(delete(NodeEnrollment).where(NodeEnrollment.node_id == node_id))
     await db.execute(delete(Node).where(Node.id == node_id))
 
     await db.commit()
@@ -583,6 +593,8 @@ async def update_node_status(
             last_status_change=datetime.now(UTC),
         )
     )
+    if status == NodeStatus.connected:
+        stmt = stmt.values(verify_maintenance=False)
     if expected_status is not None:
         stmt = stmt.where(Node.status == expected_status)
     result = await db.execute(stmt)
@@ -659,6 +671,7 @@ async def bulk_update_node_status(
         )
         .values(
             status=bindparam("status"),
+            verify_maintenance=case((bindparam("connected"), False), else_=Node.verify_maintenance),
             message=bindparam("message"),
             xray_version=bindparam("xray_version"),
             node_version=bindparam("node_version"),
@@ -701,6 +714,7 @@ async def bulk_update_node_status(
                 {
                     "node_id": upd["node_id"],
                     "status": upd["status"],
+                    "connected": upd["status"] == NodeStatus.connected,
                     "message": upd["message"],
                     "xray_version": upd["xray_version"],
                     "node_version": upd["node_version"],
@@ -993,5 +1007,6 @@ async def remove_nodes(db: AsyncSession, node_ids: list[int]) -> None:
     await db.execute(delete(NodeOutboundUsage).where(NodeOutboundUsage.node_id.in_(node_ids)))
     await db.execute(delete(NodeUsageResetLogs).where(NodeUsageResetLogs.node_id.in_(node_ids)))
     await db.execute(delete(NodeStat).where(NodeStat.node_id.in_(node_ids)))
+    await db.execute(delete(NodeEnrollment).where(NodeEnrollment.node_id.in_(node_ids)))
     await db.execute(delete(Node).where(Node.id.in_(node_ids)))
     await db.commit()

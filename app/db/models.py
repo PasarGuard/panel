@@ -673,6 +673,7 @@ class Node(Base, CreatedAtUTCMixin):
     name: Mapped[str] = mapped_column(CaseSensitiveString(256), unique=True)
     address: Mapped[str] = mapped_column(String(256), unique=False, nullable=False)
     port: Mapped[int] = mapped_column(unique=False, nullable=False)
+    verify_maintenance: Mapped[bool] = mapped_column(default=False, kw_only=True, server_default=text("false"))
     api_port: Mapped[int] = mapped_column(unique=False, nullable=False, server_default="62051")
     xray_version: Mapped[str | None] = mapped_column(String(32), nullable=True, init=False)
     message: Mapped[str | None] = mapped_column(String(1024), nullable=True, init=False)
@@ -1097,3 +1098,19 @@ class TempKey(Base):
     expires_at: Mapped[dt] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[dt | None] = mapped_column(DateTime(timezone=True), default=None)
     used_by_ip: Mapped[str | None] = mapped_column(String(45), default=None)
+
+
+class NodeEnrollment(Base):
+    __tablename__ = "node_enrollments"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    admin_id: Mapped[int | None] = mapped_column(SqliteCompatibleBigInteger)
+    username: Mapped[str] = mapped_column(String(34))
+    settings: Mapped[dict] = mapped_column(JSON)
+    claim_hash: Mapped[str] = mapped_column(String(160), repr=False)
+    progress_hash: Mapped[str] = mapped_column(String(160), repr=False)
+    expires: Mapped[int] = mapped_column(BigInteger)
+    stage: Mapped[int]
+    updated: Mapped[int] = mapped_column(BigInteger)
+    reservation: Mapped[str | None] = mapped_column(String(64), unique=True)
+    node_id: Mapped[int | None] = fk_id_column("nodes.id", ondelete="CASCADE", default=None)
+    receipt: Mapped[str | None] = mapped_column(String(64), default=None)
