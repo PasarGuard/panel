@@ -6,6 +6,7 @@ from app.utils.logger import get_logger
 from config import cors_settings, server_settings
 
 from .gzip import PanelGZipMiddleware
+from .request_limits import MaxRequestBodySizeMiddleware
 from .request_logging import RequestProcessTimeLoggingMiddleware
 
 
@@ -13,6 +14,10 @@ def setup_middleware(app: FastAPI):
     allowed_origins = cors_settings.allowed_origins
     # With a wildcard plus credentials, Starlette echoes every Origin back with Allow-Credentials.
     allow_credentials = "*" not in allowed_origins
+    # Added first, so it is the innermost one: a refused request still gets its CORS headers and an access log line.
+    # None of the others reads the body.
+    if server_settings.max_request_body_size > 0:
+        app.add_middleware(MaxRequestBodySizeMiddleware, max_body_size=server_settings.max_request_body_size)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
