@@ -1,6 +1,6 @@
 import hmac
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from aiogram.utils.web_app import WebAppInitData, safe_parse_webapp_init_data
@@ -29,6 +29,8 @@ from app.operation.permissions import PermissionDenied, enforce_permission, inte
 from app.settings import telegram_settings
 from app.utils.jwt import get_admin_payload, get_admin_token_binding, get_secret_key
 from config import auth_settings, runtime_settings
+
+MINI_APP_LOGIN_MAX_AGE = timedelta(hours=24)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/admin/token", auto_error=False)
 
@@ -452,6 +454,14 @@ async def validate_mini_app_admin(db: AsyncSession, token: str) -> AdminValidati
     try:
         data: WebAppInitData = safe_parse_webapp_init_data(token=settings.token, init_data=token)
     except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Whoever has initData can log in with it, so it must not work forever. Telegram signs auth_date with the rest.
+    if datetime.now(UTC) - data.auth_date > MINI_APP_LOGIN_MAX_AGE:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="invalid token",
