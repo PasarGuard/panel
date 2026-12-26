@@ -36,6 +36,8 @@ from app.models.node import (
 from app.models.ordering import ReorderRequest
 from app.models.stats import (
     NodeOutboundsLatencyResponse,
+    NodeOutboundTestRequest,
+    NodeOutboundTestResponse,
     NodeOutboundUsageStatsList,
     NodeRealtimeStats,
     NodeStatsList,
@@ -445,10 +447,41 @@ async def node_outbounds_latency(
     return await node_operator.get_outbounds_latency(node_id=node_id, name=name, timeout=timeout)
 
 
+@router.post("/{node_id}/outbounds_test", response_model=NodeOutboundTestResponse)
+async def test_node_outbounds(
+    node_id: int,
+    request: NodeOutboundTestRequest,
+    _: AdminDetails = Depends(require_permission("nodes", "stats")),
+    # The node runs the submitted outbounds, so the admin must be allowed to change what nodes run.
+    __: AdminDetails = Depends(require_permission("cores", "update")),
+):
+    """Test outbounds live from a node, in a temporary core. They do not have to be saved."""
+    return await node_operator.test_outbounds(node_id=node_id, request=request)
+
+
 @router.get("s/realtime_stats", response_model=dict[int, NodeRealtimeStats | None])
 async def realtime_nodes_stats(_: AdminDetails = Depends(require_permission("nodes", "stats"))):
     """Retrieve nodes real-time statistics."""
     return await node_operator.get_nodes_system_stats()
+
+
+async def _resolve_stats_user_id(db: AsyncSession, user_id: int, admin: AdminDetails) -> int:
+    """Validate user access without loading unrelated relations, then release the DB session before node I/O."""
+    db_user = await node_operator.get_validated_user_by_id(
+        db,
+        user_id,
+        admin,
+        load_admin=False,
+        load_usage_logs=False,
+        load_next_plan=False,
+        load_lifetime_used_traffic=False,
+        load_groups=False,
+    )
+    resolved_user_id = db_user.id
+    # Auth writes (API-key usage/delete_on_limit) are already committed before entering the route;
+    # closing the session here returns the pooled connection before awaiting node or NATS I/O.
+    await db.close()
+    return resolved_user_id
 
 
 @router.get("/online_stats/{user_id}/ip", response_model=UserIPListAll)
@@ -461,16 +494,8 @@ async def user_online_ip_list_all_nodes(
     _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user ips from all nodes."""
-    db_user = await node_operator.get_validated_user_by_id(
-        db,
-        user_id,
-        admin,
-        load_usage_logs=False,
-        load_next_plan=False,
-        load_lifetime_used_traffic=False,
-        load_groups=False,
-    )
-    return await node_operator.get_user_ip_list_all_nodes(db=db, user_id=db_user.id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_ip_list_all_nodes(user_id=validated_user_id)
 
 
 @router.get("/{node_id}/online_stats/{user_id}", response_model=dict[int, int])
@@ -484,16 +509,8 @@ async def user_online_stats(
     _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user online stats by node."""
-    db_user = await node_operator.get_validated_user_by_id(
-        db,
-        user_id,
-        admin,
-        load_usage_logs=False,
-        load_next_plan=False,
-        load_lifetime_used_traffic=False,
-        load_groups=False,
-    )
-    return await node_operator.get_user_online_stats_by_node(db=db, node_id=node_id, user_id=db_user.id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_online_stats_by_node(node_id=node_id, user_id=validated_user_id)
 
 
 @router.get("/{node_id}/online_stats/{user_id}/ip", response_model=UserIPList)
@@ -507,16 +524,8 @@ async def user_online_ip_list(
     _: AdminDetails = Depends(require_permission("users", "read")),
 ):
     """Retrieve user ips by node."""
-    db_user = await node_operator.get_validated_user_by_id(
-        db,
-        user_id,
-        admin,
-        load_usage_logs=False,
-        load_next_plan=False,
-        load_lifetime_used_traffic=False,
-        load_groups=False,
-    )
-    return await node_operator.get_user_ip_list_by_node(db=db, node_id=node_id, user_id=db_user.id)
+    validated_user_id = await _resolve_stats_user_id(db, user_id, admin)
+    return await node_operator.get_user_ip_list_by_node(node_id=node_id, user_id=validated_user_id)
 
 
 @router.delete(

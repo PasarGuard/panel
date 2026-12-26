@@ -305,7 +305,7 @@ async def reset_users_data_usage(
 ):
     """Reset all users data usage"""
     await user_operator.reset_users_data_usage(db, admin)
-    await node_operator.restart_all_node(db, admin)
+    await node_operator.restart_all_node(db, admin, after_save=True)
     return {}
 
 

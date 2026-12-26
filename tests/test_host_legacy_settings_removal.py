@@ -76,6 +76,7 @@ async def test_setup_rebuilds_host_snapshot_after_rollback_write(monkeypatch, le
 
     kv = SimpleNamespace(get=AsyncMock(side_effect=get_snapshot))
     manager.add_hosts = AsyncMock()
+    manager.resync_from_db = AsyncMock()
     db = object()
     rollback_saved_hosts = [object()]
     get_hosts = AsyncMock(return_value=rollback_saved_hosts)
@@ -88,8 +89,10 @@ async def test_setup_rebuilds_host_snapshot_after_rollback_write(monkeypatch, le
     if rebuild:
         get_hosts.assert_awaited_once_with(db)
         manager.add_hosts.assert_awaited_once_with(db, rollback_saved_hosts)
+        manager.resync_from_db.assert_not_awaited()
     else:
-        get_hosts.assert_not_awaited()
+        # Read from the database without telling the other workers
+        manager.resync_from_db.assert_awaited_once_with()
         manager.add_hosts.assert_not_awaited()
 
 

@@ -961,6 +961,7 @@ export function XrayOutboundsSection({ headerAddPulse, headerAddEpoch }: XrayOut
         }}
         scope={latencyTestScope}
         coreId={coreId}
+        profile={profile}
       />
 
       <CoreEditorFormDialog

@@ -65,6 +65,8 @@ from app.utils.logger import get_logger
 
 logger = get_logger("admin-operation")
 
+_CUSTOM_KEY_SELF_MODIFY_DENIED = "An API key with custom permissions cannot modify its own admin"
+
 
 def _set_limits(limits: RoleLimits | None) -> dict:
     """The limits that are actually set; no overrides and all-null overrides are the same."""
@@ -182,6 +184,10 @@ class AdminOperation(BaseOperation):
         # Owner can only be modified by themselves via normal routes.
         is_owner_target = self._is_owner_admin(db_admin)
         is_self = current_admin.id is not None and db_admin.id == current_admin.id
+
+        # The admin holds more than this key does: setting its password or Telegram ID would hand over the rest.
+        if is_self and current_admin.custom_api_key_id is not None:
+            await self.raise_error(message=_CUSTOM_KEY_SELF_MODIFY_DENIED, code=403, db=db)
 
         if is_owner_target and not is_self:
             await self.raise_error(message="Owner cannot be modified via this endpoint. Use the setup flow.", code=403)

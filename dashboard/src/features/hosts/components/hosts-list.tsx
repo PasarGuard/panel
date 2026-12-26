@@ -4,6 +4,7 @@ import { type HostAdvanceSearchFormValues, hostAdvanceSearchFormSchema } from '@
 import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
 import HostAdvanceSearchModal from '@/features/hosts/dialogs/host-advance-search-modal'
 import { type HostListFilters, HostFilters } from '@/features/hosts/components/host-filters'
+import { getInvalidSettings } from '@/features/hosts/components/host-invalid-settings'
 import { ListGenerator } from '@/components/common/list-generator'
 import { ListGeneratorGrid } from '@/components/common/list-generator-grid'
 import { useHostsListColumns } from '@/features/hosts/components/use-hosts-list-columns'
@@ -372,6 +373,12 @@ export default function HostsList({
 
   const handleDuplicate = async (host: BaseHost) => {
     if (!canCreate || !host) return
+
+    const invalid = getInvalidSettings(host)
+    if (invalid.length) {
+      toast.error(t('hostsDialog.invalidSettingsCopy', { fields: invalid.join(', '), defaultValue: 'This host cannot be duplicated, its stored settings are invalid: {{fields}}. Edit it first.' }))
+      return
+    }
 
     try {
       // Assign a unique priority: one higher than the current maximum
@@ -896,6 +903,7 @@ export default function HostsList({
           }}
           form={form}
           editingHost={!!editingHost}
+          storedHost={editingHost}
           inboundDetails={inbounds}
           isLoadingInbounds={isLoadingInbounds}
         />

@@ -114,7 +114,7 @@ export default function General() {
 
       toast.success(t('success', { defaultValue: 'Success' }), {
         description: t('nodes.reconnectAllSuccess', {
-          defaultValue: 'All nodes have been reconnected successfully',
+          defaultValue: 'Reconnect of all nodes requested. The node status shows the result.',
         }),
       })
 

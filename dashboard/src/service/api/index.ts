@@ -1886,6 +1886,44 @@ export interface HostPriorityUpdate {
   priority: number;
 }
 
+export type HostResponseHttpHeaders = {[key: string]: string} | null;
+
+export type HostResponseFinalMaskSettings = { [key: string]: unknown } | null;
+
+export interface HostResponse {
+  id?: number | null;
+  remark: string;
+  address?: string[];
+  inbound_tag?: string | null;
+  port?: number | null;
+  sni?: string[] | null;
+  host?: string[] | null;
+  path?: string | null;
+  security?: ProxyHostSecurity;
+  alpn?: ProxyHostALPN[] | null;
+  fingerprint?: ProxyHostFingerprint;
+  allowinsecure?: boolean | null;
+  is_disabled?: boolean;
+  http_headers?: HostResponseHttpHeaders;
+  transport_settings?: TransportSettings | null;
+  mux_settings?: MuxSettingsOutput | null;
+  fragment_settings?: FragmentSettings | null;
+  random_user_agent?: boolean;
+  use_sni_as_host?: boolean;
+  vless_route?: string | null;
+  priority: number;
+  status?: UserStatus[] | null;
+  ech?: ECHSettings | null;
+  pinned_peer_cert_sha256?: string | null;
+  verify_peer_cert_by_name?: string[] | null;
+  wireguard_overrides?: WireGuardHostOverrides | null;
+  subscription_templates?: SubscriptionTemplates | null;
+  final_mask_settings?: HostResponseFinalMaskSettings;
+  cipher_suites?: string | null;
+  /** Stored fields that are not valid. They are shown empty, and the host is not served until it is saved again. */
+  invalid_settings?: string[];
+}
+
 export interface HysteriaSettings {
   /** @minLength 1 */
   auth?: string;
@@ -2089,6 +2127,68 @@ export interface NodeOutboundLatency {
   last_seen_time: number;
   last_try_time: number;
   source: string;
+}
+
+export type NodeOutboundTestRequestOutboundsItem = { [key: string]: unknown };
+
+/**
+ * DNS section of the core config
+ */
+export type NodeOutboundTestRequestDns = { [key: string]: unknown } | null;
+
+export type OutboundTestMode = typeof OutboundTestMode[keyof typeof OutboundTestMode];
+
+
+export const OutboundTestMode = {
+  tcp: 'tcp',
+  http: 'http',
+  real: 'real',
+} as const;
+
+export interface NodeOutboundTestRequest {
+  /** All outbounds of the core config, saved or not. One outbound can connect through another. */
+  outbounds: NodeOutboundTestRequestOutboundsItem[];
+  /**
+     * Outbounds to test
+     * @minItems 1
+     * @maxItems 16
+     */
+  tags: string[];
+  mode?: OutboundTestMode;
+  /**
+     * @minLength 1
+     * @maxLength 2083
+     */
+  url?: string;
+  /** DNS section of the core config */
+  dns?: NodeOutboundTestRequestDns;
+  /**
+     * Seconds per outbound
+     * @minimum 1
+     * @maximum 30
+     */
+  timeout?: number;
+}
+
+/**
+ * Delays are in milliseconds. A value the test did not measure is 0 or empty.
+ */
+export interface NodeOutboundTestResult {
+  tag: string;
+  success: boolean;
+  error: string;
+  /** Test that ran: http instead of tcp when the outbound has no TCP port to dial, background when this is the last observatory result because a live test would cut a WireGuard tunnel of the running core */
+  mode: string;
+  delay: number;
+  tls_delay: number;
+  first_byte_delay: number;
+  http_status: number;
+  exit_ip: string;
+  exit_country: string;
+}
+
+export interface NodeOutboundTestResponse {
+  results: NodeOutboundTestResult[];
 }
 
 export interface NodeOutboundUsageStat {
@@ -11243,9 +11343,9 @@ export const getGetHostUrl = (hostId: number,) => {
  * get host by **id**
  * @summary Get Host
  */
-export const getHost = async (hostId: number, options?: RequestInit): Promise<BaseHost> => {
+export const getHost = async (hostId: number, options?: RequestInit): Promise<HostResponse> => {
 
-  return orvalFetcher<BaseHost>(getGetHostUrl(hostId),
+  return orvalFetcher<HostResponse>(getGetHostUrl(hostId),
   {
     ...options,
     method: 'GET'
@@ -11507,9 +11607,9 @@ export const getGetHostsUrl = (params?: GetHostsParams,) => {
  * Get proxy hosts.
  * @summary Get Hosts
  */
-export const getHosts = async (params?: GetHostsParams, options?: RequestInit): Promise<BaseHost[]> => {
+export const getHosts = async (params?: GetHostsParams, options?: RequestInit): Promise<HostResponse[]> => {
 
-  return orvalFetcher<BaseHost[]>(getGetHostsUrl(params),
+  return orvalFetcher<HostResponse[]>(getGetHostsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -11609,9 +11709,9 @@ export const getModifyHostsUrl = () => {
  * Modify proxy hosts and update the configuration.
  * @summary Modify Hosts
  */
-export const modifyHosts = async (createHost: CreateHost[], options?: RequestInit): Promise<BaseHost[]> => {
+export const modifyHosts = async (createHost: CreateHost[], options?: RequestInit): Promise<HostResponse[]> => {
 
-  return orvalFetcher<BaseHost[]>(getModifyHostsUrl(),
+  return orvalFetcher<HostResponse[]>(getModifyHostsUrl(),
   {
     ...options,
     method: 'PUT',
@@ -14223,6 +14323,79 @@ export function useNodeOutboundsLatency<TData = Awaited<ReturnType<typeof nodeOu
 
 
 
+
+export const getTestNodeOutboundsUrl = (nodeId: number,) => {
+
+
+
+
+  return `/api/node/${nodeId}/outbounds_test`
+}
+
+/**
+ * Test outbounds live from a node, in a temporary core. They do not have to be saved.
+ * @summary Test Node Outbounds
+ */
+export const testNodeOutbounds = async (nodeId: number,
+    nodeOutboundTestRequest: NodeOutboundTestRequest, options?: RequestInit): Promise<NodeOutboundTestResponse> => {
+
+  return orvalFetcher<NodeOutboundTestResponse>(getTestNodeOutboundsUrl(nodeId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(nodeOutboundTestRequest)
+  }
+);}
+
+
+
+
+
+export const getTestNodeOutboundsMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+): UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext> => {
+
+const mutationKey = ['testNodeOutbounds'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testNodeOutbounds>>, {nodeId: number;data: BodyType<NodeOutboundTestRequest>}> = (props) => {
+          const {nodeId,data} = props ?? {};
+
+          return  testNodeOutbounds(nodeId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestNodeOutboundsMutationResult = NonNullable<Awaited<ReturnType<typeof testNodeOutbounds>>>
+    export type TestNodeOutboundsMutationBody = BodyType<NodeOutboundTestRequest>
+    export type TestNodeOutboundsMutationError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>
+
+    /**
+ * @summary Test Node Outbounds
+ */
+export const useTestNodeOutbounds = <TError = ErrorType<Unauthorized | Forbidden | HTTPValidationError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testNodeOutbounds>>, TError,{nodeId: number;data: BodyType<NodeOutboundTestRequest>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof testNodeOutbounds>>,
+        TError,
+        {nodeId: number;data: BodyType<NodeOutboundTestRequest>},
+        TContext
+      > => {
+      return useMutation(getTestNodeOutboundsMutationOptions(options), queryClient);
+    }
 
 export const getRealtimeNodesStatsUrl = () => {
 

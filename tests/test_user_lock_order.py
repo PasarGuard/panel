@@ -18,6 +18,7 @@ from app.db.crud.bulk import reset_all_users_data_usage
 from app.db.crud.locking import locked_in_id_order
 from app.db.crud.user import get_user_by_id, update_users_status
 from app.db.models import NodeUserUsage, User, UserStatus
+from app.db.retry import is_retriable_db_error
 from app.jobs import record_usages
 from app.models.proxy import ProxyTable
 from tests.test_record_usages import session_factory  # noqa: F401
@@ -168,9 +169,9 @@ class _Err(Exception):
 
 def test_postgres_deadlock_is_retriable_by_sqlstate():
     # asyncpg's adapter error carries the SQLSTATE as `sqlstate` (and `pgcode`), not as `code`
-    assert record_usages._is_retriable_db_error(_Err("could not serialize", sqlstate="40P01", pgcode="40P01"))
-    assert record_usages._is_retriable_db_error(_Err("could not serialize", pgcode="40P01"))
+    assert is_retriable_db_error(_Err("could not serialize", sqlstate="40P01", pgcode="40P01"))
+    assert is_retriable_db_error(_Err("could not serialize", pgcode="40P01"))
 
 
 def test_other_postgres_errors_are_not_retried():
-    assert not record_usages._is_retriable_db_error(_Err("unique violation", sqlstate="23505", pgcode="23505"))
+    assert not is_retriable_db_error(_Err("unique violation", sqlstate="23505", pgcode="23505"))

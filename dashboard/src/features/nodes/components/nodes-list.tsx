@@ -528,7 +528,7 @@ export default function NodesList() {
       toast.success(t('success', { defaultValue: 'Success' }), {
         description: t('nodes.bulkReconnectSuccess', {
           count: response.count,
-          defaultValue: '{{count}} nodes reconnected successfully.',
+          defaultValue: 'Reconnect of {{count}} nodes requested. The node status shows the result.',
         }),
       })
       clearSelection()

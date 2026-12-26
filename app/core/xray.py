@@ -219,6 +219,7 @@ class XRayConfig(dict):
 
     def _handle_tls_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
         """Handle TLS security settings."""
+        # Skip inbound ALPN in subscriptions. Inheriting h2 can break WebSockets behind a CDN.
         settings["tls"] = "tls"
         settings["pinnedPeerCertSha256"] = tls_settings.get("pinnedPeerCertSha256", "")
         settings["fp"] = tls_settings.get("fingerprint", "chrome")
@@ -288,7 +289,7 @@ class XRayConfig(dict):
         except IndexError, TypeError:
             raise ValueError(f"You need to define at least one shortID in realitySettings of {inbound_tag}")
         try:
-            settings["spx"] = tls_settings.get("spiderX")
+            settings["spx"] = tls_settings.get("spiderX", "")
         except Exception:
             settings["spx"] = ""
 
@@ -331,7 +332,7 @@ class XRayConfig(dict):
         if isinstance(path, str) or isinstance(host, str):
             raise TypeError(
                 f"Settings of {inbound_tag} for path and host must be list, not str\n"
-                "https://xtls.github.io/config/transports/tcp.html#httpheaderobject"
+                "https://xtls.github.io/en/config/transports/raw.html#httpheaderobject"
             )
 
         if path and isinstance(path, list):
@@ -350,7 +351,7 @@ class XRayConfig(dict):
         if isinstance(path, list) or isinstance(host, list):
             raise TypeError(
                 "Settings for path and host must be str, not list\n"
-                "https://xtls.github.io/config/transports/websocket.html#websocketobject"
+                "https://xtls.github.io/en/config/transports/websocket.html#websocketobject"
             )
 
         if isinstance(path, str):

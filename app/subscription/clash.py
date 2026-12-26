@@ -60,9 +60,11 @@ class ClashConfiguration(BaseSubscription):
         }
 
     def render(self):
+        # An empty group (`proxies:` -> null) makes Mihomo/Clash reject the whole profile;
+        # the built-in DIRECT policy keeps it loadable when the user has no usable host.
         return render_template_string(
             self.clash_template_content,
-            {"conf": self.data, "proxy_remarks": self.proxy_remarks},
+            {"conf": self.data, "proxy_remarks": self.proxy_remarks or ["DIRECT"]},
         )
 
     def __str__(self) -> str:
@@ -72,19 +74,27 @@ class ClashConfiguration(BaseSubscription):
         return self.render()
 
     def _transport_http(self, config: TCPTransportConfig, path: str, random_user_agent: bool = False):
-        """Build HTTP transport config"""
+        """Build HTTP transport config (http-opts: method string, path and every header value are lists)"""
         host = config.host if isinstance(config.host, str) else ""
-        result = {
-            "path": [path] if path else None,
-            "Host": host,
-            "headers": {},
-        }
-        if config.request:
-            result.update(config.request)
+        request = config.request or {}
 
+        def as_list(value) -> list[str]:
+            return [str(item) for item in value] if isinstance(value, list) else [str(value)]
+
+        headers = {name: as_list(value) for name, value in (request.get("headers") or {}).items()}
+        if host:
+            headers = {k: v for k, v in headers.items() if k.lower() != "host"}
+            headers["Host"] = [host]
         if random_user_agent:
-            result["headers"]["User-Agent"] = choice(self.user_agent_list)
+            headers = {k: v for k, v in headers.items() if k.lower() != "user-agent"}
+            headers["User-Agent"] = [choice(self.user_agent_list)]
 
+        request_path = request.get("path")
+        result = {
+            "method": request.get("method"),
+            "path": [path] if path else (as_list(request_path) if request_path else None),
+            "headers": headers,
+        }
         return self._normalize_and_remove_none_values(result)
 
     def _transport_ws(
@@ -255,6 +265,11 @@ class ClashConfiguration(BaseSubscription):
             return host[0]
         return ""
 
+    @staticmethod
+    def _mihomo_reality_opts(public_key: str, short_id: str | None) -> dict:
+        # Mihomo strips the hybrid key share by default, independently of mldsa65Verify.
+        return {"public-key": public_key, "short-id": short_id or "", "support-x25519mlkem768": True}
+
     def _mihomo_download_settings(self, download_settings: SubscriptionInboundData | dict | None) -> dict | None:
         if isinstance(download_settings, SubscriptionInboundData):
             return self._mihomo_download_settings_from_inbound(download_settings)
@@ -296,10 +311,7 @@ class ClashConfiguration(BaseSubscription):
             "skip-cert-verify": tls_settings.get("allowInsecure"),
             "servername": tls_settings.get("serverName"),
             "client-fingerprint": self._mihomo_client_fingerprint(tls_settings.get("fingerprint")),
-            "reality-opts": {
-                "public-key": tls_settings.get("publicKey"),
-                "short-id": tls_settings.get("shortId") or "",
-            }
+            "reality-opts": self._mihomo_reality_opts(tls_settings["publicKey"], tls_settings.get("shortId"))
             if security == "reality" and tls_settings.get("publicKey")
             else None,
         }
@@ -374,11 +386,7 @@ class ClashConfiguration(BaseSubscription):
             node["client-fingerprint"] = self._mihomo_client_fingerprint(tls_config.fingerprint)
 
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 
@@ -700,11 +708,7 @@ class ClashMetaConfiguration(ClashConfiguration):
 
         # Add Reality opts
         if tls_config.tls == "reality" and tls_config.reality_public_key:
-            # Do not map mldsa65Verify → support-x25519mlkem768; those are different PQ features.
-            node["reality-opts"] = {
-                "public-key": tls_config.reality_public_key,
-                "short-id": tls_config.reality_short_id or "",
-            }
+            node["reality-opts"] = self._mihomo_reality_opts(tls_config.reality_public_key, tls_config.reality_short_id)
 
         self._apply_mihomo_ech(node, tls_config)
 
@@ -770,7 +774,7 @@ class ClashMetaConfiguration(ClashConfiguration):
         udp_hop = quic_params.get("udpHop") or {}
         node["ports"] = udp_hop.get("ports", "")
         hop_interval = udp_hop.get("interval")
-        node["hop-interval"] = f"{str(hop_interval).rstrip('s')}s" if hop_interval not in (None, "") else None
+        node["hop-interval"] = self._mihomo_hop_interval(hop_interval)
 
         if obfs_password:
             node["obfs"] = "salamander"
@@ -782,6 +786,17 @@ class ClashMetaConfiguration(ClashConfiguration):
         self._apply_mux(node, inbound.mux_settings)
 
         return self._normalize_and_remove_none_values(node)
+
+    @staticmethod
+    def _mihomo_hop_interval(interval) -> int | None:
+        """Seconds as a plain number: a "s" suffix breaks the profile in every Mihomo, a range in older ones (v1.19.21 and before).
+
+        A "min-max" range becomes its lower bound. Anything else is left out, Mihomo then uses its default.
+        """
+        value = str(interval or "").strip().removesuffix("s").strip()
+        low, dash, high = value.partition("-")
+        bounds = [low, high] if dash else [low]
+        return int(low) if all(bound.isascii() and bound.isdigit() for bound in bounds) else None
 
     def _build_wireguard(
         self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict

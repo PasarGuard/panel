@@ -926,13 +926,16 @@ def validate_format_variables(value: str, allow_quoting: bool = True) -> str:
     Widths and precisions above ``MAX_FORMAT_SPEC_NUMBER`` are rejected before anything is formatted.
     ``allow_quoting=False`` also rejects the ``!r`` and ``!a`` conversions, which wrap the value in quotes.
     """
+    try:
+        fields = [(field, conversion) for _, field, _, conversion in Formatter().parse(value) if field is not None]
+    except ValueError:
+        raise ValueError(f'Invalid formatting variables in "{value}"')
     if has_oversized_format_spec(value):
         raise ValueError(
             f'Invalid formatting variables in "{value}": width and precision must be numbers up to '
             f"{MAX_FORMAT_SPEC_NUMBER}"
         )
     try:
-        fields = [(field, conversion) for _, field, _, conversion in Formatter().parse(value) if field is not None]
         value.format_map(FormatVariables())
     except ValueError, AttributeError, IndexError, TypeError:
         raise ValueError(f'Invalid formatting variables in "{value}"')
@@ -968,7 +971,7 @@ class WireGuardHostOverrides(BaseModel):
         if value in (None, "", []):
             return None
         if not isinstance(value, list):
-            raise TypeError("allowed_ips must be a list of CIDR strings")
+            raise ValueError("allowed_ips must be a list of CIDR strings")  # noqa: TRY004 (pydantic reports only ValueError)
         normalized: list[str] = []
         for cidr in value:
             if not isinstance(cidr, str) or not cidr.strip():
@@ -1059,6 +1062,31 @@ class BaseHost(BaseModel):
         if value is None:
             return None
         return value.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+
+class HostResponse(BaseHost):
+    invalid_settings: list[str] = Field(
+        default_factory=list,
+        description="Stored fields that are not valid. They are shown empty, and the host is not served until it is saved again.",
+    )
+
+    @classmethod
+    def from_stored(cls, row) -> HostResponse:
+        """Read a host from the database, also when another version or a manual edit left an invalid value in it."""
+        try:
+            return cls.model_validate(row)
+        except ValueError, TypeError, AttributeError:
+            # Field by field, because a validator can also fail in a way that does not name its field
+            fields = {"remark": "", "priority": 0}
+            invalid = []
+            for name in BaseHost.model_fields:
+                try:
+                    cls.model_validate({"remark": "", "priority": 0, name: getattr(row, name)})
+                except ValueError, TypeError, AttributeError:
+                    invalid.append(name)
+                else:
+                    fields[name] = getattr(row, name)
+            return cls.model_validate({**fields, "invalid_settings": invalid})
 
 
 class CreateHost(BaseHost):

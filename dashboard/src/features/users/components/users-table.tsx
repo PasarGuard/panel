@@ -16,6 +16,7 @@ import {
   bulkRevokeUsersSubscription,
   useGetUsers,
   useGetGroupsSimple,
+  UserListItem,
   UserResponse,
   UserStatus,
 } from '@/service/api'
@@ -38,6 +39,7 @@ import type { AdvanceSearchFormValue } from '@/features/users/forms/advance-sear
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Card, CardContent } from '@/components/ui/card'
+import { refreshSelectedRows } from '@/utils/rowSelection'
 import { removeUsersFromUsersCache } from '@/utils/usersCache'
 import { hasPermission, hasScopeAll } from '@/utils/rbac'
 
@@ -209,8 +211,9 @@ const UsersTable = memo(() => {
   const [isEditModalOpen, setEditModalOpen] = useState(false)
   const [selectedUser, setSelectedUser] = useState<UserResponse | null>(null)
   const clearSelectedUserTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [selectedUserIds, setSelectedUserIds] = useState<number[]>([])
-  const [resetSelectionKey, setResetSelectionKey] = useState(0)
+  const [selectedUsersById, setSelectedUsersById] = useState<Record<number, UserListItem>>({})
+  const selectedUsers = useMemo(() => Object.values(selectedUsersById), [selectedUsersById])
+  const selectedUserIds = useMemo(() => selectedUsers.map(user => user.id), [selectedUsers])
   const [bulkAction, setBulkAction] = useState<'delete' | 'reset' | 'revoke' | 'disable' | 'enable' | 'apply_template' | null>(null)
   const [isBulkSetOwnerModalOpen, setIsBulkSetOwnerModalOpen] = useState(false)
   const [isBulkApplyTemplateModalOpen, setIsBulkApplyTemplateModalOpen] = useState(false)
@@ -758,16 +761,45 @@ const UsersTable = memo(() => {
   }, [refetch])
 
   const clearSelection = useCallback(() => {
-    setResetSelectionKey(prev => prev + 1)
-    setSelectedUserIds([])
+    setSelectedUsersById({})
   }, [])
+
+  // Keep selections across pages, page sizes, sorting and refreshes, but start over for a different search or filter.
+  const selectionFilterKey = JSON.stringify({ ...filters, offset: undefined, limit: undefined, sort: undefined })
+  useEffect(clearSelection, [clearSelection, selectionFilterKey])
+
+  const handleSelectionChange = useCallback(
+    (ids: number[]) => {
+      const visibleUsers = new Map(usersData?.users.map(user => [user.id, user]))
+      setSelectedUsersById(previous => {
+        const next: Record<number, UserListItem> = {}
+        for (const id of ids) {
+          const user = visibleUsers.get(id) ?? previous[id]
+          if (user) next[id] = user
+        }
+        return next
+      })
+    },
+    [usersData],
+  )
+
+  // Users picked on other pages stay selected. On the page itself a refresh updates them, and drops the ones that left it
+  // (deleted, or no longer matching the filter), so that bulk actions do not reach a user who silently went away.
+  const pageKey = JSON.stringify(filters)
+  const shownPageRef = useRef<{ key: string; ids: number[] }>({ key: '', ids: [] })
+  useEffect(() => {
+    if (!usersData || isPlaceholderData) return
+    const gone = shownPageRef.current.key === pageKey ? shownPageRef.current.ids : []
+    shownPageRef.current = { key: pageKey, ids: usersData.users.map(user => user.id) }
+    setSelectedUsersById(previous => refreshSelectedRows(previous, usersData.users, gone))
+  }, [usersData, isPlaceholderData, pageKey])
 
   const invalidateUsers = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['/api/users'] })
   }, [queryClient])
 
   const selectedCount = selectedUserIds.length
-  const selectedUsers = (usersData?.users || []).filter(user => selectedUserIds.includes(user.id))
+  const offPageCount = selectedCount - (usersData?.users ?? []).filter(user => selectedUsersById[user.id]).length
   const selectedDisableEligibleIds = selectedUsers.filter(user => user.status !== 'disabled').map(user => user.id)
   const selectedEnableEligibleIds = selectedUsers.filter(user => user.status === 'disabled').map(user => user.id)
   const disableEligibleCount = selectedDisableEligibleIds.length
@@ -1201,8 +1233,9 @@ const UsersTable = memo(() => {
       {canBulkMutateUsers && (
         <BulkActionsBar
           selectedCount={selectedCount}
+          offPageCount={offPageCount}
           onClear={clearSelection}
-          // While the table shows loading rows the selected users are out of sight, so no bulk action until they are back
+          // Wait for the current page to finish loading before applying the selection.
           actions={isPageLoading ? bulkActions.map(action => ({ ...action, disabled: true })) : bulkActions}
         />
       )}
@@ -1246,8 +1279,8 @@ const UsersTable = memo(() => {
           isLoading={true}
           isFetching={false}
           onEdit={canUpdateUsers ? handleEdit : undefined}
-          onSelectionChange={setSelectedUserIds}
-          resetSelectionKey={resetSelectionKey}
+          selectedUserIds={selectedUserIds}
+          onSelectionChange={handleSelectionChange}
         />
       )}
       {!isEmpty && !isSearchEmpty && !isCurrentlyLoading && (
@@ -1260,8 +1293,8 @@ const UsersTable = memo(() => {
           isLoading={false}
           isFetching={isPageLoading}
           onEdit={canUpdateUsers ? handleEdit : undefined}
-          onSelectionChange={setSelectedUserIds}
-          resetSelectionKey={resetSelectionKey}
+          selectedUserIds={selectedUserIds}
+          onSelectionChange={handleSelectionChange}
         />
       )}
       <PaginationControls

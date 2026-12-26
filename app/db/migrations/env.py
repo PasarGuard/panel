@@ -149,6 +149,8 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # Same as the engine of the app: a failed migration must not print the values of its statement
+        hide_parameters=not database_settings.echo_queries,
     )
 
     async with connectable.connect() as connection:

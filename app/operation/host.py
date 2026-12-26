@@ -23,6 +23,7 @@ from app.models.host import (
     CreateHost,
     HostListQuery,
     HostPriorityUpdate,
+    HostResponse,
     RemoveHostsResponse,
 )
 from app.operation import BaseOperation
@@ -32,8 +33,11 @@ logger = get_logger("host-operation")
 
 
 class HostOperation(BaseOperation):
-    async def get_hosts(self, db: AsyncSession, query: HostListQuery) -> list[BaseHost]:
-        return await get_hosts(db=db, query=query)
+    async def get_hosts(self, db: AsyncSession, query: HostListQuery) -> list[HostResponse]:
+        return [HostResponse.from_stored(host) for host in await get_hosts(db=db, query=query)]
+
+    async def get_host(self, db: AsyncSession, host_id: int) -> HostResponse:
+        return HostResponse.from_stored(await self.get_validated_host(db, host_id))
 
     async def validate_subscription_templates(self, db: AsyncSession, host: CreateHost) -> None:
         if not host.subscription_templates or host.subscription_templates.xray is None:
@@ -134,7 +138,7 @@ class HostOperation(BaseOperation):
 
         logger.info(f'Host "{db_host.id}" added by admin "{admin.username}"')
 
-        host = BaseHost.model_validate(db_host)
+        host = HostResponse.from_stored(db_host)
         asyncio.create_task(notification.create_host(host, admin.username))
 
         await host_manager.add_host(db, db_host)
@@ -157,7 +161,7 @@ class HostOperation(BaseOperation):
 
         logger.info(f'Host "{db_host.id}" modified by admin "{admin.username}"')
 
-        host = BaseHost.model_validate(db_host)
+        host = HostResponse.from_stored(db_host)
         asyncio.create_task(notification.modify_host(host, admin.username))
 
         db_hosts = await get_hosts(db=db)
@@ -176,7 +180,7 @@ class HostOperation(BaseOperation):
         await remove_host(db, db_host)
         logger.info(f'Host "{db_host.id}" deleted by admin "{admin.username}"')
 
-        host = BaseHost.model_validate(db_host)
+        host = HostResponse.from_stored(db_host)
 
         asyncio.create_task(notification.remove_host(host, admin.username))
 
@@ -206,7 +210,7 @@ class HostOperation(BaseOperation):
 
     async def modify_hosts(
         self, db: AsyncSession, modified_hosts: list[CreateHost], admin: AdminDetails
-    ) -> list[BaseHost]:
+    ) -> list[HostResponse]:
         try:
             db_hosts = await get_hosts(db=db)
             hosts_by_id = {host.id: host for host in db_hosts}
@@ -237,7 +241,7 @@ class HostOperation(BaseOperation):
 
         asyncio.create_task(notification.modify_hosts(admin.username))
 
-        return db_hosts
+        return [HostResponse.from_stored(host) for host in db_hosts]
 
     async def bulk_remove_hosts(
         self, db: AsyncSession, bulk_hosts: BulkHostSelection, admin: AdminDetails
@@ -262,7 +266,7 @@ class HostOperation(BaseOperation):
         # Update host manager and notify
         for db_host in db_hosts:
             logger.info(f'Host "{db_host.id}" deleted by admin "{admin.username}"')
-            host = BaseHost.model_validate(db_host)
+            host = HostResponse.from_stored(db_host)
             asyncio.create_task(notification.remove_host(host, admin.username))
             await host_manager.remove_host(host.id)
 
@@ -302,13 +306,13 @@ class HostOperation(BaseOperation):
         for db_host in hosts_to_update:
             await db.refresh(db_host)
 
-        if hosts_to_update:
-            # Hosts that use a toggled host as their download host embed it, so rebuild them too
-            dependents = self._dependent_hosts(await get_hosts(db=db), {db_host.id for db_host in hosts_to_update})
-            await host_manager.add_hosts(db, [*hosts_to_update, *dependents])
+        # All of them, not only the changed ones: a request that failed after its commit is repaired by trying again.
+        # Hosts that use a toggled host as their download host embed it, so rebuild them too.
+        dependents = self._dependent_hosts(await get_hosts(db=db), found_ids)
+        await host_manager.add_hosts(db, [*db_hosts, *dependents])
 
         for db_host in hosts_to_update:
-            host = BaseHost.model_validate(db_host)
+            host = HostResponse.from_stored(db_host)
             asyncio.create_task(notification.modify_host(host, admin.username))
             logger.info(
                 f'Host "{db_host.id}" bulk {"disabled" if is_disabled else "enabled"} by admin "{admin.username}"'

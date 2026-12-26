@@ -237,3 +237,42 @@ def test_routes_account_api_key_usage(access_token, route_user, stats_reader, mo
         assert _api_key_request_count(access_token, key["id"]) - before == len(ROUTES)
     finally:
         client.delete(f"/api/api_key/{key['id']}", headers=auth_headers(access_token))
+
+
+@pytest.mark.parametrize("path", ROUTES, ids=["all-nodes-ips", "node-stats", "node-ips"])
+def test_routes_enforce_own_user_scope_without_loading_admin_relation(access_token, route_user, monkeypatch, path):
+    """An admin scoped to own users can query their own user but gets 404 for another admin's user."""
+    _patch_nodes(monkeypatch, {5: _node(stats=1, ips={"1.2.3.4": 1})})
+
+    role_response = client.post(
+        "/api/admin-role",
+        headers=auth_headers(access_token),
+        json={
+            "name": unique_name("role_own_stats"),
+            "permissions": {
+                "nodes": {"stats": True},
+                "users": {"read": {"scope": 1}, "create": True, "delete": {"scope": 1}},
+            },
+            "limits": {},
+            "features": {},
+            "access": {},
+        },
+    )
+    assert role_response.status_code == status.HTTP_201_CREATED, role_response.text
+    role_id = role_response.json()["id"]
+    scoped_admin = create_admin(access_token, role_id=role_id)
+    scoped_token = _login(scoped_admin["username"], scoped_admin["password"])
+    own_user = create_user(scoped_token)
+    try:
+        own_response = client.get(path.format(node_id=5, user_id=own_user["id"]), headers=auth_headers(scoped_token))
+        assert own_response.status_code == status.HTTP_200_OK, own_response.text
+
+        foreign_response = client.get(
+            path.format(node_id=5, user_id=route_user["id"]), headers=auth_headers(scoped_token)
+        )
+        assert foreign_response.status_code == status.HTTP_404_NOT_FOUND, foreign_response.text
+        assert foreign_response.json()["detail"] == "User not found"
+    finally:
+        client.delete(f"/api/user/by-id/{own_user['id']}", headers=auth_headers(access_token))
+        delete_admin(access_token, scoped_admin["username"])
+        client.delete(f"/api/admin-role/{role_id}", headers=auth_headers(access_token))
