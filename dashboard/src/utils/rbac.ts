@@ -84,6 +84,7 @@ export const canAccessRoute = (admin: AdminDetails | null | undefined, pathname:
   if (pathname === '/nodes') return canReadResourcePage(admin, 'nodes')
   if (pathname.startsWith('/nodes')) return canReadResourcePage(admin, 'nodes')
   if (pathname.startsWith('/settings/general')) return hasPermission(admin, 'settings', 'read_general') && hasPermission(admin, 'settings', 'update')
+  if (pathname.startsWith('/settings/telegram')) return isOwner(admin)
   if (pathname.startsWith('/settings')) {
     if (pathname === '/settings') return true
     return hasPermission(admin, 'settings', 'read') && hasPermission(admin, 'settings', 'update')

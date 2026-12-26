@@ -10,6 +10,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.models import Settings
+from app.models.admin import AdminDetails, AdminRoleData
 from app.models.settings import SettingsSchema
 from app.operation import OperatorType
 from app.operation.client_template import ClientTemplateOperation
@@ -201,14 +202,15 @@ async def test_settings_save_releases_its_connection_before_reloading_caches(col
     async def published(*_args, **_kwargs):
         return None
 
-    monkeypatch.setattr("app.operation.settings.get_settings", lambda db: _read_row(db, row))
+    monkeypatch.setattr("app.operation.settings.get_settings", lambda db, **_: _read_row(db, row))
     monkeypatch.setattr("app.operation.settings.modify_settings", fake_modify_settings)
     monkeypatch.setattr("app.operation.settings.router.publish", published)
     monkeypatch.setattr(SettingsOperation, "reset_services", staticmethod(published))
 
     async with session_factory() as other, session_factory() as db:
         await other.execute(text("SELECT 1"))  # another request holds the other pooled connection
-        await SettingsOperation(OperatorType.API).modify_settings(db, SettingsSchema())
+        owner = AdminDetails(username="owner", role=AdminRoleData(is_owner=True))
+        await SettingsOperation(OperatorType.API).modify_settings(db, SettingsSchema(), owner)
 
     assert reads["settings"] == 8  # every reload got a connection instead of timing out
 
