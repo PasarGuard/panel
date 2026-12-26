@@ -458,3 +458,9 @@ export const useCoreEditorStore = create<CoreEditorStoreState>((set, get) => ({
     return { ok: true }
   },
 }))
+
+/** Typed raw JSON reaches the draft on a delay. Call this before reading the draft, so the last keystrokes count. */
+export function applyPendingMonacoJson(): { ok: true } | { ok: false; error: string } {
+  const { monacoDirty, applyMonacoJson } = useCoreEditorStore.getState()
+  return monacoDirty ? applyMonacoJson() : { ok: true }
+}
