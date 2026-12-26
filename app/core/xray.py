@@ -56,16 +56,6 @@ def _is_outside_allowed_tls_dirs(path: str) -> bool:
     return not any(_is_within(real_path, directory) for directory in allowed_dirs)
 
 
-def tls_files_in_config(config) -> frozenset[str]:
-    """Every certificateFile and keyFile a stored config names."""
-    if isinstance(config, dict):
-        own = {config[key] for key in ("certificateFile", "keyFile") if isinstance(config.get(key), str)}
-        return frozenset(own).union(*map(tls_files_in_config, config.values()))
-    if isinstance(config, list):
-        return frozenset().union(*map(tls_files_in_config, config))
-    return frozenset()
-
-
 def _read_tls_file(path: str, *, private_key: bool = False, strict: bool = True) -> bytes:
     """Read a certificate/key file referenced by a core config.
 
@@ -90,6 +80,8 @@ def _read_tls_file(path: str, *, private_key: bool = False, strict: bool = True)
         raise ValueError(f"{path} is too large for a certificate file")
     with open(real_path, "rb") as file:
         content = file.read(MAX_TLS_FILE_SIZE + 1)
+    if len(content) > MAX_TLS_FILE_SIZE:
+        raise ValueError(f"{path} is too large for a certificate file")
     if private_key:
         try:
             load_pem_private_key(content, password=None)
@@ -154,8 +146,8 @@ class XRayConfig(dict):
         strict_tls_paths=True (the default, for configs sent through the API) refuses certificateFile/keyFile
         outside TLS_FILES_ALLOWED_DIRS. Callers loading a config already saved in the database pass False:
         such files are read anyway and listed in tls_files_outside_allowed_dirs for a warning.
-        known_tls_files are paths the saved version of this core already uses: they stay allowed, so an edit of
-        something else is not refused.
+        known_tls_files are the files the panel already reads for this core: they stay allowed, so an edit of
+        something else is not refused. A path that is only named in the saved config does not count.
         """
         if config is None:
             config = {}
@@ -184,6 +176,7 @@ class XRayConfig(dict):
         self._processed_tls_sans: dict[int, list[str]] = {}
         self._strict_tls_paths = strict_tls_paths
         self._known_tls_files = known_tls_files
+        self.tls_files_read: set[str] = set()
         self.tls_files_outside_allowed_dirs: list[str] = []
         self._protocols: frozenset[ProxyProtocol] = frozenset()
 
@@ -313,7 +306,9 @@ class XRayConfig(dict):
         if not self._strict_tls_paths and _is_outside_allowed_tls_dirs(path):
             self.tls_files_outside_allowed_dirs.append(path)
         strict = self._strict_tls_paths and path not in self._known_tls_files
-        return _read_tls_file(path, private_key=private_key, strict=strict)
+        content = _read_tls_file(path, private_key=private_key, strict=strict)
+        self.tls_files_read.add(path)
+        return content
 
     def _handle_tls_settings(self, tls_settings: dict, settings: dict, inbound_tag: str):
         """Handle TLS security settings."""

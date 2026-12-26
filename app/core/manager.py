@@ -122,7 +122,7 @@ class CoreManager:
         known_tls_files: frozenset[str] = frozenset(),
     ):
         """Build a core from a config. Strict by default: a config sent through the API may not read TLS files
-        outside TLS_FILES_ALLOWED_DIRS, except known_tls_files, which the saved version of the core already uses.
+        outside TLS_FILES_ALLOWED_DIRS, except known_tls_files, which the panel already reads for this core.
         Use _load_stored_core for configs already saved in the database."""
         exclude_inbounds = exclude_inbounds or set()
         fallbacks_inbounds = fallbacks_inbounds or set()

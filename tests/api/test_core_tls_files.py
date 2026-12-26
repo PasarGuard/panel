@@ -131,3 +131,31 @@ def test_core_keeps_the_files_it_already_uses(access_token, tls_dirs, monkeypatc
     )
     assert other.status_code == status.HTTP_400_BAD_REQUEST
     delete_core(access_token, core_id)
+
+
+@pytest.mark.parametrize("how", ["serveOnNode", "excluded"])
+def test_a_path_the_panel_never_read_is_not_kept(access_token, tls_dirs, how):
+    """Naming a file in a part of the config that the panel skips must not make it readable later."""
+    _, outside = tls_dirs
+    cert_path, key_path = _write_self_signed(outside)
+    config = _tls_config(cert_path, key_path)
+    payload = _payload(_tls_config(cert_path, key_path))
+    if how == "serveOnNode":
+        certificate = payload["config"]["inbounds"][0]["streamSettings"]["tlsSettings"]["certificates"][0]
+        certificate["serveOnNode"] = True
+    else:
+        payload["exclude_inbound_tags"] = [config["inbounds"][0]["tag"]]
+    created = client.post("/api/core", headers=auth_headers(access_token), json=payload)
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    core_id = created.json()["id"]
+
+    response = client.put(
+        f"/api/core/{core_id}",
+        headers=auth_headers(access_token),
+        json=_payload(config),
+        params={"restart_nodes": False},
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "outside the directories allowed" in response.text
+    delete_core(access_token, core_id)

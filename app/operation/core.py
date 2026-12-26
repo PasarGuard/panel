@@ -5,7 +5,6 @@ from app import notification
 from app.core.hosts import host_manager
 from app.core.live_update import node_facing, only_live_parts_changed
 from app.core.manager import core_manager
-from app.core.xray import tls_files_in_config
 from app.db import AsyncSession
 from app.db.crud.core import (
     create_core_config,
@@ -205,14 +204,15 @@ class CoreOperation(BaseOperation):
             modified_core.type = db_core.type
         was_wg = bool(wg_core_interfaces(db_core))
         # What nodes run now, read before update_core replaces it.
-        before = node_facing(await core_manager.get_core(db_core.id))
+        running_core = await core_manager.get_core(db_core.id)
+        before = node_facing(running_core)
         try:
             validated_core = core_manager.validate_core(
                 modified_core.config,
                 modified_core.exclude_inbound_tags if modified_core.exclude_inbound_tags is not None else db_core.exclude_inbound_tags,
                 modified_core.fallbacks_inbound_tags if modified_core.fallbacks_inbound_tags is not None else db_core.fallbacks_inbound_tags,
                 modified_core.type,
-                known_tls_files=tls_files_in_config(db_core.config),
+                known_tls_files=frozenset(getattr(running_core, "tls_files_read", ())),
             )
         except Exception as e:
             await self.raise_error(message=e, code=400, db=db)
