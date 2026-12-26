@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from copy import deepcopy
 from ipaddress import ip_interface
 from pathlib import PosixPath
 
 import commentjson
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from app.models.core import CoreType
 from app.models.protocol import ProxyProtocol
@@ -20,6 +23,33 @@ from app.utils.crypto import (
 )
 
 DEFAULT_CLASSIC_SHADOWSOCKS_METHOD = "chacha20-ietf-poly1305"
+
+
+MAX_TLS_FILE_SIZE = 1024 * 1024
+BLOCKED_TLS_FILE_DIRS = ("/proc", "/sys", "/dev")
+
+
+def _read_tls_file(path: str, *, private_key: bool = False) -> bytes:
+    """Read a certificateFile or keyFile that a core config names on the panel server.
+
+    The content goes to the nodes, so a keyFile must be a private key and not any file the panel can read. A device
+    or a huge file would block the panel. Errors never contain the content.
+    """
+    real_path = os.path.realpath(path)
+    if real_path.startswith(tuple(f"{directory}/" for directory in BLOCKED_TLS_FILE_DIRS)) or not os.path.isfile(
+        real_path
+    ):
+        raise ValueError(f"{path} is not a regular file")
+    with open(real_path, "rb") as file:
+        content = file.read(MAX_TLS_FILE_SIZE + 1)
+    if len(content) > MAX_TLS_FILE_SIZE:
+        raise ValueError(f"{path} is too large for a certificate file")
+    if private_key:
+        try:
+            load_pem_private_key(content, password=None)
+        except ValueError, TypeError, UnsupportedAlgorithm:
+            raise ValueError(f"{path} is not an unencrypted PEM private key") from None
+    return content
 
 
 def _protocols_from_inbounds_by_tag(inbounds_by_tag: dict[str, dict]) -> frozenset[ProxyProtocol]:
@@ -238,15 +268,13 @@ class XRayConfig(dict):
                 # prevent error on parse by xray core
                 continue
             if certificate.get("certificateFile", None):
-                with open(certificate["certificateFile"], "rb") as file:
-                    cert = file.read()
-                    cert_sans = get_cert_SANs(cert)
-                    settings["sni"].extend(cert_sans)
-                    processed_sans.extend(cert_sans)
+                cert = _read_tls_file(certificate["certificateFile"])
+                cert_sans = get_cert_SANs(cert)
+                settings["sni"].extend(cert_sans)
+                processed_sans.extend(cert_sans)
 
                 if certificate.get("keyFile", None):
-                    with open(certificate["keyFile"], "rb") as file:
-                        key = file.read()
+                    key = _read_tls_file(certificate["keyFile"], private_key=True)
                 else:
                     raise ValueError(f"{inbound_tag} inbound doesn't keyFile in tlsSettings")
 
