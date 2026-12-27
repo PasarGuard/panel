@@ -49,6 +49,7 @@ export function parseUserAgent(userAgent: string | null | undefined): ClientInfo
     { pattern: /nekobox/, name: 'NekoBox', iconType: 'mobile' as const },
     { pattern: /foxray/, name: 'FoxRay', iconType: 'mobile' as const },
     { pattern: /xraypb/, name: 'XrayPB', iconType: 'mobile' as const },
+    { pattern: /\bveil\b/, name: 'Veil', iconType: 'desktop' as const },
   ]
 
   // Check for known clients
