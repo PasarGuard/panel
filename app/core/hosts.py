@@ -43,6 +43,7 @@ from app.nats.message import MessageTopic
 from app.nats.router import SnapshotNotWritten, router
 from app.subscription.base import normalize_and_remove_none_values
 from app.subscription.config_cache import clear_sub_config_cache
+from app.utils.crypto import public_key_pins
 from app.utils.logger import get_logger
 from config import runtime_settings
 from role import Role
@@ -330,6 +331,7 @@ async def _prepare_subscription_inbound_data(
         fingerprint=fp,
         allowinsecure=ais,
         pinned_peer_cert_sha256=pinned_peer_cert_sha256,
+        pinned_public_key_sha256=public_key_pins(pinned_peer_cert_sha256, inbound_config.get("key_pins", {})),
         verify_peer_cert_by_name=verify_peer_cert_by_name,
         alpn_list=alpn_list,
         ech_config_list=xray_ech.config_list if xray_ech else None,

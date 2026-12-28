@@ -492,7 +492,8 @@ async def process_inbounds_and_tags(
 
         # Format remark and address with user variables
         remark = _format_dynamic_value(inbound_copy.remark, format_variables)
-        formatted_address = _format_dynamic_value(inbound_copy.address, format_variables)
+        # Each format adds the brackets of an IPv6 address where it needs them.
+        formatted_address = _format_dynamic_value(inbound_copy.address, format_variables).strip("[]")
         if has_markup_unsafe_chars(formatted_address):
             # Never valid, and links print the address unencoded; covers hosts saved before
             # address validation existed and values that came in through a format variable.

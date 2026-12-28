@@ -70,6 +70,11 @@ def dumps_compact(obj: Any) -> str:
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
 
 
+def uri_host(address: str) -> str:
+    """The address as the host of a URI, where an IPv6 address needs brackets."""
+    return f"[{address}]" if ":" in address and not address.startswith("[") else address
+
+
 class BaseSubscription:
     def __init__(
         self,
@@ -359,7 +364,7 @@ class BaseSubscription:
             "peer_ips": peer_ips,
             "payload": payload,
             "uri": (
-                f"wireguard://{quote(private_key, safe='')}@{address}:{inbound.port}/"
+                f"wireguard://{quote(private_key, safe='')}@{uri_host(address)}:{inbound.port}/"
                 f"?{urlencode(uri_payload, quote_via=quote)}#{quote(validated_remark)}"
             ),
         }

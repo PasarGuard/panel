@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings } from '@/service/api'
+import type { BaseHost, CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings } from '@/service/api'
 
 interface Brutal {
   enable?: boolean
@@ -492,6 +492,22 @@ const transportSettingsSchema = z
   })
   .nullish()
   .optional()
+
+/** The server sends two of the Xray fields under other names than it reads. */
+export const muxSettingsForApi = (mux: BaseHost['mux_settings']): CreateHost['mux_settings'] =>
+  mux && {
+    ...mux,
+    xray: mux.xray && {
+      enabled: mux.xray.enabled,
+      maxInnerConns: mux.xray.maxInnerConns,
+      xudpMaxInnerConns: mux.xray.xudpMaxInnerConns,
+      maxReuseTimes: mux.xray.maxReuseTimes,
+      xudpMaxReuseTimes: mux.xray.xudpMaxReuseTimes,
+      concurrency: mux.xray.concurrency,
+      xudp_concurrency: mux.xray.xudpConcurrency,
+      xudp_proxy_udp_443: mux.xray.xudpProxyUDP443,
+    },
+  }
 
 export const HostFormSchema = z.object({
   remark: z.string().min(1, 'Remark is required'),

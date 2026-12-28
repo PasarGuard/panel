@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 export const groupFormSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
+  name: z.string().min(3, 'validation.minLength').max(64),
   inbound_tags: z.array(z.string()),
   is_disabled: z.boolean().optional(),
 })

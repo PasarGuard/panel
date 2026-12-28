@@ -327,9 +327,10 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const canViewAllUserIps = hasScopeAll(admin, 'users', 'read')
   const canUseResetStrategy = admin?.role?.features?.can_use_reset_strategy !== false
   const canUseNextPlan = admin?.role?.features?.can_use_next_plan !== false
-  const requireTemplateForCreate = !editingUser && admin?.role?.access?.require_template === true
+  // The API refuses edits by hand from these admins as well, so they change a user by applying a template.
+  const requireTemplate = admin?.role?.access?.require_template === true
   const canUseUserTemplates = hasPermission(admin, 'templates', 'read_simple')
-  const showTemplateTab = canUseUserTemplates || requireTemplateForCreate
+  const showTemplateTab = canUseUserTemplates || requireTemplate
   const dir = useDirDetection()
   const isDrawer = useIsMobile()
   const handleError = useDynamicErrorHandler()
@@ -338,10 +339,10 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   const [activeTab, setActiveTab] = useState<'groups' | 'templates'>('groups')
   const tabs = React.useMemo(
     () => [
-      ...(requireTemplateForCreate ? [] : [{ id: 'groups' as const, label: 'groups', icon: Group }]),
+      ...(requireTemplate ? [] : [{ id: 'groups' as const, label: 'groups', icon: Group }]),
       ...(showTemplateTab ? [{ id: 'templates' as const, label: 'templates.title', icon: Layers }] : []),
     ],
-    [requireTemplateForCreate, showTemplateTab],
+    [requireTemplate, showTemplateTab],
   )
   const [nextPlanEnabled, setNextPlanEnabled] = useState(false)
   const [nextPlanManuallyDisabled, setNextPlanManuallyDisabled] = useState(false)
@@ -440,7 +441,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
         }
         setTouchedFields({})
         setIsFormValid(false)
-        setActiveTab(requireTemplateForCreate ? 'templates' : 'groups')
+        setActiveTab(requireTemplate ? 'templates' : 'groups')
         setSelectedTemplateId(null)
         setNextPlanEnabled(false)
         setNextPlanManuallyDisabled(false)
@@ -448,7 +449,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
       }
       onOpenChange(open)
     },
-    [form, onOpenChange, editingUser, nextPlanEnabled, requireTemplateForCreate],
+    [form, onOpenChange, editingUser, nextPlanEnabled, requireTemplate],
   )
 
   const handleFieldChange = React.useCallback(
@@ -505,7 +506,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   useEffect(() => {
     if (!isDialogOpen) return
 
-    if (requireTemplateForCreate && activeTab !== 'templates') {
+    if (requireTemplate && activeTab !== 'templates') {
       setActiveTab('templates')
       return
     }
@@ -513,7 +514,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
     if (!tabs.some(tab => tab.id === activeTab)) {
       setActiveTab(tabs[0]?.id ?? 'groups')
     }
-  }, [activeTab, isDialogOpen, requireTemplateForCreate, tabs])
+  }, [activeTab, isDialogOpen, requireTemplate, tabs])
 
   useEffect(() => {
     if (canUseResetStrategy) return
@@ -747,7 +748,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
   // Update validateAllFields function
   const validateAllFields = (currentValues: any, touchedFields: any, isSubmit: boolean = false) => {
     try {
-      if (requireTemplateForCreate && !selectedTemplateId) {
+      if (requireTemplate && !selectedTemplateId) {
         form.clearErrors()
         form.setError('user_template_id' as any, {
           type: 'manual',
@@ -968,7 +969,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
           return
         }
 
-        if (requireTemplateForCreate) {
+        if (requireTemplate) {
           toast.error(t('validation.required', { field: t('userDialog.selectTemplate', { defaultValue: 'Select Template' }) }))
           setActiveTab('templates')
           return
@@ -1178,7 +1179,7 @@ function UserModal({ isDialogOpen, onOpenChange, form, editingUser, editingUserI
         setLoading(false)
       }
     },
-    [canUseNextPlan, canUseResetStrategy, editingUser, editingUserData, editingUserId, form, handleTemplateMutation, onOpenChange, requireTemplateForCreate, selectedTemplateId, status, t, touchedFields],
+    [canUseNextPlan, canUseResetStrategy, editingUser, editingUserData, editingUserId, form, handleTemplateMutation, onOpenChange, requireTemplate, selectedTemplateId, status, t, touchedFields],
   )
 
   // Helper for cryptographically secure random integer

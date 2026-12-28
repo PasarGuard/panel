@@ -20,7 +20,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact
+from .base import dumps_compact, uri_host
 from .share_links import SHARE_LINK_ERRORS, parse_share_link
 
 type OutboundResult = tuple[dict, list[dict]]
@@ -535,7 +535,7 @@ class XrayConfiguration(BaseSubscription):
             return None
 
         peer = {
-            "endpoint": f"{address}:{self._select_port(inbound.port)}",
+            "endpoint": f"{uri_host(address)}:{self._select_port(inbound.port)}",
             "publicKey": public_key,
             "allowedIPs": inbound.wireguard_allowed_ips or ["0.0.0.0/0", "::/0"],
             "keepAlive": inbound.wireguard_keepalive,

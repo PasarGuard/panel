@@ -11,10 +11,10 @@ export const vlessSettingsSchema = z.object({
   id: z.string().uuid().optional(),
 })
 export const trojanSettingsSchema = z.object({
-  password: z.string().min(2).max(32).optional(),
+  password: z.string().min(1).optional(),
 })
 export const shadowsocksSettingsSchema = z.object({
-  password: z.string().min(2).max(32).optional(),
+  password: z.string().min(22, 'validation.shadowsocksPassword').optional(),
 })
 export const hysteriaSettingsSchema = z.object({
   auth: z.string().min(1).optional(),
@@ -77,7 +77,7 @@ const userSharedSchemaShape = {
   data_limit: z.number().min(0),
   hwid_limit: z.number().min(0).nullable().optional(),
   expire: z.union([z.string(), z.number(), z.null()]).optional(),
-  note: z.string().optional(),
+  note: z.string().max(500).optional(),
   proxy_settings: proxyTableInputSchema.optional(),
   data_limit_reset_strategy: userDataLimitResetStrategyEnum.optional(),
   on_hold_expire_duration: z.number().max(MAX_ON_HOLD_EXPIRE_DURATION_SECONDS).nullable().optional(),
