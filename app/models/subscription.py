@@ -31,6 +31,7 @@ class TLSConfig(BaseModel):
     sing_box_ech_config: str | None = Field(None)
     sing_box_ech_query_server_name: str | None = Field(None)
     pinned_peer_cert_sha256: str | None = Field(default=None)
+    pinned_public_key_sha256: list[str] = Field(default_factory=list)
     verify_peer_cert_by_name: list[str] | None = Field(default_factory=list)
     cipher_suites: str | None = Field(None)
 

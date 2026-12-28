@@ -4,8 +4,9 @@ import hashlib
 import hmac
 
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 
 
@@ -18,6 +19,38 @@ def get_cert_SANs(cert: bytes) -> list[str]:
             for name in extension.value:
                 san_list.append(str(name.value))
     return san_list
+
+
+def certificate_key_pin(cert: bytes) -> dict[str, str]:
+    """SHA-256 of the first PEM certificate (hex) mapped to that of its public key (base64)."""
+    try:
+        leaf = x509.load_pem_x509_certificate(cert)
+        public_key = leaf.public_key()
+    except ValueError, UnsupportedAlgorithm:
+        return {}
+    key = public_key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return {leaf.fingerprint(hashes.SHA256()).hex(): base64.b64encode(hashlib.sha256(key).digest()).decode()}
+
+
+def public_key_pins(pins: str | None, known: dict[str, str]) -> list[str]:
+    """Public key hashes for a comma-separated list of pins.
+
+    Xray pins the hash of the certificate, in hex. It becomes the hash of the public key only if the
+    certificate is known. A base64 value already is the hash of a public key.
+    """
+    result = []
+    for pin in (pins or "").split(","):
+        pin = pin.strip()
+        fingerprint = pin.replace(":", "").lower()
+        if fingerprint in known:
+            result.append(known[fingerprint])
+            continue
+        try:
+            if len(base64.b64decode(pin, validate=True)) == 32:
+                result.append(pin)
+        except ValueError:
+            pass
+    return result
 
 
 def add_base64_padding(b64_string: str) -> str:

@@ -6,7 +6,7 @@ import zipfile
 from app.models.host import WIREGUARD_MAX_KEEPALIVE_SECONDS
 from app.models.subscription import SubscriptionInboundData
 
-from .base import BaseSubscription
+from .base import BaseSubscription, uri_host
 
 # Windows device names, reserved with any extension ("NUL.conf", "con.x.conf").
 _WINDOWS_RESERVED_NAMES = frozenset(
@@ -49,7 +49,7 @@ class WireGuardConfiguration(BaseSubscription):
             "Peer": {
                 "PublicKey": payload["publickey"],
                 "AllowedIPs": payload["allowedips"].replace(",", ", "),
-                "Endpoint": f"{address}:{inbound.port}",
+                "Endpoint": f"{uri_host(address)}:{inbound.port}",
             },
         }
 

@@ -111,6 +111,25 @@ class SingBoxConfiguration(BaseSubscription):
             if outbound.get("type") == "selector":
                 outbound["outbounds"] = selector_tags
 
+        self._set_domain_resolver()
+
+    def _set_domain_resolver(self):
+        """Name the DNS server that resolves the domains of the servers and of direct connections.
+
+        With several DNS servers, sing-box 1.14 refuses to start without it.
+        """
+        # Older configurations describe DNS servers without a type, and do not know the option.
+        dns = self.config.get("dns") or {}
+        servers = [s for s in dns.get("servers") or [] if s.get("type") and s.get("tag")]
+        route = self.config.get("route") or {}
+        if len(servers) < 2 or route.get("default_domain_resolver"):
+            return
+        # A server with a detour would need the proxy to find the proxy.
+        direct = [s for s in servers if not s.get("detour") and s["type"] != "fakeip"]
+        if direct:
+            resolver = next((s for s in direct if s["type"] == "local"), direct[0])
+            self.config["route"] = {**route, "default_domain_resolver": resolver["tag"]}
+
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """Add outbound using registry pattern"""
         # Not supported by sing-box
@@ -248,10 +267,11 @@ class SingBoxConfiguration(BaseSubscription):
             "server_name": tls_config.sni
             if isinstance(tls_config.sni, str)
             else (tls_config.sni[0] if tls_config.sni else None),
-            "insecure": tls_config.allowinsecure,
-            "certificate_public_key_sha256": [tls_config.pinned_peer_cert_sha256]
-            if tls_config.pinned_peer_cert_sha256
-            else None,
+            # sing-box pins public keys only. Without the key of a pinned certificate it has to check
+            # the certificate itself, so that a pin never ends in an unchecked connection.
+            "insecure": tls_config.allowinsecure
+            and bool(tls_config.pinned_public_key_sha256 or not tls_config.pinned_peer_cert_sha256),
+            "certificate_public_key_sha256": tls_config.pinned_public_key_sha256,
             "utls": {
                 "enabled": bool(fingerprint) or tls_config.tls == "reality",
                 "fingerprint": fingerprint,

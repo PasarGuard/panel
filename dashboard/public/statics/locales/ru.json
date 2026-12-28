@@ -1771,7 +1771,7 @@
     "singBoxEchQueryServerName.info": "Необязательный домен для запросов HTTPS-записей ECH в Sing-box. Это также включает ECH без статической конфигурации. Требуется Sing-box 1.13.0 или новее.",
     "echQueryServerNamePlaceholder": "ech.example.com",
     "pinnedPeerCertSha256": "SHA256 закреплённого сертификата узла",
-    "pinnedPeerCertSha256.info": "Необязательный пин публичного ключа сертификата (SHA-256) для TLS pinning.",
+    "pinnedPeerCertSha256.info": "Необязательный SHA-256 хеш сертификата сервера в hex. Приложения sing-box могут закрепить его, только если сертификат есть в конфигурации ядра; иначе они проверяют сертификат обычным способом.",
     "pinnedPeerCertSha256Placeholder": "Введите SHA-256 пин",
     "verifyPeerCertByName": "Проверка имени сертификата узла",
     "verifyPeerCertByName.info": "Необязательные имена, которые должны совпадать с сертификатом узла при проверке TLS.",

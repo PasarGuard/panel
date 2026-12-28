@@ -16,6 +16,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
+from .base import uri_host
 
 
 class StandardLinks(BaseSubscription):
@@ -74,6 +75,9 @@ class StandardLinks(BaseSubscription):
         handler = self.protocol_handlers.get(inbound.protocol)
         if not handler:
             return
+
+        if inbound.protocol != "vmess":  # its address is a JSON field, not part of a URI
+            address = uri_host(address)
 
         # Call the handler
         link = handler(remark=remark, address=address, inbound=inbound, settings=settings)
