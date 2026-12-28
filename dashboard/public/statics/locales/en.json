@@ -4085,6 +4085,7 @@
     "too_small": "{{field}} is too short",
     "too_big": "{{field}} is too long",
     "minLength": "String must contain at least 3 character(s)",
+    "shadowsocksPassword": "The password needs at least 22 characters",
     "maxLength": "String must contain at most 128 character(s)",
     "formHasErrors": "Please fix the form errors before submitting",
     "formInvalid": "Form is invalid. Please check all required fields.",

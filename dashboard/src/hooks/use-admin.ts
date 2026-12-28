@@ -1,4 +1,5 @@
 import { AdminDetails, useGetCurrentAdmin } from '@/service/api'
+import { isAuthenticationError } from '@/utils/error-utils'
 import { useLoaderData } from 'react-router'
 
 export const useAdmin = () => {
@@ -17,7 +18,7 @@ export const useAdmin = () => {
       staleTime: 5 * 60 * 1000,
       gcTime: 10 * 60 * 1000,
       refetchOnMount: !initialAdminData,
-      retry: 2,
+      retry: (failureCount, error) => failureCount < 2 && !isAuthenticationError(error),
       refetchOnReconnect: 'always',
     },
   })

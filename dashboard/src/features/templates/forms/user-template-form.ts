@@ -9,8 +9,8 @@ const MAX_ON_HOLD_EXPIRE_DURATION_SECONDS = 2_147_483_647
 const userTemplateFormObjectSchema = z.object({
   name: z.string().min(1, 'validation.required'),
   status: z.enum([UserStatusCreate.active, UserStatusCreate.on_hold]).default(UserStatusCreate.active),
-  username_prefix: z.string().optional(),
-  username_suffix: z.string().optional(),
+  username_prefix: z.string().max(20).optional(),
+  username_suffix: z.string().max(20).optional(),
   data_limit: z.number().min(0).optional(),
   hwid_limit: z.number().min(0).nullable().optional(),
   expire_duration: z.number().min(0).max(MAX_ON_HOLD_EXPIRE_DURATION_SECONDS).optional(),
