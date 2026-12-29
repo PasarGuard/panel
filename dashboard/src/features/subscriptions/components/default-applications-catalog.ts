@@ -78,6 +78,31 @@ const defaultApplicationsData: { operatingSystems: DefaultOperatingSystem[] } = 
           configLink: 'sing-box://import-remote-profile?url={url}',
           downloadLink: 'https://play.google.com/store/apps/details?id=io.nekohasekai.sfa&hl=en',
         },
+        {
+          name: 'Veil',
+          logo: 'https://raw.githubusercontent.com/The-Veil-Foundation/veil-macos/main/.github/assets/logo.png',
+          description:
+            'Open-source native VPN client for Android and Android TV powered by a Rust engine. Supports VLESS(Reality), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, and WireGuard.',
+          faDescription: 'کلاینت VPN متن‌باز و بومی برای اندروید و Android TV با موتور Rust. پشتیبانی از VLESS(Reality)، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، AnyTLS و WireGuard.',
+          ruDescription: 'Нативный open-source VPN-клиент для Android и Android TV на движке Rust. Поддерживаются VLESS(Reality), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS и WireGuard.',
+          zhDescription: '基于 Rust 核心的开源原生 Android 与 Android TV VPN 客户端，支持 VLESS(Reality)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、AnyTLS 和 WireGuard。',
+          downloadLink: 'https://github.com/The-Veil-Foundation/veil-android/releases/latest',
+        },
+      ],
+    },
+    {
+      name: 'macOS',
+      apps: [
+        {
+          name: 'Veil',
+          logo: 'https://raw.githubusercontent.com/The-Veil-Foundation/veil-macos/main/.github/assets/logo.png',
+          description: 'Open-source native SwiftUI VPN client for macOS powered by a Rust engine. Supports VLESS(Reality), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, and WireGuard.',
+          faDescription: 'کلاینت VPN متن‌باز و بومی SwiftUI برای macOS با موتور Rust. پشتیبانی از VLESS(Reality)، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، AnyTLS و WireGuard.',
+          ruDescription: 'Нативный open-source SwiftUI VPN-клиент для macOS на движке Rust. Поддерживаются VLESS(Reality), VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS и WireGuard.',
+          zhDescription: '基于 Rust 核心的开源原生 SwiftUI macOS VPN 客户端，支持 VLESS(Reality)、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、AnyTLS 和 WireGuard。',
+          configLink: 'veil://add/{url}',
+          downloadLink: 'https://github.com/The-Veil-Foundation/veil-macos/releases/latest',
+        },
       ],
     },
     {
