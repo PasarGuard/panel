@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Outlet, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { hasPermission } from '@/utils/rbac'
+import { hasPermission, isOwner } from '@/utils/rbac'
 
 interface Tab {
   id: string
@@ -58,6 +58,7 @@ export default function Settings() {
   const tabs = allTabs.filter(tab => {
     if (tab.id === 'theme') return true
     if (tab.id === 'general') return canReadGeneral
+    if (tab.id === 'telegram') return isOwner(admin)
     return canReadSettings
   })
 

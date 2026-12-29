@@ -3,7 +3,7 @@ import { LoadingSpinner } from '@/components/common/loading-spinner'
 import PageHeader from '@/components/layout/page-header'
 import { getDocsUrl } from '@/utils/docs-url'
 import { useAdmin } from '@/hooks/use-admin'
-import { hasPermission, hasScopeAll } from '@/utils/rbac'
+import { hasPermission, hasScopeAll, isOwner } from '@/utils/rbac'
 import { cn } from '@/lib/utils'
 import {
   ArrowUpDown,
@@ -165,7 +165,8 @@ function NodesTabbedFallback({ pathname }: { pathname: string }) {
 
 function SettingsTabbedFallback({ pathname, isSudo }: { pathname: string; isSudo: boolean }) {
   const { t } = useTranslation()
-  const tabs = isSudo ? SETTINGS_SUDO_TABS : SETTINGS_NON_SUDO_TABS
+  const { admin } = useAdmin()
+  const tabs = (isSudo ? SETTINGS_SUDO_TABS : SETTINGS_NON_SUDO_TABS).filter(tab => tab.id !== 'telegram' || isOwner(admin))
   const activeId = settingsActiveTabId(pathname, tabs)
   return (
     <div className="flex w-full flex-col items-start gap-0">

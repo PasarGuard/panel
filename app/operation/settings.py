@@ -5,8 +5,8 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud.settings import get_settings, modify_settings
-from app.db.models import Settings
-from app.models.settings import SETTINGS_INPUT_CONTEXT, General, SettingsSchema, Subscription
+from app.models.admin import AdminDetails
+from app.models.settings import HIDDEN_TOKEN, SETTINGS_INPUT_CONTEXT, General, SettingsSchema, Subscription
 from app.nats.message import MessageTopic
 from app.nats.router import router
 from app.notification.client import define_client
@@ -15,6 +15,16 @@ from app.telegram import startup_telegram_bot
 from app.utils.single_flight_cache import run_shielded
 
 from . import BaseOperation
+
+
+def _hide_bot_credentials(settings: SettingsSchema, viewer: AdminDetails) -> SettingsSchema:
+    """The bot tokens and the webhook secret are credentials: only the owner may read them."""
+    if viewer.is_owner:
+        return settings
+    notifications = settings.notification_settings
+    if notifications and notifications.telegram_api_token:
+        notifications = notifications.model_copy(update={"telegram_api_token": HIDDEN_TOKEN})
+    return settings.model_copy(update={"telegram": None, "notification_settings": notifications})
 
 
 class SettingsOperation(BaseOperation):
@@ -33,8 +43,8 @@ class SettingsOperation(BaseOperation):
         # Publish settings update via NATS (all workers will refresh their caches)
         await router.publish(MessageTopic.SETTING, {"action": "refresh"})
 
-    async def get_settings(self, db: AsyncSession) -> Settings:
-        return await get_settings(db)
+    async def get_settings(self, db: AsyncSession, admin: AdminDetails) -> SettingsSchema:
+        return _hide_bot_credentials(SettingsSchema.model_validate(await get_settings(db)), admin)
 
     @staticmethod
     def validate_input(modify: SettingsSchema) -> None:
@@ -46,10 +56,16 @@ class SettingsOperation(BaseOperation):
                 [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]
             ) from None
 
-    async def modify_settings(self, db: AsyncSession, modify: SettingsSchema) -> SettingsSchema:
-        self.validate_input(modify)
-        db_settings = await get_settings(db)
+    async def modify_settings(self, db: AsyncSession, modify: SettingsSchema, admin: AdminDetails) -> SettingsSchema:
+        if modify.telegram is not None and not admin.is_owner:
+            await self.raise_error(message="Only the owner can change the Telegram settings", code=403)
+
+        db_settings = await get_settings(db, for_update=True)
         old_settings = SettingsSchema.model_validate(db_settings)
+        notifications = modify.notification_settings
+        if notifications and notifications.telegram_api_token == HIDDEN_TOKEN:
+            notifications.telegram_api_token = old_settings.notification_settings.telegram_api_token
+        self.validate_input(modify)
 
         if modify.general and modify.general.custom_variables is not None:
             subscription = modify.subscription or Subscription.model_validate(db_settings.subscription)
@@ -73,10 +89,10 @@ class SettingsOperation(BaseOperation):
         await run_shielded(self._sync_settings_cache())
         asyncio.create_task(self.reset_services(old_settings, new_settings))
 
-        return new_settings
+        return _hide_bot_credentials(new_settings, admin)
 
     async def get_general_settings(self, db: AsyncSession):
-        settings = await self.get_settings(db)
+        settings = await get_settings(db)
         general = General.model_validate(settings.general)
         subscription = Subscription.model_validate(settings.subscription)
         return general.model_copy(update={"custom_variables": subscription.custom_variables})
