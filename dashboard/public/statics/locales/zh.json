@@ -1126,6 +1126,7 @@
         "revoke_sub": "撤销订阅",
         "set_owner": "设置所有者",
         "activate_next_plan": "激活下一计划",
+        "read_node_usage": "查看各节点用量",
         "reconnect": "重新连接",
         "update_core": "更新核心",
         "stats": "查看统计",
@@ -1136,7 +1137,8 @@
         "reset_usage": "重置用户用量",
         "revoke_sub": "撤销订阅",
         "set_owner": "设置用户所有者",
-        "activate_next_plan": "激活下一计划"
+        "activate_next_plan": "激活下一计划",
+        "read_node_usage": "查看各节点用量"
       },
       "admins": {
         "reset_usage": "重置管理员用量",

@@ -23,6 +23,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     actions: [
       { resource: 'users', action: 'read', scoped: true },
       { resource: 'users', action: 'read_simple', scoped: true },
+      { resource: 'users', action: 'read_node_usage', scoped: true },
       { resource: 'users', action: 'create' },
       { resource: 'users', action: 'update', scoped: true },
       { resource: 'users', action: 'delete', scoped: true },

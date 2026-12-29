@@ -9,7 +9,7 @@ const getActionPermission = (admin: AdminDetails | null | undefined, resource: s
 
 const isScopeNone = (value: PermissionValue) => typeof value === 'object' && value !== null && Number(value.scope) === 0
 const isScopeAllValue = (value: PermissionValue) => typeof value === 'object' && value !== null && Number(value.scope) === 2
-const READ_ACTIONS = new Set(['read', 'read_simple', 'read_general', 'logs', 'stats'])
+const READ_ACTIONS = new Set(['read', 'read_simple', 'read_general', 'read_node_usage', 'logs', 'stats'])
 
 export const isOwner = (admin: AdminDetails | null | undefined) => admin?.role?.is_owner === true
 export const isLimited = (admin: AdminDetails | null | undefined) => admin?.status === 'limited' || admin?.is_limited === true
@@ -31,6 +31,21 @@ export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: st
   if (!hasPermission(admin, resource, action)) return false
   const value = getActionPermission(admin, resource, action)
   return value === true || isScopeAllValue(value)
+}
+
+/**
+ * Whether the per-user Usage dialog may show the node selector and stacked
+ * per-node chart for a user owned by `ownerUsername`. Mirrors the backend:
+ * owner and nodes.stats keep their existing breakdown, while the dedicated
+ * users.read_node_usage grant follows its Own/All scope. It never grants the
+ * global Statistics page, which stays gated on nodes.stats alone.
+ */
+export const canReadUserNodeUsage = (admin: AdminDetails | null | undefined, ownerUsername?: string | null) => {
+  if (isOwner(admin)) return true
+  if (hasPermission(admin, 'nodes', 'stats')) return true
+  if (!hasPermission(admin, 'users', 'read_node_usage')) return false
+  if (hasScopeAll(admin, 'users', 'read_node_usage')) return true
+  return ownerUsername != null && ownerUsername === admin?.username
 }
 
 /**

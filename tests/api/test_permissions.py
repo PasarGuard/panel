@@ -5,6 +5,7 @@ import pytest
 from app.models.admin import AdminDetails
 from app.operation.permissions import (
     PermissionDenied,
+    can_read_user_node_usage,
     enforce_permission,
     enforce_scope,
     get_effective_limits,
@@ -134,3 +135,34 @@ def test_no_role_returns_empty():
     admin = AdminDetails(username="x", role=None)
     limits = get_effective_limits(admin)
     assert limits.max_users is None  # RoleLimits with all None fields
+
+
+# --- can_read_user_node_usage (issue #1354) ---
+
+
+def test_node_usage_owner_and_node_stats_keep_breakdown():
+    assert can_read_user_node_usage(_make_admin(is_owner=True), target_admin_id=99)
+    admin = _make_admin(permissions={"nodes": {"stats": True}})
+    assert can_read_user_node_usage(admin, target_admin_id=99)
+
+
+def test_node_usage_own_scope_only_covers_own_users():
+    admin = _make_admin(
+        permissions={"users": {"read": SCOPE_OWN, "read_node_usage": SCOPE_OWN}},
+        admin_id=10,
+    )
+    assert can_read_user_node_usage(admin, target_admin_id=10)
+    assert not can_read_user_node_usage(admin, target_admin_id=99)
+    assert not can_read_user_node_usage(admin, target_admin_id=None)
+
+
+def test_node_usage_all_scope_and_true_cover_any_user():
+    for grant in (SCOPE_ALL, True):
+        admin = _make_admin(permissions={"users": {"read_node_usage": grant}}, admin_id=10)
+        assert can_read_user_node_usage(admin, target_admin_id=99)
+
+
+def test_node_usage_missing_or_none_grant_is_aggregate_only():
+    for permissions in ({}, {"users": {"read": SCOPE_OWN}}, {"users": {"read_node_usage": SCOPE_NONE}}):
+        admin = _make_admin(permissions=permissions, admin_id=10)
+        assert not can_read_user_node_usage(admin, target_admin_id=10)

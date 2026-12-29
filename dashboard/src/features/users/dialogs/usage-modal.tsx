@@ -22,7 +22,7 @@ import { useChartViewType } from '@/hooks/use-chart-view-type'
 import { useChartPeriodLimit } from '@/hooks/use-chart-period-limit'
 import { useTheme } from '@/app/providers/theme-provider'
 import NodeStatsModal from '@/features/nodes/dialogs/node-stats-modal'
-import { hasScopeAll } from '@/utils/rbac'
+import { canReadUserNodeUsage } from '@/utils/rbac'
 import { getChartSeriesColor } from '@/utils/chart-colors'
 import {
   CHART_PERIOD_OVERRIDE_AUTO,
@@ -43,6 +43,7 @@ interface UsageModalProps {
   open: boolean
   onClose: () => void
   userId: number
+  ownerUsername?: string | null
 }
 
 type NodePieChartDataPoint = {
@@ -221,7 +222,7 @@ function NodePieTooltip({ active, payload }: TooltipProps<number, string>) {
   )
 }
 
-const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
+const UsageModal = ({ open, onClose, userId, ownerUsername }: UsageModalProps) => {
   // Memoize now only once per modal open
   const [rangeNow, setRangeNow] = useState(() => Date.now())
   useEffect(() => {
@@ -246,30 +247,23 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
 
   // Get current admin to check permissions
   const { data: currentAdmin } = useGetCurrentAdmin()
-  const canReadAllUserUsage = hasScopeAll(currentAdmin, 'users', 'read')
-  const allNodesSelected = selectedNodeId === undefined && canReadAllUserUsage
+  const canReadNodeUsage = canReadUserNodeUsage(currentAdmin, ownerUsername)
   const dir = useDirDetection()
   const { resolvedTheme } = useTheme()
 
-  // Reset node selection for non-sudo admins
+  // Reset node selection when this admin may not see the per-node breakdown
   useEffect(() => {
-    if (!canReadAllUserUsage) {
-      setSelectedNodeId(undefined) // Non-sudo admins see all nodes (master server data)
+    if (!canReadNodeUsage) {
+      setSelectedNodeId(undefined)
     }
-  }, [canReadAllUserUsage])
+  }, [canReadNodeUsage])
 
-  useEffect(() => {
-    if (!allNodesSelected && chartView !== 'bar') {
-      setChartView('bar')
-    }
-  }, [allNodesSelected, chartView])
-
-  // Fetch nodes list - only for sudo admins
+  // Fetch the lightweight node labels only when the breakdown may be shown
   const { data: nodesResponse, isLoading: isLoadingNodes } = useGetNodesSimple(
     { all: true },
     {
       query: {
-        enabled: open && canReadAllUserUsage,
+        enabled: open && canReadNodeUsage,
       },
     },
   )
@@ -313,15 +307,26 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
       params.node_id = selectedNodeId
     }
 
-    if (selectedNodeId === undefined && canReadAllUserUsage) {
+    if (selectedNodeId === undefined && canReadNodeUsage) {
       params.group_by_node = true
     }
 
     return params
-  }, [backendPeriod, queryRange.startDate, queryRange.endDate, selectedNodeId, canReadAllUserUsage])
+  }, [backendPeriod, queryRange.startDate, queryRange.endDate, selectedNodeId, canReadNodeUsage])
 
   // Only fetch when modal is open
   const { data, dataUpdatedAt, isLoading } = useGetUserUsageById(userId, userUsageParams, { query: { enabled: open && !!userId } })
+
+  // The backend returns only the '-1' aggregate when no breakdown is allowed
+  // or recorded. Never split that total across nodes: show it as one series.
+  const hasNodeBreakdown = isStatsRecord(data?.stats) && Object.keys(data.stats).some(key => key !== '-1')
+  const allNodesSelected = selectedNodeId === undefined && canReadNodeUsage && hasNodeBreakdown
+
+  useEffect(() => {
+    if (!allNodesSelected && chartView !== 'bar') {
+      setChartView('bar')
+    }
+  }, [allNodesSelected, chartView])
 
   const labelRangeHint = useMemo(
     () => ({
@@ -336,8 +341,8 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
     const statsPayload = data?.stats as UserUsageStatsPayload | undefined
     if (!statsPayload) return []
 
-    // If all nodes selected for all-scope readers, handle like AllNodesStackedBarChart.
-    if (selectedNodeId === undefined && canReadAllUserUsage) {
+    // If all nodes selected for node-usage readers, handle like AllNodesStackedBarChart.
+    if (selectedNodeId === undefined && canReadNodeUsage) {
       let statsByNode: UserUsageStatsListStats = {}
       if (isStatsRecord(statsPayload)) {
         // This is the expected format when no node_id is provided
@@ -360,30 +365,13 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
       const hasIndividualNodeData = Object.keys(statsByNode).some(key => key !== '-1')
 
       if (!hasIndividualNodeData && statsByNode['-1']) {
-        // API returned aggregated data for all nodes combined
-        const aggregatedStats = statsByNode['-1']
-
-        if (aggregatedStats.length > 0) {
-          const nodeCount = Math.max(nodeList.length, 1)
-          const data = aggregatedStats.map((point): UsageChartDataPoint => {
-            const usageInGB = point.total_traffic / (1024 * 1024 * 1024)
-            // Create entry with all nodes having the same usage (aggregated)
-            const entry: UsageChartDataPoint = {
-              time: formatPeriodLabelForPeriod(point.period_start, backendPeriod, i18n.language, labelRangeHint),
-              _period_start: point.period_start,
-            }
-            nodeList.forEach(node => {
-              // Distribute usage equally among nodes
-              const nodeUsage = usageInGB / nodeCount
-              entry[node.name] = nodeUsage
-            })
-            return entry
-          })
-
-          return data
-        } else {
-          return []
-        }
+        // Aggregate-only response: keep the real total as a single series
+        // instead of inventing a per-node split.
+        return statsByNode['-1'].map((point): UsageChartDataPoint => ({
+          time: formatPeriodLabelForPeriod(point.period_start, backendPeriod, i18n.language, labelRangeHint),
+          usage: point.total_traffic / (1024 * 1024 * 1024),
+          _period_start: point.period_start,
+        }))
       } else {
         // Handle individual node data
         // Build a set of all period_start values
@@ -455,14 +443,14 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
         }
       })
     }
-  }, [data, backendPeriod, selectedNodeId, nodeList, i18n.language, canReadAllUserUsage, labelRangeHint])
+  }, [data, backendPeriod, selectedNodeId, nodeList, i18n.language, canReadNodeUsage, labelRangeHint])
 
   // Calculate total usage during period
   const totalUsageDuringPeriod = useMemo(() => {
     if (!processedChartData || processedChartData.length === 0) return 0
 
     const getTotalUsage = (dataPoint: UsageChartDataPoint) => {
-      if (selectedNodeId === undefined && canReadAllUserUsage) {
+      if (allNodesSelected) {
         // All nodes selected - sum all node usages
         return Object.keys(dataPoint)
           .filter(key => !key.startsWith('_') && key !== 'time' && key !== 'usage' && Number(dataPoint[key] || 0) > 0)
@@ -474,11 +462,11 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
     }
 
     return processedChartData.reduce((sum, dataPoint) => sum + getTotalUsage(dataPoint), 0)
-  }, [processedChartData, selectedNodeId, canReadAllUserUsage])
+  }, [processedChartData, allNodesSelected])
 
   const trend = useMemo(() => {
     const getTotalUsage = (dataPoint: UsageChartDataPoint) => {
-      if (selectedNodeId === undefined && canReadAllUserUsage) {
+      if (allNodesSelected) {
         // All nodes selected - sum all node usages
         return Object.keys(dataPoint)
           .filter(key => !key.startsWith('_') && key !== 'time' && key !== 'usage' && Number(dataPoint[key] || 0) > 0)
@@ -495,7 +483,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
       queryRange,
       dataUpdatedAt,
     )
-  }, [processedChartData, selectedNodeId, canReadAllUserUsage, backendPeriod, queryRange, dataUpdatedAt])
+  }, [processedChartData, allNodesSelected, backendPeriod, queryRange, dataUpdatedAt])
 
   const seriesCount = allNodesSelected ? Math.max(nodeList.length, 1) : 1
   const xAxisInterval = useMemo(
@@ -660,7 +648,7 @@ const UsageModal = ({ open, onClose, userId }: UsageModalProps) => {
                   )}
                 </div>
               </div>
-              {canReadAllUserUsage && (
+              {canReadNodeUsage && (
                 <div className="flex w-full items-center justify-center gap-2">
                   <Select value={selectedNodeId?.toString() || 'all'} onValueChange={value => setSelectedNodeId(value === 'all' ? undefined : Number(value))} disabled={isLoadingNodes}>
                     <SelectTrigger className="w-full sm:w-[180px]">
