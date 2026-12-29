@@ -896,7 +896,7 @@
     "deleteAdmin": "Remove Admin",
     "parent": "Belongs to",
     "noParent": "No admin",
-    "parentHint": "That admin can see and manage this one if its role has the \"own\" scope on admins.",
+    "parentHint": "That admin can see and manage this one if its role has the \"own\" scope on admins. Disabling that admin does not disable this one.",
     "deleteUsers": {
       "question": "This admin owns {{count}} users. What should happen to them?",
       "bulkQuestion": "The selected admins own {{count}} users. What should happen to them?",
@@ -907,7 +907,8 @@
       "delete": "Delete users",
       "deleteDescription": "Users and their data are deleted permanently.",
       "deleteConfirm": "I understand that {{count}} users will be deleted permanently.",
-      "keepDescription": "{{count}} users will stay without an owner."
+      "keepDescription": "{{count}} users will stay without an owner.",
+      "notAllowed": "There are still {{count}} users here, and your role cannot move or delete them."
     },
     "username": "Username",
     "password": "Password",
@@ -1119,6 +1120,7 @@
     "allowedRoles": "Assignable roles",
     "allowedRolesDescription": "Restrict roles this role can give to other admins. Leave empty to allow every role with no more privileges than its own.",
     "noRoles": "No roles available",
+    "maxAdminsHint": "Each of these admins has its own user and traffic limits; they do not count for this admin.",
     "names": {
       "administrator": "Administrator",
       "operator": "Operator"

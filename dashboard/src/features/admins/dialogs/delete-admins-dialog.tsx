@@ -5,7 +5,7 @@ import { useAdmin } from '@/hooks/use-admin'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { AdminUsersAction, type AdminDetails } from '@/service/api'
 import { translateHtml } from '@/utils/html-translation'
-import { canManageAdmin } from '@/utils/rbac'
+import { canManageAdmin, hasScopeAll } from '@/utils/rbac'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +30,11 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
   const { t } = useTranslation()
   const dir = useDirDetection()
   const { admin: currentAdmin } = useAdmin()
-  const usersDecision = useUsersDecision(admins.every(admin => canManageAdmin(currentAdmin, 'delete_users', admin)))
+  const areOwnAdmins = admins.every(admin => currentAdmin?.id != null && admin.parent_id === currentAdmin.id)
+  const usersDecision = useUsersDecision(
+    admins.every(admin => canManageAdmin(currentAdmin, 'delete_users', admin)),
+    areOwnAdmins,
+  )
   const { availableActions, decision, isComplete, reset } = usersDecision
 
   const isBulk = admins.length > 1
@@ -44,7 +48,9 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
   const hasUsers = usersCount > 0
   // Without the permission to move or delete the users, they can only stay without an owner.
   const keepsUsers = availableActions.length === 0
-  const canConfirm = !isPending && (!hasUsers || keepsUsers || isComplete)
+  // With scope "own" the server does not let users stay without an owner.
+  const canKeepUsers = hasScopeAll(currentAdmin, 'admins', 'delete')
+  const canConfirm = !isPending && (!hasUsers || (keepsUsers ? canKeepUsers : isComplete))
 
   const handleConfirm = () => {
     if (!canConfirm) return
@@ -80,7 +86,9 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
 
         {hasUsers && keepsUsers && (
           <p className="text-muted-foreground text-sm">
-            {t('admins.deleteUsers.keepDescription', { count: usersCount, defaultValue: '{{count}} users will stay without an owner.' })}
+            {canKeepUsers
+              ? t('admins.deleteUsers.keepDescription', { count: usersCount, defaultValue: '{{count}} users will stay without an owner.' })
+              : t('admins.deleteUsers.notAllowed', { count: usersCount, defaultValue: 'There are still {{count}} users here, and your role cannot move or delete them.' })}
           </p>
         )}
         {hasUsers && !keepsUsers && (

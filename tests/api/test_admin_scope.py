@@ -7,9 +7,9 @@ from fastapi import status
 from sqlalchemy import select, update
 
 from app.db.crud.admin import upgrade_admin_to_owner
-from app.db.models import Admin
+from app.db.models import Admin, User
 from tests.api import TestSession, client
-from tests.api.helpers import auth_headers, create_admin, strong_password, unique_name
+from tests.api.helpers import auth_headers, create_admin, create_user, strong_password, unique_name
 
 OWN = {"scope": 1}
 ALL = {"scope": 2}
@@ -85,6 +85,26 @@ def _parent_id(admin_id: int) -> int | None:
     async def run():
         async with TestSession() as session:
             return (await session.execute(select(Admin.parent_id).where(Admin.id == admin_id))).scalar_one()
+
+    return asyncio.run(run())
+
+
+def _give_users(access_token: str, admin_id: int, count: int = 1) -> list[int]:
+    user_ids = [create_user(access_token)["id"] for _ in range(count)]
+
+    async def run():
+        async with TestSession() as session:
+            await session.execute(update(User).where(User.id.in_(user_ids)).values(admin_id=admin_id))
+            await session.commit()
+
+    asyncio.run(run())
+    return user_ids
+
+
+def _user_owners(user_ids: list[int]) -> set[int | None]:
+    async def run():
+        async with TestSession() as session:
+            return set((await session.execute(select(User.admin_id).where(User.id.in_(user_ids)))).scalars())
 
     return asyncio.run(run())
 
@@ -279,6 +299,94 @@ def test_deleting_the_users_with_the_admin_needs_delete_users(access_token, sell
     assert client.delete(url, headers=headers).status_code == status.HTTP_204_NO_CONTENT
 
 
+@pytest.mark.parametrize("bulk", [False, True])
+def test_scope_own_cannot_leave_users_without_an_owner(access_token, seller_role, family, bulk):
+    child = family["child"]
+    user_ids = _give_users(access_token, child["id"])
+
+    if bulk:
+        response = client.post("/api/admins/bulk/delete", headers=family["headers"], json={"ids": [child["id"]]})
+    else:
+        response = client.delete(f"/api/admin/by-id/{child['id']}", headers=family["headers"])
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert _user_owners(user_ids) == {child["id"]}
+    # The owner still decides.
+    url = f"/api/admin/by-id/{child['id']}"
+    assert client.delete(url, headers=auth_headers(access_token)).status_code == status.HTTP_204_NO_CONTENT
+    assert _user_owners(user_ids) == {None}
+
+
+def _user_moving_reseller(access_token: str, **role_kwargs) -> tuple[dict, dict[str, str]]:
+    users = {**SELLER_PERMISSIONS["users"], "set_owner": OWN, "update": OWN}
+    role = _create_role(access_token, {"users": users, "admins": OWN_ADMINS}, **role_kwargs)
+    reseller = create_admin(access_token, role_id=role["id"])
+    return reseller, _login(reseller)
+
+
+@pytest.mark.parametrize("to_itself", [True, False])
+def test_scope_own_moves_users_among_its_own_admins(access_token, seller_role, to_itself):
+    reseller, headers = _user_moving_reseller(access_token)
+    child, sibling = (_created(_post_admin(headers, seller_role["id"])) for _ in range(2))
+    user_ids = _give_users(access_token, child["id"], count=2)
+    target_id = reseller["id"] if to_itself else sibling["id"]
+
+    response = client.delete(
+        f"/api/admin/by-id/{child['id']}",
+        headers=headers,
+        params={"users_action": "transfer", "transfer_to": target_id, "disable_users": True},
+    )
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.text
+    assert _user_owners(user_ids) == {target_id}
+
+
+def test_scope_own_cannot_move_users_to_or_from_other_admins(access_token, seller_role):
+    _, headers = _user_moving_reseller(access_token)
+    child = _created(_post_admin(headers, seller_role["id"]))
+    stranger = create_admin(access_token, role_id=seller_role["id"])
+    user_ids = _give_users(access_token, child["id"])
+
+    response = client.delete(
+        f"/api/admin/by-id/{child['id']}",
+        headers=headers,
+        params={"users_action": "transfer", "transfer_to": stranger["id"]},
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert _user_owners(user_ids) == {child["id"]}
+
+    # All admins may be deleted here, but the users of a stranger are still not its own.
+    users = {**SELLER_PERMISSIONS["users"], "set_owner": OWN}
+    role = _create_role(access_token, {"users": users, "admins": {"delete": ALL}})
+    remover = create_admin(access_token, role_id=role["id"])
+    response = client.delete(
+        f"/api/admin/by-id/{child['id']}",
+        headers=_login(remover),
+        params={"users_action": "transfer", "transfer_to": remover["id"]},
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert _user_owners(user_ids) == {child["id"]}
+
+
+def test_scope_own_moves_users_only_within_max_users(access_token):
+    role = _create_role(access_token, SELLER_PERMISSIONS, limits={"max_users": 2})
+    reseller, headers = _user_moving_reseller(access_token, limits={"max_users": 2})
+    child = _created(_post_admin(headers, role["id"]))
+    user_ids = _give_users(access_token, child["id"], count=2)
+    own_user_ids = _give_users(access_token, reseller["id"])
+    url = f"/api/admin/by-id/{child['id']}"
+    params = {"users_action": "transfer", "transfer_to": reseller["id"]}
+
+    response = client.delete(url, headers=headers, params=params)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert "user limit (2)" in response.json()["detail"]
+    assert _user_owners(user_ids) == {child["id"]}
+
+    client.delete(f"/api/user/by-id/{own_user_ids[0]}", headers=auth_headers(access_token))
+    assert client.delete(url, headers=headers, params=params).status_code == status.HTTP_204_NO_CONTENT
+    assert _user_owners(user_ids) == {reseller["id"]}
+
+
 def test_only_the_owner_sets_the_parent(access_token, family, seller_role):
     child, stranger, reseller = family["child"], family["stranger"], family["reseller"]
 
@@ -455,6 +563,22 @@ def test_simple_role_list_shows_only_assignable_roles(access_token, seller_role)
     listed = client.get("/api/admin-roles/simple", headers=headers).json()
     assert [item["id"] for item in listed["roles"]] == [seller_role["id"]]
     assert listed["total"] == 1
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ({"admins": {"create": True}}, status.HTTP_200_OK),
+        ({"admins": {"update": OWN}}, status.HTTP_200_OK),
+        ({"admins": {"read": OWN}}, status.HTTP_403_FORBIDDEN),
+    ],
+)
+def test_simple_role_list_is_open_to_admins_that_assign_roles(access_token, permissions, expected):
+    role = _create_role(access_token, permissions)
+    headers = _login(create_admin(access_token, role_id=role["id"]))
+
+    assert client.get("/api/admin-roles/simple", headers=headers).status_code == expected
+    assert client.get("/api/admin-roles", headers=headers).status_code == status.HTTP_403_FORBIDDEN
 
 
 def test_deleting_a_role_drops_it_from_allowlists(access_token):

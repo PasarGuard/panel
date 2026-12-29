@@ -25,7 +25,13 @@ from app.db.crud.admin import (
 )
 from app.db.crud.admin_role import get_role
 from app.db.crud.bulk import activate_all_disabled_users, disable_all_active_users
-from app.db.crud.user import get_admin_users_for_node_sync, get_users, lock_admin_quota_row, remove_users
+from app.db.crud.user import (
+    get_admin_users_for_node_sync,
+    get_users,
+    get_users_count_by_admin,
+    lock_admin_quota_row,
+    remove_users,
+)
 from app.db.models import Admin, AdminRole, AdminStatus
 from app.models.admin import (
     AdminCreate,
@@ -388,11 +394,44 @@ class AdminOperation(BaseOperation):
             await self._ensure_target_access(db_admin, current_admin, "delete")
         await self._remove_admins(db, [db_admin.id], options or AdminRemovalOptions(), current_admin)
 
-    async def _ensure_can_move_users(self, current_admin: AdminDetails, *, disable: bool) -> None:
-        """The users belong to someone else, so moving and disabling them needs those permissions on all users."""
+    async def _ensure_can_move_users(
+        self, db: AsyncSession, db_admins: list[Admin], target: Admin, current_admin: AdminDetails, *, disable: bool
+    ) -> None:
+        """The users belong to someone else, so moving and disabling them needs those permissions on all users.
+
+        With scope OWN they may only move between the admin itself and its own admins, within max_users.
+        """
+        among_own = all(current_admin.id in (db_admin.id, db_admin.parent_id) for db_admin in (*db_admins, target))
         for action in ("set_owner", "update") if disable else ("set_owner",):
-            if not is_scope_all(current_admin, "users", action):
-                await self.raise_error(message=f"Permission denied: users.{action} (scope: all)", code=403)
+            if is_scope_all(current_admin, "users", action):
+                continue
+            if not among_own or get_scope_admin_id(current_admin, "users", action) is None:
+                await self.raise_error(message=f"Permission denied: users.{action} (scope: all)", code=403, db=db)
+
+        if is_scope_all(current_admin, "users", "set_owner"):
+            return
+        max_users = get_effective_limits(build_admin_details(target)).max_users
+        if max_users is None:
+            return
+        users_count = await get_users_count_by_admin(db, target.id)
+        for db_admin in db_admins:
+            users_count += await get_users_count_by_admin(db, db_admin.id)
+        if users_count > max_users:
+            await self.raise_error(
+                message=f'Admin "{target.username}" would exceed its user limit ({max_users})', code=400, db=db
+            )
+
+    async def _ensure_no_users_left(
+        self, db: AsyncSession, db_admins: list[Admin], current_admin: AdminDetails
+    ) -> None:
+        """Users without an owner count for nobody's limits, so with scope OWN an admin cannot leave them behind."""
+        if get_scope_admin_id(current_admin, "admins", "delete") is None:
+            return
+        for db_admin in db_admins:
+            if await get_users_count_by_admin(db, db_admin.id):
+                await self.raise_error(
+                    message=f'Move or delete the users of admin "{db_admin.username}" first.', code=400, db=db
+                )
 
     async def _remove_admins(
         self,
@@ -405,11 +444,8 @@ class AdminOperation(BaseOperation):
         if not admin_ids:
             return 0
         moves_users = options.users_action == AdminUsersAction.transfer
-        if moves_users:
-            if options.transfer_to in admin_ids:
-                await self.raise_error(message="Users cannot be moved to an admin that is being deleted", code=400)
-            if current_admin is not None:
-                await self._ensure_can_move_users(current_admin, disable=options.disable_users)
+        if moves_users and options.transfer_to in admin_ids:
+            await self.raise_error(message="Users cannot be moved to an admin that is being deleted", code=400)
 
         locked = await lock_admins(db, [*admin_ids, options.transfer_to] if moves_users else admin_ids)
         # Checked on the locked rows: an admin may have been deleted or have got another role a moment ago.
@@ -426,6 +462,8 @@ class AdminOperation(BaseOperation):
                 await self._ensure_manageable_target(db, db_admin, current_admin)
                 if options.users_action == AdminUsersAction.delete:
                     await self._ensure_extra_action(db_admin, current_admin, "delete_users", db=db)
+            if options.users_action == AdminUsersAction.keep:
+                await self._ensure_no_users_left(db, db_admins, current_admin)
 
         usernames = [db_admin.username for db_admin in db_admins]
         by_note = f' by admin "{current_admin.username}"' if current_admin else ""
@@ -437,6 +475,7 @@ class AdminOperation(BaseOperation):
                 await self.raise_error(message="The admin that receives the users was not found", code=404, db=db)
             if current_admin is not None:
                 await self._ensure_owner_target_access(target, current_admin)
+                await self._ensure_can_move_users(db, db_admins, target, current_admin, disable=options.disable_users)
             # Which users the nodes serve now decides who must be added or removed after the move.
             blocked = {admin_id: await admin_users_sync_blocked(db_admin) for admin_id, db_admin in locked.items()}
             users_note = f'moved to admin "{target.username}"' + (" and disabled" if options.disable_users else "")

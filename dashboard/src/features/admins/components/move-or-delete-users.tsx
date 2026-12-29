@@ -18,17 +18,21 @@ interface UsersDecision {
   deleteConfirmed: boolean
 }
 
-/** What happens to users that lose their admin or have none. `canDelete` is up to the page: it depends on what is deleted there. */
-export function useUsersDecision(canDelete = true) {
+/**
+ * What happens to users that lose their admin or have none. `canDelete` is up to the page: it depends on what is deleted there.
+ * `areOwn` says that the users belong to the current admin or its own admins, so the "own" scope is enough to move them.
+ */
+export function useUsersDecision(canDelete = true, areOwn = false) {
   const { admin: currentAdmin } = useAdmin()
   // The server enforces the same rules; options the current admin cannot use are not offered.
+  const canChangeUsers = areOwn ? hasPermission : hasScopeAll
   const availableActions = useMemo(() => {
     const actions: UsersAction[] = []
     // The picker lists the admins, which needs its own permission.
-    if (hasScopeAll(currentAdmin, 'users', 'set_owner') && hasPermission(currentAdmin, 'admins', 'read_simple')) actions.push('move')
+    if (canChangeUsers(currentAdmin, 'users', 'set_owner') && hasPermission(currentAdmin, 'admins', 'read_simple')) actions.push('move')
     if (canDelete) actions.push('delete')
     return actions
-  }, [currentAdmin, canDelete])
+  }, [currentAdmin, canDelete, canChangeUsers])
 
   const initial = useMemo<UsersDecision>(() => ({ action: availableActions[0], target: null, disableUsers: false, deleteConfirmed: false }), [availableActions])
   const [changes, setChanges] = useState<Partial<UsersDecision>>({})
@@ -38,7 +42,7 @@ export function useUsersDecision(canDelete = true) {
   const reset = useCallback(() => setChanges({}), [])
   const isComplete = decision.action === 'move' ? decision.target !== null : decision.action === 'delete' && decision.deleteConfirmed
 
-  return { availableActions, decision, update, reset, isComplete, canDisable: hasScopeAll(currentAdmin, 'users', 'update') }
+  return { availableActions, decision, update, reset, isComplete, canDisable: canChangeUsers(currentAdmin, 'users', 'update') }
 }
 
 interface MoveOrDeleteUsersProps {

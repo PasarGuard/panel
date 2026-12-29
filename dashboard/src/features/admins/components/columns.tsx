@@ -25,6 +25,8 @@ interface ColumnSetupProps {
   handleSort: (column: string) => void
   filters: { sort?: string }
   currentAdminUsername?: string
+  /** Usernames of the admins that other admins on this page belong to, by ID. */
+  parentNames: Map<number, string>
   getRowActions: (admin: AdminDetails) => AdminRowActions
 }
 
@@ -68,13 +70,7 @@ const getAdminStatus = (admin: AdminDetails) => admin.status || (admin.is_disabl
 const isAdminDisabled = (admin: AdminDetails) => getAdminStatus(admin) === 'disabled'
 const getAdminRoleIcon = (owner: boolean) => (owner ? UserRoundKey : UserRound)
 
-export const setupColumns = ({
-  t,
-  handleSort,
-  filters,
-  currentAdminUsername,
-  getRowActions,
-}: ColumnSetupProps): ColumnDef<AdminDetails>[] => [
+export const setupColumns = ({ t, handleSort, filters, currentAdminUsername, parentNames, getRowActions }: ColumnSetupProps): ColumnDef<AdminDetails>[] => [
   {
     id: 'select',
     header: ({ table }: { table: Table<AdminDetails> }) => (
@@ -116,6 +112,7 @@ export const setupColumns = ({
     header: () => createSortButton('username', 'username', t, handleSort, filters),
     cell: ({ row }) => {
       const RoleIcon = getAdminRoleIcon(isOwner(row.original))
+      const parentName = row.original.parent_id != null ? parentNames.get(row.original.parent_id) : undefined
 
       return (
         <div className="overflow-hidden pl-0 font-medium text-ellipsis whitespace-nowrap md:pl-1">
@@ -127,6 +124,11 @@ export const setupColumns = ({
               <div className="flex items-center gap-x-1.5 overflow-hidden">
                 <span className="overflow-hidden text-sm font-medium text-ellipsis whitespace-nowrap">{row.getValue('username')}</span>
               </div>
+              {parentName && (
+                <span className="text-muted-foreground overflow-hidden text-xs font-normal text-ellipsis">
+                  {t('admins.parent')}: <bdi>{parentName}</bdi>
+                </span>
+              )}
             </div>
           </div>
         </div>

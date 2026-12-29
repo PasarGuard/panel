@@ -16,7 +16,7 @@ from app.operation import OperatorType
 from app.operation.admin_role import AdminRoleOperation
 from app.utils import responses
 
-from .authentication import require_owner, require_permission
+from .authentication import require_any_permission, require_owner, require_permission
 from .dependencies import get_admin_role_list_query
 
 router = APIRouter(
@@ -40,7 +40,10 @@ async def get_roles(
 @router.get("s/simple", response_model=AdminRolesSimpleResponse)
 async def get_roles_simple(
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admin_roles", "read_simple")),
+    # Creating or editing an admin starts with choosing its role.
+    admin: AdminDetails = Depends(
+        require_any_permission(("admin_roles", "read_simple"), ("admins", "create"), ("admins", "update"))
+    ),
 ):
     """List the roles the admin may give to others as lightweight id/name/is_owner tuples."""
     return await role_operator.get_roles_simple(db, admin)

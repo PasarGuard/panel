@@ -10,6 +10,7 @@ import {
   useBulkRemoveAllUsers,
   useBulkResetAdminsUsage,
   useGetAdmins,
+  useGetAdminsSimple,
   useDisableAllActiveUsersById,
   useRemoveAllUsersById,
 } from '@/service/api'
@@ -28,7 +29,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Power, PowerOff, RefreshCw, Trash2, UserCheck, UserMinus, UserX } from 'lucide-react'
-import { canManageAdmin, hasPermission } from '@/utils/rbac'
+import { canManageAdmin, hasPermission, isOwner } from '@/utils/rbac'
 import { translateHtml } from '@/utils/html-translation'
 import { DeleteAdminsDialog, type AdminRemovalChoice } from '@/features/admins/dialogs/delete-admins-dialog'
 
@@ -227,6 +228,10 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
   })
 
   const adminsData = adminsResponse?.admins || []
+  // Admins of the current admin are the normal case, so only another parent is worth showing.
+  const parentIds = [...new Set(adminsData.map(admin => admin.parent_id).filter((id): id is number => id != null && id !== currentAdmin?.id))]
+  const parentsQuery = useGetAdminsSimple({ ids: parentIds, all: true }, { query: { enabled: parentIds.length > 0 && hasPermission(currentAdmin, 'admins', 'read_simple') } })
+  const parentNames = new Map(parentIds.length > 0 ? parentsQuery.data?.admins.map(admin => [admin.id, admin.username] as const) : [])
   const selectedAdmins = adminsData.filter(admin => selectedAdminUsernames.includes(admin.username))
   const selectedEnableEligibleAdmins = selectedAdmins.filter(admin => getAdminStatus(admin) === 'disabled')
   const selectedDisableEligibleAdmins = selectedAdmins.filter(admin => getAdminStatus(admin) !== 'disabled')
@@ -822,11 +827,13 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
 
   const getRowActions = (admin: AdminDetails): AdminRowActions => {
     const canSetUsersStatus = canManageAdmin(currentAdmin, 'set_users_status', admin)
+    // Only the owner may reset its own usage, and nobody disables their own account.
+    const isSelf = admin.id === currentAdmin?.id
     return {
       onEdit: canManageAdmin(currentAdmin, 'update', admin) ? onEdit : undefined,
       onDelete: canManageAdmin(currentAdmin, 'delete', admin) ? handleDeleteClick : undefined,
-      onToggleStatus: canManageAdmin(currentAdmin, 'set_status', admin) ? handleStatusToggleClick : undefined,
-      onResetUsage: canManageAdmin(currentAdmin, 'reset_usage', admin) ? handleResetUsersUsageClick : undefined,
+      onToggleStatus: !isSelf && canManageAdmin(currentAdmin, 'set_status', admin) ? handleStatusToggleClick : undefined,
+      onResetUsage: (!isSelf || isOwner(currentAdmin)) && canManageAdmin(currentAdmin, 'reset_usage', admin) ? handleResetUsersUsageClick : undefined,
       onDisableAllActiveUsers: canSetUsersStatus ? handleDisableAllActiveUsersClick : undefined,
       onActivateAllDisabledUsers: canSetUsersStatus ? handleActivateAllDisabledUsersClick : undefined,
       onRemoveAllUsers: canManageAdmin(currentAdmin, 'delete_users', admin) ? handleRemoveAllUsersClick : undefined,
@@ -838,6 +845,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
     handleSort,
     filters,
     currentAdminUsername: currentAdmin?.username,
+    parentNames,
     getRowActions,
   })
 

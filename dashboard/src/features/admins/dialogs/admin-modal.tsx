@@ -1046,7 +1046,7 @@ function AdminParentField({
             )}
           </div>
           <p className="text-muted-foreground text-xs">
-            {t('admins.parentHint', { defaultValue: 'That admin can see and manage this one if its role has the "own" scope on admins.' })}
+            {t('admins.parentHint', { defaultValue: 'That admin can see and manage this one if its role has the "own" scope on admins. Disabling that admin does not disable this one.' })}
           </p>
           <FormMessage />
         </FormItem>

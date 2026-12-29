@@ -313,6 +313,9 @@ function LimitsSection({ form }: { form: AdminRoleForm }) {
                   onValueChange={value => field.onChange(value ?? null)}
                 />
               </FormControl>
+              <p className="text-muted-foreground text-xs">
+                {t('adminRoles.maxAdminsHint', { defaultValue: 'Each of these admins has its own user and traffic limits; they do not count for this admin.' })}
+              </p>
               <FormMessage />
             </FormItem>
           )}
@@ -644,6 +647,7 @@ function AccessSection({
             emptyText={t('adminRoles.noRoles', { defaultValue: 'No roles available' })}
             options={rolesOptions}
             value={field.value || []}
+            allowsNone={field.value?.length === 0}
             onChange={ids => field.onChange(ids.length ? ids : null)}
             isLoading={isLoading}
           />
@@ -661,9 +665,11 @@ interface IdMultiSelectProps {
   value: number[]
   onChange: (ids: number[]) => void
   isLoading?: boolean
+  /** An empty list that allows nothing, rather than "no restriction". */
+  allowsNone?: boolean
 }
 
-function IdMultiSelect({ label, description, emptyText, options, value, onChange, isLoading }: IdMultiSelectProps) {
+function IdMultiSelect({ label, description, emptyText, options, value, onChange, isLoading, allowsNone }: IdMultiSelectProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
   const [open, setOpen] = useState(false)
@@ -707,7 +713,13 @@ function IdMultiSelect({ label, description, emptyText, options, value, onChange
           <Button type="button" variant="outline" role="combobox" className="h-auto min-h-[40px] w-full justify-between p-2" disabled={isLoading}>
             <div className="flex flex-1 flex-wrap gap-1.5">
               {value.length === 0 ? (
-                <span className="text-muted-foreground text-sm">{isLoading ? t('loading', { defaultValue: 'Loading...' }) : t('adminRoles.allowAll', { defaultValue: 'Allow all' })}</span>
+                <span className="text-muted-foreground text-sm">
+                  {isLoading
+                    ? t('loading', { defaultValue: 'Loading...' })
+                    : allowsNone
+                      ? t('adminRoles.scopes.none', { defaultValue: 'None' })
+                      : t('adminRoles.allowAll', { defaultValue: 'Allow all' })}
+                </span>
               ) : (
                 value.map(id => {
                   const option = optionMap.get(id)
