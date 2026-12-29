@@ -44,6 +44,7 @@ from app.db.crud.user import (
     get_users_subscription_agent_stats,
     load_user_attrs,
     lock_admin_quota_row,
+    lock_users,
     modify_user as crud_modify_user,
     move_users_to_admin,
     ownerless_users,
@@ -946,6 +947,7 @@ class UserOperation(BaseOperation):
         before: tuple | None = None,
     ) -> UserNotificationResponse:
         old_status = db_user.status
+        last_status_change = db_user.last_status_change
         previous = self.notification_snapshot(db_user)
         if before is None:
             before = await node_payload_signature(db_user)
@@ -955,7 +957,10 @@ class UserOperation(BaseOperation):
             db_user = await crud_modify_user(db, db_user, modified_user, groups=validated_groups)
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
-        if await node_payload_signature(db_user) == before:
+        # The review job can end the user while this edit runs, which takes it off the nodes. `before` was read
+        # earlier and does not show that, so the user has to be sent again even if the payload looks the same.
+        ended_meanwhile = db_user.last_status_change != last_status_change
+        if not ended_meanwhile and await node_payload_signature(db_user) == before:
             # Nothing a node receives changed (credentials, inbounds from
             # enabled groups, status incl. implicit flips): no fan-out to nodes.
             user = await self.validate_user(db_user)
@@ -2020,10 +2025,10 @@ class UserOperation(BaseOperation):
 
         modified_user_ids: list[int] = []
         try:
+            # The modify below allocates WireGuard IPs, which locks the pool rows before user rows everywhere
+            # else: take them before the users are locked, or a concurrent modify can deadlock with us
+            await ensure_wireguard_subnet_pools(db)
             if user_template.reset_usages:
-                # The modify below allocates WireGuard IPs, which locks the pool rows before user rows everywhere
-                # else: take them before the reset locks the users, or a concurrent modify can deadlock with us
-                await ensure_wireguard_subnet_pools(db)
                 # One set-based reset for all users; it reloads them, so each one below is edited from fresh state
                 await bulk_reset_user_data_usage(
                     db,
@@ -2031,6 +2036,9 @@ class UserOperation(BaseOperation):
                     clean_chart_data=(await general_settings()).usage.reset_usage_clean_chart_data,
                     commit=False,
                 )
+            else:
+                # The modify below locks one user at a time: take all of them in id order first
+                await lock_users(db, [db_user.id for db_user, *_ in prepared_updates])
 
             for db_user, modified_user_model, validated_groups, _ in prepared_updates:
                 self._apply_explicit_null_hwid_limit(db_user, modified_user_model)

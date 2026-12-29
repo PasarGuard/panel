@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import notification, scheduler
 from app.db import GetDB
 from app.db.crud.user import (
+    REVIEW_CONDITIONS,
     bulk_create_notification_reminders,
     get_active_to_expire_users,
     get_active_to_limited_users,
@@ -71,9 +72,11 @@ async def apply_status_changes(
 
     if plain_users:
         if status in (UserStatus.expired, UserStatus.limited):
-            await update_users_status(db, plain_users, status)
-        await sync_users(plain_users)
-        await _notify_status_change(plain_users, status, reason)
+            # A user renewed or reset since the job selected it stays active
+            plain_users = await update_users_status(db, plain_users, status, condition=REVIEW_CONDITIONS[status])
+        if plain_users:
+            await sync_users(plain_users)
+            await _notify_status_change(plain_users, status, reason)
 
     if not next_plan_users:
         return

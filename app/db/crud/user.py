@@ -965,14 +965,21 @@ async def remove_expired_users(
     return [row.username for row in rows], [row for row in rows if row.status in NODE_SERVED_STATUSES]
 
 
+# What makes the review job end an active user. The job selects by it, and checks it again when it writes.
+REVIEW_CONDITIONS: dict[UserStatus, ColumnElement[bool]] = {
+    UserStatus.expired: and_(User.status == UserStatus.active, User.is_expired),
+    UserStatus.limited: and_(User.status == UserStatus.active, User.is_limited),
+}
+
+
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.active).where(User.is_expired)
+    stmt = _review_user_select_stmt().where(REVIEW_CONDITIONS[UserStatus.expired])
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
 
 async def get_active_to_limited_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.active).where(User.is_limited)
+    stmt = _review_user_select_stmt().where(REVIEW_CONDITIONS[UserStatus.limited])
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
@@ -1429,6 +1436,16 @@ async def modify_user(
         db_user.groups = groups or await get_groups_by_ids(db, modify.group_ids, load_users=False, load_inbounds=True)
         await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
 
+    if modify.status is not None or modify.expire is not None or modify.data_limit is not None:
+        # The new status depends on the current one, and the review job can change that after the user was loaded.
+        # SQLAlchemy would also leave the status out of the UPDATE when it equals the loaded value.
+        # Not earlier: the allocation above locks subnet rows, which every writer takes before user rows.
+        await db.refresh(
+            db_user,
+            attribute_names=["status", "_expire", "data_limit", "used_traffic"],
+            with_for_update={"key_share": True},
+        )
+
     if modify.status is not None:
         if modify.status == UserStatus.active and db_user.status == UserStatus.disabled:
             db_user.status = _resolve_enabled_user_status(db_user)
@@ -1513,6 +1530,12 @@ async def modify_user(
     return db_user
 
 
+async def lock_users(db: AsyncSession, user_ids: Sequence[int]) -> None:
+    """Lock the users in id order until the transaction ends (PostgreSQL/MySQL)."""
+    selected = _explicit_ids(User.id, user_ids)
+    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
+
+
 async def _reset_users_traffic_and_log(
     db: AsyncSession, user_ids: Sequence[int], *, clean_chart_data: bool = False
 ) -> None:
@@ -1526,7 +1549,7 @@ async def _reset_users_traffic_and_log(
     if not user_ids:
         return
     selected = _explicit_ids(User.id, user_ids)
-    await db.execute(select(User.id).where(selected).order_by(User.id).with_for_update(key_share=True))
+    await lock_users(db, user_ids)
 
     reset_at = bindparam("reset_at", datetime.now(UTC), type_=UserUsageResetLogs.reset_at.type)
     await db.execute(
@@ -2267,7 +2290,9 @@ def _build_user_count_buckets_from_distinct_pairs(query_parts: dict, metric: Use
     )
 
 
-async def update_users_status(db: AsyncSession, users: list[User], status: UserStatus) -> list[User]:
+async def update_users_status(
+    db: AsyncSession, users: list[User], status: UserStatus, *, condition: ColumnElement[bool] | None = None
+) -> list[User]:
     """
     Updates a users status and records the time of change.
 
@@ -2275,6 +2300,7 @@ async def update_users_status(db: AsyncSession, users: list[User], status: UserS
         db (AsyncSession): Database session.
         users list[User]: The users list to update.
         status (UserStatus): The new status.
+        condition: If provided, only update the users that still match it when the row is written.
 
     Returns:
         list[User]: The updated user objects.
@@ -2283,15 +2309,22 @@ async def update_users_status(db: AsyncSession, users: list[User], status: UserS
         return []
 
     user_ids = [user.id for user in users]
+    selected = [User.id.in_(user_ids)]
+    if condition is not None:
+        selected.append(condition)
     changed_at = datetime.now(UTC)
     reseted_usage = _snapshot_reseted_usage(users)
     stmt = (
         update(User)
-        .where(locked_in_id_order(db, User, User.id.in_(user_ids)))
+        .where(locked_in_id_order(db, User, *selected))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )
     await db.execute(stmt)
+    if condition is not None:
+        updated = select(User.id).where(User.id.in_(user_ids), User.status == status)
+        updated_ids = set((await db.execute(updated)).scalars().all())
+        users = [user for user in users if user.id in updated_ids]
     await db.commit()
 
     # These users were eager-loaded by the scheduled status queries. Keep their
