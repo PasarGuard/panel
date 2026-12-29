@@ -39,8 +39,11 @@ async def get_roles(db: AsyncSession, query: AdminRoleListQuery) -> tuple[list[A
     return roles, total
 
 
-async def get_roles_simple(db: AsyncSession) -> list[AdminRole]:
-    return list((await db.execute(select(AdminRole.id, AdminRole.name, AdminRole.is_owner))).all())
+async def get_roles_simple(db: AsyncSession, ids: list[int] | None = None) -> list[AdminRole]:
+    stmt = select(AdminRole.id, AdminRole.name, AdminRole.is_owner)
+    if ids is not None:
+        stmt = stmt.where(AdminRole.id.in_(ids))
+    return list((await db.execute(stmt)).all())
 
 
 async def create_role(db: AsyncSession, data: AdminRoleCreate) -> AdminRole:
@@ -95,12 +98,13 @@ async def count_admins_by_role(db: AsyncSession, role_id: int) -> int:
 async def delete_role(db: AsyncSession, role: AdminRole) -> None:
     if role.id in (1, 2, 3):
         raise ValueError(f"Cannot delete built-in role '{role.name}'")
+    await remove_ids_from_role_access(db, "allowed_role_ids", [role.id])
     await db.delete(role)
     await db.flush()
 
 
 async def remove_ids_from_role_access(db: AsyncSession, field: str, removed_ids: Iterable[int]) -> None:
-    """Drop deleted group or template ids from every role's `access[field]` allowlist (no commit).
+    """Drop deleted group, template or role ids from every role's `access[field]` allowlist (no commit).
 
     SQLite hands a freed id to the next insert, so a stale entry would grant the next new row. An
     allowlist left empty stays empty (nothing allowed); it never becomes None (everything allowed).

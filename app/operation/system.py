@@ -12,7 +12,7 @@ from app.db.crud.user import get_users_count_metrics
 from app.db.models import UserStatus
 from app.models.admin import AdminDetails
 from app.models.system import InboundSummary, SystemResourceStats, SystemStats, SystemUsersStats
-from app.operation.permissions import PermissionDenied, enforce_permission, is_scope_all
+from app.operation.permissions import PermissionDenied, enforce_permission, is_admin_in_scope, is_scope_all
 from app.utils.pending_reads import PendingReads
 from app.utils.system import cpu_usage, disk_usage, get_uptime, memory_usage
 
@@ -69,7 +69,7 @@ class SystemOperation(BaseOperation):
                     can_read_admins = False
             if admin.is_owner or can_read_admins:
                 db_admin = await get_admin(db, admin_username, load_users=False, load_usage_logs=False)
-                if db_admin is None:
+                if db_admin is None or not is_admin_in_scope(admin, "read", db_admin):
                     raise HTTPException(status_code=404, detail="Admin not found")
                 admin_param = build_admin_details(db_admin)
             else:

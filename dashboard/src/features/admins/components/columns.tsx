@@ -9,18 +9,23 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import { isOwner } from '@/utils/rbac'
 
+/** The actions the current admin can use on one admin; the others are left out. */
+export interface AdminRowActions {
+  onEdit?: (admin: AdminDetails) => void
+  onDelete?: (admin: AdminDetails) => void
+  onToggleStatus?: (admin: AdminDetails) => void
+  onResetUsage?: (admin: AdminDetails) => void
+  onDisableAllActiveUsers?: (admin: AdminDetails) => void
+  onActivateAllDisabledUsers?: (admin: AdminDetails) => void
+  onRemoveAllUsers?: (admin: AdminDetails) => void
+}
+
 interface ColumnSetupProps {
   t: (key: string) => string
   handleSort: (column: string) => void
   filters: { sort?: string }
   currentAdminUsername?: string
-  onEdit?: (admin: AdminDetails) => void
-  onDelete?: (admin: AdminDetails) => void
-  toggleStatus?: (admin: AdminDetails) => void
-  onResetUsage?: (admin: AdminDetails) => void
-  onDisableAllActiveUsers?: (admin: AdminDetails) => void
-  onActivateAllDisabledUsers?: (admin: AdminDetails) => void
-  onRemoveAllUsers?: (admin: AdminDetails) => void
+  getRowActions: (admin: AdminDetails) => AdminRowActions
 }
 
 const createSortButton = (
@@ -68,13 +73,7 @@ export const setupColumns = ({
   handleSort,
   filters,
   currentAdminUsername,
-  onEdit,
-  onDelete,
-  toggleStatus,
-  onResetUsage,
-  onDisableAllActiveUsers,
-  onActivateAllDisabledUsers,
-  onRemoveAllUsers,
+  getRowActions,
 }: ColumnSetupProps): ColumnDef<AdminDetails>[] => [
   {
     id: 'select',
@@ -187,11 +186,12 @@ export const setupColumns = ({
   {
     id: 'actions',
     cell: ({ row }) => {
+      const { onEdit, onDelete, onToggleStatus, onResetUsage, onDisableAllActiveUsers, onActivateAllDisabledUsers, onRemoveAllUsers } = getRowActions(row.original)
       const isOwnerTarget = isOwner(row.original)
       const nonDestructiveActionCount =
         (onEdit ? 1 : 0) +
         (onResetUsage ? 1 : 0) +
-        (!isOwnerTarget && toggleStatus ? 1 : 0) +
+        (!isOwnerTarget && onToggleStatus ? 1 : 0) +
         (!isOwnerTarget && onDisableAllActiveUsers ? 1 : 0) +
         (!isOwnerTarget && onActivateAllDisabledUsers ? 1 : 0) +
         (!isOwnerTarget && onRemoveAllUsers ? 1 : 0)
@@ -233,12 +233,12 @@ export const setupColumns = ({
                   {t('admins.reset')}
                 </DropdownMenuItem>
               )}
-              {!isOwnerTarget && toggleStatus && (
+              {!isOwnerTarget && onToggleStatus && (
                 <DropdownMenuItem
                   onSelect={e => {
                     e.preventDefault()
                     e.stopPropagation()
-                    toggleStatus(row.original)
+                    onToggleStatus(row.original)
                   }}
                 >
                   {isAdminDisabled(row.original) ? <Power className="mr-2 h-4 w-4" /> : <PowerOff className="mr-2 h-4 w-4" />}

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import Row, case, delete, func, not_, select, update
+from sqlalchemy import Row, case, delete, func, not_, or_, select, update
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -100,6 +100,7 @@ def build_admin_details(
         sub_template=db_admin.sub_template,
         lifetime_used_traffic=None if reseted_usage is None else int(reseted_usage or 0) + used_traffic,
         role=role,
+        parent_id=db_admin.parent_id,
         permission_overrides=RoleLimits.model_validate(db_admin.permission_overrides)
         if db_admin.permission_overrides
         else None,
@@ -214,6 +215,8 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         db_admin.password_reset_at = datetime.now(UTC)
     if modified_admin.role_id is not None:
         db_admin.role_id = modified_admin.role_id
+    if modified_admin.parent_id is not None:
+        db_admin.parent_id = modified_admin.parent_id or None
     if modified_admin.permission_overrides is not None:
         db_admin.permission_overrides = modified_admin.permission_overrides.model_dump()
     if modified_admin.telegram_id is not None:
@@ -241,6 +244,27 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
     return db_admin
 
 
+async def _hand_over_child_admins(db: AsyncSession, admin_ids: list[int]) -> None:
+    """Give the admins that belong to the ones being deleted to the closest parent that stays. Does not commit.
+
+    They keep counting for that parent's max_admins: otherwise deleting an admin in between would free the place
+    while its admins live on.
+    """
+    parents = dict((await db.execute(select(Admin.id, Admin.parent_id).where(Admin.id.in_(admin_ids)))).tuples().all())
+    for admin_id, heir in parents.items():
+        seen = {admin_id}
+        while heir in parents:
+            # The owner can make two admins belong to each other.
+            heir = None if heir in seen else parents[heir]
+            seen.add(heir)
+        await db.execute(
+            update(Admin)
+            .where(locked_in_id_order(db, Admin, Admin.parent_id == admin_id, Admin.id.not_in(admin_ids)))
+            .values(parent_id=case((Admin.id == heir, None), else_=heir) if heir is not None else None)
+            .execution_options(synchronize_session=False)
+        )
+
+
 async def remove_admin(db: AsyncSession, dbadmin: Admin) -> None:
     """
     Removes an admin from the database.
@@ -251,6 +275,7 @@ async def remove_admin(db: AsyncSession, dbadmin: Admin) -> None:
     """
     await db.execute(delete(APIKey).where(APIKey.admin_id == dbadmin.id))
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id == dbadmin.id))
+    await _hand_over_child_admins(db, [dbadmin.id])
     await db.delete(dbadmin)
     await db.commit()
 
@@ -310,6 +335,11 @@ async def find_admins_by_telegram_id(
     return (await db.execute(stmt)).scalars().all()
 
 
+def _in_admin_scope(scope_admin_id: int):
+    """Scope OWN on admins: the admin itself and the admins that belong to it."""
+    return or_(Admin.id == scope_admin_id, Admin.parent_id == scope_admin_id)
+
+
 async def get_admins(
     db: AsyncSession,
     query: AdminListQuery,
@@ -317,6 +347,7 @@ async def get_admins(
     compact: bool = False,
     include_owner: bool = True,
     load_role: bool = True,
+    scope_admin_id: int | None = None,
 ) -> list[Admin] | tuple[list[Admin], int, int, int, int]:
     """
     Retrieves a list of admins with optional filters and pagination.
@@ -325,6 +356,7 @@ async def get_admins(
         db (AsyncSession): Database session.
         query: Structured admin list query.
         return_with_count (bool): If True, returns tuple with (admins, total, active, disabled, limited).
+        scope_admin_id (int | None): Only this admin and the admins that belong to it, if set.
 
     Returns:
         List[Admin] | tuple[list[Admin], int, int, int, int]:
@@ -350,6 +382,8 @@ async def get_admins(
             counts_stmt = counts_stmt.where(Admin.username.ilike(f"%{params.username}%"))
         if not include_owner:
             counts_stmt = counts_stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
+        if scope_admin_id is not None:
+            counts_stmt = counts_stmt.where(_in_admin_scope(scope_admin_id))
 
         result = await db.execute(counts_stmt)
         row = result.one()
@@ -402,6 +436,8 @@ async def get_admins(
         stmt = stmt.where(Admin.username.ilike(f"%{params.username}%"))
     if not include_owner:
         stmt = stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
+    if scope_admin_id is not None:
+        stmt = stmt.where(_in_admin_scope(scope_admin_id))
 
     # Apply sorting
     if params.sort:
@@ -431,6 +467,7 @@ async def get_admins_simple(
     db: AsyncSession,
     query: AdminSimpleListQuery,
     include_owner: bool = True,
+    scope_admin_id: int | None = None,
 ) -> tuple[list[tuple[int, str]], int]:
     """
     Retrieves lightweight admin data with only id and username.
@@ -438,6 +475,7 @@ async def get_admins_simple(
     Args:
         db: Database session.
         query: Structured lightweight admin query.
+        scope_admin_id: Only this admin and the admins that belong to it, if set.
 
     Returns:
         Tuple of (list of (id, username) tuples, total_count).
@@ -452,6 +490,8 @@ async def get_admins_simple(
         stmt = stmt.where(Admin.username.ilike(f"%{query.search}%"))
     if not include_owner:
         stmt = stmt.where(Admin.role.has(AdminRole.is_owner.is_(False)))
+    if scope_admin_id is not None:
+        stmt = stmt.where(_in_admin_scope(scope_admin_id))
 
     if query.sort:
         stmt = stmt.order_by(*[_build_admin_simple_sort_clause(sort_option) for sort_option in query.sort])
@@ -702,6 +742,7 @@ async def upgrade_admin_to_owner(db: AsyncSession, username: str) -> Admin:
         raise OwnerUpgradeError("admin not found")
 
     target_admin.role_id = 1
+    target_admin.parent_id = None
     await db.commit()
     await db.refresh(target_admin)
     await load_admin_attrs(target_admin)
@@ -722,6 +763,11 @@ async def get_admins_count(db: AsyncSession) -> int:
     return count
 
 
+async def get_child_admins_count(db: AsyncSession, admin_id: int) -> int:
+    """Return the number of admins that belong to the given admin."""
+    return (await db.execute(select(func.count(Admin.id)).where(Admin.parent_id == admin_id))).scalar_one()
+
+
 async def _delete_admin_rows(db: AsyncSession, admin_ids: list[int]) -> None:
     """Delete admins and every row they own, leaving any remaining users without an owner. Does not commit."""
     # SQLite runs without foreign key enforcement, so ON DELETE CASCADE never fires there, and it can hand
@@ -735,6 +781,7 @@ async def _delete_admin_rows(db: AsyncSession, admin_ids: list[int]) -> None:
     await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminNotificationReminder).where(AdminNotificationReminder.admin_id.in_(admin_ids)))
     await db.execute(delete(AdminUsageLogs).where(AdminUsageLogs.admin_id.in_(admin_ids)))
+    await _hand_over_child_admins(db, admin_ids)
     await db.execute(delete(Admin).where(Admin.id.in_(admin_ids)))
 
 

@@ -23,7 +23,7 @@ import useDirDetection from '@/hooks/use-dir-detection'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
 import { cn } from '@/lib/utils'
 import { bytesToFormGigabytes, formatBytes, gbToBytes } from '@/utils/formatByte'
-import { getGetRolesQueryKey, getGetRolesSimpleQueryKey, useCreateRole, useGetAllGroups, useGetUserTemplatesSimple, useModifyRole } from '@/service/api'
+import { getGetRolesQueryKey, getGetRolesSimpleQueryKey, useCreateRole, useGetAllGroups, useGetRolesSimple, useGetUserTemplatesSimple, useModifyRole } from '@/service/api'
 import { PermissionCountBadge, PermissionEditor } from '@/features/admin-roles/components/permission-editor'
 
 import {
@@ -62,9 +62,14 @@ export default function AdminRoleModal({ isDialogOpen, onOpenChange, form, editi
 
   const groupsQuery = useGetAllGroups({}, { query: { enabled: isDialogOpen } })
   const templatesQuery = useGetUserTemplatesSimple(undefined, { query: { enabled: isDialogOpen } })
+  const rolesQuery = useGetRolesSimple({ query: { enabled: isDialogOpen } })
 
   const groupsOptions = useMemo(() => (groupsQuery.data?.groups || []).map(group => ({ id: group.id, name: group.name || `#${group.id}` })), [groupsQuery.data?.groups])
   const templatesOptions = useMemo(() => (templatesQuery.data?.templates || []).map(tpl => ({ id: tpl.id, name: tpl.name || `#${tpl.id}` })), [templatesQuery.data?.templates])
+  const rolesOptions = useMemo(
+    () => (rolesQuery.data?.roles || []).filter(role => !role.is_owner).map(role => ({ id: role.id, name: t(`adminRoles.names.${role.name}`, { defaultValue: role.name }) })),
+    [rolesQuery.data?.roles, t],
+  )
   const permissions = useWatch({ control: form.control, name: 'permissions' }) as RolePermissionFormMap | undefined
 
   useEffect(() => {
@@ -221,7 +226,13 @@ export default function AdminRoleModal({ isDialogOpen, onOpenChange, form, editi
                   </AccordionTrigger>
                   <AccordionContent className="px-1 pt-1">
                     <fieldset disabled={readOnly} className={cn('disabled:opacity-100', readOnly && 'pointer-events-none')}>
-                      <AccessSection form={form} groupsOptions={groupsOptions} templatesOptions={templatesOptions} isLoading={groupsQuery.isLoading || templatesQuery.isLoading} />
+                      <AccessSection
+                        form={form}
+                        groupsOptions={groupsOptions}
+                        templatesOptions={templatesOptions}
+                        rolesOptions={rolesOptions}
+                        isLoading={groupsQuery.isLoading || templatesQuery.isLoading || rolesQuery.isLoading}
+                      />
                     </fieldset>
                   </AccordionContent>
                 </AccordionItem>
@@ -267,25 +278,46 @@ function LimitsSection({ form }: { form: AdminRoleForm }) {
     <div className="space-y-3">
       <p className="text-muted-foreground text-xs">{t('adminRoles.limitsHint', { defaultValue: 'Leave empty to inherit defaults. Set to 0 to disable.' })}</p>
 
-      <FormField
-        control={form.control}
-        name="limits.max_users"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('adminRoles.limitFields.max_users', { defaultValue: 'Max users' })}</FormLabel>
-            <FormControl>
-              <DecimalInput
-                placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
-                value={typeof field.value === 'number' ? field.value : null}
-                emptyValue={null as any}
-                zeroValue={0}
-                onValueChange={value => field.onChange(value ?? null)}
-              />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FormField
+          control={form.control}
+          name="limits.max_users"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs">{t('adminRoles.limitFields.max_users', { defaultValue: 'Max users' })}</FormLabel>
+              <FormControl>
+                <DecimalInput
+                  placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
+                  value={typeof field.value === 'number' ? field.value : null}
+                  emptyValue={null as any}
+                  zeroValue={0}
+                  onValueChange={value => field.onChange(value ?? null)}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="limits.max_admins"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs">{t('adminRoles.limitFields.max_admins', { defaultValue: 'Max admins' })}</FormLabel>
+              <FormControl>
+                <DecimalInput
+                  placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
+                  value={typeof field.value === 'number' ? field.value : null}
+                  emptyValue={null as any}
+                  zeroValue={0}
+                  onValueChange={value => field.onChange(value ?? null)}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <BytesLimitField form={form} name="limits.data_limit_min" labelKey="adminRoles.limitFields.data_limit_min" />
@@ -535,11 +567,13 @@ function AccessSection({
   form,
   groupsOptions,
   templatesOptions,
+  rolesOptions,
   isLoading,
 }: {
   form: AdminRoleForm
   groupsOptions: Array<{ id: number; name: string }>
   templatesOptions: Array<{ id: number; name: string }>
+  rolesOptions: Array<{ id: number; name: string }>
   isLoading: boolean
 }) {
   const { t } = useTranslation()
@@ -591,6 +625,24 @@ function AccessSection({
             description={t('adminRoles.allowedGroupsDescription', { defaultValue: 'Restrict user groups this role can manage. Leave empty to allow all.' })}
             emptyText={t('adminRoles.noGroups', { defaultValue: 'No groups available' })}
             options={groupsOptions}
+            value={field.value || []}
+            onChange={ids => field.onChange(ids.length ? ids : null)}
+            isLoading={isLoading}
+          />
+        )}
+      />
+
+      <FormField
+        control={form.control}
+        name="access.allowed_role_ids"
+        render={({ field }) => (
+          <IdMultiSelect
+            label={t('adminRoles.allowedRoles', { defaultValue: 'Assignable roles' })}
+            description={t('adminRoles.allowedRolesDescription', {
+              defaultValue: 'Restrict roles this role can give to other admins. Leave empty to allow every role with no more privileges than its own.',
+            })}
+            emptyText={t('adminRoles.noRoles', { defaultValue: 'No roles available' })}
+            options={rolesOptions}
             value={field.value || []}
             onChange={ids => field.onChange(ids.length ? ids : null)}
             isLoading={isLoading}

@@ -27,7 +27,7 @@ import type {
 import { orvalFetcher } from '../http';
 import type { ErrorType , BodyType } from '../http';
 /**
- * Scope for user-resource permissions. Stored as int in JSON for efficiency.
+ * Scope for user-resource and admin-resource permissions. Stored as int in JSON for efficiency.
  */
 export type PermissionScope = typeof PermissionScope[keyof typeof PermissionScope];
 
@@ -80,8 +80,17 @@ export type AdminsPermissionsDelete = boolean | {[key: string]: PermissionScope 
 
 export type AdminsPermissionsResetUsage = boolean | {[key: string]: PermissionScope | number} | null;
 
+export type AdminsPermissionsSetStatus = boolean | {[key: string]: PermissionScope | number} | null;
+
+export type AdminsPermissionsSetUsersStatus = boolean | {[key: string]: PermissionScope | number} | null;
+
+export type AdminsPermissionsDeleteUsers = boolean | {[key: string]: PermissionScope | number} | null;
+
 export type AdminsPermissionsPasskeys = boolean | {[key: string]: PermissionScope | number} | null;
 
+/**
+ * Scope OWN covers the admin itself and the admins that belong to it (admins.parent_id).
+ */
 export interface AdminsPermissions {
   create?: AdminsPermissionsCreate;
   read?: AdminsPermissionsRead;
@@ -89,6 +98,9 @@ export interface AdminsPermissions {
   update?: AdminsPermissionsUpdate;
   delete?: AdminsPermissionsDelete;
   reset_usage?: AdminsPermissionsResetUsage;
+  set_status?: AdminsPermissionsSetStatus;
+  set_users_status?: AdminsPermissionsSetUsersStatus;
+  delete_users?: AdminsPermissionsDeleteUsers;
   passkeys?: AdminsPermissionsPasskeys;
 }
 
@@ -364,6 +376,7 @@ export const AdminCreateStatus = {
 
 export interface RoleLimits {
   max_users?: number | null;
+  max_admins?: number | null;
   data_limit_min?: number | null;
   data_limit_max?: number | null;
   expire_min?: number | null;
@@ -391,6 +404,8 @@ export interface AdminCreate {
   note?: string | null;
   notification_enable?: OwnerNotificationEnable | null;
   role_id: number;
+  /** ID of the admin this admin belongs to, 0 for none. Only the owner can set it; a new admin belongs to its creator. */
+  parent_id?: number | null;
   permission_overrides?: RoleLimits | null;
   username: string;
 }
@@ -413,6 +428,7 @@ export interface RoleAccess {
   require_template?: boolean;
   allowed_template_ids?: number[] | null;
   allowed_group_ids?: number[] | null;
+  allowed_role_ids?: number[] | null;
 }
 
 export type HWIDMode = typeof HWIDMode[keyof typeof HWIDMode];
@@ -472,6 +488,7 @@ export interface AdminDetails {
   lifetime_used_traffic?: number | null;
   note?: string | null;
   role?: AdminRoleData | null;
+  parent_id?: number | null;
   permission_overrides?: RoleLimits | null;
   readonly is_disabled: boolean;
   readonly is_limited: boolean;
@@ -499,6 +516,8 @@ export interface AdminModify {
   note?: string | null;
   notification_enable?: OwnerNotificationEnable | null;
   role_id?: number | null;
+  /** ID of the admin this admin belongs to, 0 for none. Only the owner can set it; a new admin belongs to its creator. */
+  parent_id?: number | null;
   permission_overrides?: RoleLimits | null;
 }
 
@@ -3986,7 +4005,7 @@ export const createAdmin = async (adminCreate: AdminCreate, options?: RequestIni
 
 
 
-export const getCreateAdminMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+export const getCreateAdminMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdmin>>, TError,{data: BodyType<AdminCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof createAdmin>>, TError,{data: BodyType<AdminCreate>}, TContext> => {
 
@@ -4015,12 +4034,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type CreateAdminMutationResult = NonNullable<Awaited<ReturnType<typeof createAdmin>>>
     export type CreateAdminMutationBody = BodyType<AdminCreate>
-    export type CreateAdminMutationError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>
+    export type CreateAdminMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
 
     /**
  * @summary Create Admin
  */
-export const useCreateAdmin = <TError = ErrorType<Unauthorized | Forbidden | Conflict | HTTPValidationError>,
+export const useCreateAdmin = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAdmin>>, TError,{data: BodyType<AdminCreate>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof createAdmin>>,
@@ -4059,7 +4078,7 @@ export const modifyAdmin = async (id: number,
 
 
 
-export const getModifyAdminMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const getModifyAdminMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext> => {
 
@@ -4088,12 +4107,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ModifyAdminMutationResult = NonNullable<Awaited<ReturnType<typeof modifyAdmin>>>
     export type ModifyAdminMutationBody = BodyType<AdminModify>
-    export type ModifyAdminMutationError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
+    export type ModifyAdminMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
 
     /**
  * @summary Modify Admin
  */
-export const useModifyAdmin = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const useModifyAdmin = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdmin>>, TError,{id: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyAdmin>>,
@@ -4126,7 +4145,7 @@ export const getRemoveAdminUrl = (id: number,
  * - **users_action**: what happens to the admin's users
  *   - `keep` (default): they stay as they are, without an owner
  *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
- *   - `delete`: they are deleted
+ *   - `delete`: they are deleted (needs `admins.delete_users`)
  * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin
@@ -4219,7 +4238,7 @@ export const modifyAdminByUsername = async (username: string,
 
 
 
-export const getModifyAdminByUsernameMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const getModifyAdminByUsernameMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdminByUsername>>, TError,{username: string;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof modifyAdminByUsername>>, TError,{username: string;data: BodyType<AdminModify>}, TContext> => {
 
@@ -4248,12 +4267,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ModifyAdminByUsernameMutationResult = NonNullable<Awaited<ReturnType<typeof modifyAdminByUsername>>>
     export type ModifyAdminByUsernameMutationBody = BodyType<AdminModify>
-    export type ModifyAdminByUsernameMutationError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
+    export type ModifyAdminByUsernameMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
 
     /**
  * @summary Modify Admin By Username
  */
-export const useModifyAdminByUsername = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const useModifyAdminByUsername = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdminByUsername>>, TError,{username: string;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyAdminByUsername>>,
@@ -4286,7 +4305,7 @@ export const getRemoveAdminByUsernameUrl = (username: string,
  * - **users_action**: what happens to the admin's users
  *   - `keep` (default): they stay as they are, without an owner
  *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
- *   - `delete`: they are deleted
+ *   - `delete`: they are deleted (needs `admins.delete_users`)
  * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin By Username
@@ -4379,7 +4398,7 @@ export const modifyAdminById = async (adminId: number,
 
 
 
-export const getModifyAdminByIdMutationOptions = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const getModifyAdminByIdMutationOptions = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdminById>>, TError,{adminId: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
 ): UseMutationOptions<Awaited<ReturnType<typeof modifyAdminById>>, TError,{adminId: number;data: BodyType<AdminModify>}, TContext> => {
 
@@ -4408,12 +4427,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type ModifyAdminByIdMutationResult = NonNullable<Awaited<ReturnType<typeof modifyAdminById>>>
     export type ModifyAdminByIdMutationBody = BodyType<AdminModify>
-    export type ModifyAdminByIdMutationError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
+    export type ModifyAdminByIdMutationError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>
 
     /**
  * @summary Modify Admin By Id
  */
-export const useModifyAdminById = <TError = ErrorType<Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
+export const useModifyAdminById = <TError = ErrorType<HTTPException | Unauthorized | Forbidden | NotFound | Conflict | HTTPValidationError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof modifyAdminById>>, TError,{adminId: number;data: BodyType<AdminModify>}, TContext>, request?: SecondParameter<typeof orvalFetcher>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof modifyAdminById>>,
@@ -4446,7 +4465,7 @@ export const getRemoveAdminByIdUrl = (adminId: number,
  * - **users_action**: what happens to the admin's users
  *   - `keep` (default): they stay as they are, without an owner
  *   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
- *   - `delete`: they are deleted
+ *   - `delete`: they are deleted (needs `admins.delete_users`)
  * - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
  * - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
  * @summary Remove Admin By Id
@@ -7141,7 +7160,7 @@ export const getGetRolesSimpleUrl = () => {
 }
 
 /**
- * List all roles as lightweight id/name/is_owner tuples.
+ * List the roles the admin may give to others as lightweight id/name/is_owner tuples.
  * @summary Get Roles Simple
  */
 export const getRolesSimple = async ( options?: RequestInit): Promise<AdminRolesSimpleResponse> => {

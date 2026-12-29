@@ -1,3 +1,4 @@
+from app.db.models import Admin
 from app.models.admin import AdminDetails
 from app.models.admin_role import PermissionScope, RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 
@@ -146,6 +147,15 @@ def get_scope_admin_id(admin: AdminDetails, resource: str, action: str) -> int |
     return None
 
 
+def is_admin_in_scope(admin: AdminDetails, action: str, target: Admin | AdminDetails) -> bool:
+    """
+    Return False if `admins.<action>` has scope=OWN and the target is neither the admin itself nor one of its own
+    admins. Does not check that the action is allowed at all; use enforce_permission for that.
+    """
+    scope_admin_id = get_scope_admin_id(admin, "admins", action)
+    return scope_admin_id is None or scope_admin_id in (target.id, target.parent_id)
+
+
 def get_effective_limits(admin: AdminDetails) -> RoleLimits:
     """
     Merge role limits with per-admin permission_overrides.
@@ -169,6 +179,13 @@ def get_allowed_template_ids(admin: AdminDetails) -> list[int] | None:
     return admin.role.access.allowed_template_ids
 
 
+def get_allowed_role_ids(admin: AdminDetails) -> list[int] | None:
+    """Roles the admin may give to others. None means no restriction besides the privilege ceiling."""
+    if admin.is_owner or admin.role is None:
+        return None
+    return admin.role.access.allowed_role_ids
+
+
 def _intersect_ids(requested: list[int] | None, allowed: list[int] | None) -> list[int] | None:
     if allowed is None:
         return requested
@@ -185,6 +202,11 @@ def apply_group_access(admin: AdminDetails, ids: list[int] | None) -> list[int] 
 def apply_template_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
     """Intersect requested ids with admin's allowed_template_ids."""
     return _intersect_ids(ids, get_allowed_template_ids(admin))
+
+
+def apply_role_access(admin: AdminDetails, ids: list[int] | None) -> list[int] | None:
+    """Intersect requested ids with admin's allowed_role_ids."""
+    return _intersect_ids(ids, get_allowed_role_ids(admin))
 
 
 # --- Privilege ceiling: an admin may only grant or manage what it holds itself ---
@@ -259,6 +281,25 @@ def _limits_within(target: RoleLimits, ceiling: RoleLimits) -> bool:
     return True
 
 
+def _admin_management_within(
+    permissions: RolePermissions,
+    limits: RoleLimits,
+    access: RoleAccess,
+    ceiling_limits: RoleLimits,
+    ceiling_access: RoleAccess,
+) -> bool:
+    """max_admins and allowed_role_ids only mean something for an admin that can create or update other admins."""
+    admins = permissions.admins
+    can_create = admins is not None and _granted_level(admins.create) != PermissionScope.NONE
+    can_update = admins is not None and _granted_level(admins.update) != PermissionScope.NONE
+    bound = ceiling_limits.max_admins
+    if can_create and bound is not None and (limits.max_admins is None or limits.max_admins > bound):
+        return False
+    if can_create or can_update:
+        return _ids_within(access.allowed_role_ids, ceiling_access.allowed_role_ids)
+    return True
+
+
 def merge_limits(base: RoleLimits, overrides: RoleLimits | None) -> RoleLimits:
     """Role limits with non-null per-admin overrides applied (same rule as get_effective_limits)."""
     if overrides is None:
@@ -297,7 +338,10 @@ def is_within_privileges(
         return False
     if not _features_within(features, role.features):
         return False
-    if not _limits_within(limits, get_effective_limits(admin)):
+    ceiling_limits = get_effective_limits(admin)
+    if not _limits_within(limits, ceiling_limits):
+        return False
+    if not _admin_management_within(permissions, limits, access, ceiling_limits, role.access):
         return False
     # An admin with a traffic quota cannot hand out an unlimited or larger one.
     quota = _traffic_quota(admin.data_limit)

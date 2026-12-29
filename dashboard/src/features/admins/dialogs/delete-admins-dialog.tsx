@@ -1,9 +1,11 @@
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { MoveOrDeleteUsers, useUsersDecision } from '@/features/admins/components/move-or-delete-users'
+import { useAdmin } from '@/hooks/use-admin'
 import useDirDetection from '@/hooks/use-dir-detection'
 import { AdminUsersAction, type AdminDetails } from '@/service/api'
 import { translateHtml } from '@/utils/html-translation'
+import { canManageAdmin } from '@/utils/rbac'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,8 +29,9 @@ interface DeleteAdminsDialogProps {
 export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPending = false }: DeleteAdminsDialogProps) {
   const { t } = useTranslation()
   const dir = useDirDetection()
-  const usersDecision = useUsersDecision()
-  const { decision, isComplete, reset } = usersDecision
+  const { admin: currentAdmin } = useAdmin()
+  const usersDecision = useUsersDecision(admins.every(admin => canManageAdmin(currentAdmin, 'delete_users', admin)))
+  const { availableActions, decision, isComplete, reset } = usersDecision
 
   const isBulk = admins.length > 1
   const usersCount = admins.reduce((sum, admin) => sum + (admin.total_users ?? 0), 0)
@@ -39,11 +42,13 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
   }, [open, reset])
 
   const hasUsers = usersCount > 0
-  const canConfirm = !isPending && (!hasUsers || isComplete)
+  // Without the permission to move or delete the users, they can only stay without an owner.
+  const keepsUsers = availableActions.length === 0
+  const canConfirm = !isPending && (!hasUsers || keepsUsers || isComplete)
 
   const handleConfirm = () => {
     if (!canConfirm) return
-    if (!hasUsers) {
+    if (!hasUsers || keepsUsers) {
       void onConfirm({ users_action: AdminUsersAction.keep })
     } else if (decision.action === 'delete') {
       void onConfirm({ users_action: AdminUsersAction.delete })
@@ -73,7 +78,12 @@ export function DeleteAdminsDialog({ admins, open, onOpenChange, onConfirm, isPe
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        {hasUsers && (
+        {hasUsers && keepsUsers && (
+          <p className="text-muted-foreground text-sm">
+            {t('admins.deleteUsers.keepDescription', { count: usersCount, defaultValue: '{{count}} users will stay without an owner.' })}
+          </p>
+        )}
+        {hasUsers && !keepsUsers && (
           <div className="space-y-3">
             <p className="text-sm font-medium">
               {t(isBulk ? 'admins.deleteUsers.bulkQuestion' : 'admins.deleteUsers.question', {

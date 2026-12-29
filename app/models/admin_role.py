@@ -19,11 +19,11 @@ class RoleHWIDSettings(HWIDSettings):
 
 
 class PermissionScope(IntEnum):
-    """Scope for user-resource permissions. Stored as int in JSON for efficiency."""
+    """Scope for user-resource and admin-resource permissions. Stored as int in JSON for efficiency."""
 
     NONE = 0  # explicitly denied
-    OWN = 1  # only own users (user.admin_id == admin.id)
-    ALL = 2  # all users regardless of owner
+    OWN = 1  # only own users (user.admin_id == admin.id) or own admins (admin.parent_id == admin.id)
+    ALL = 2  # all users or admins regardless of owner
 
 
 # Action value: True = allowed (no scope), {"scope": N} = scoped, None/missing = denied
@@ -60,7 +60,12 @@ class UsersPermissions(CRUDPermissions):
 
 
 class AdminsPermissions(CRUDPermissions):
+    """Scope OWN covers the admin itself and the admins that belong to it (admins.parent_id)."""
+
     reset_usage: RoleActionValue | None = None
+    set_status: RoleActionValue | None = None  # enable or disable an admin
+    set_users_status: RoleActionValue | None = None  # disable or activate all users of an admin
+    delete_users: RoleActionValue | None = None  # delete all users of an admin
     passkeys: RoleActionValue | None = None
 
 
@@ -98,6 +103,7 @@ class HwidsPermissions(_ResourcePermissions):
 
 class RoleLimits(BaseModel):
     max_users: int | None = None
+    max_admins: int | None = None
     data_limit_min: int | None = None
     data_limit_max: int | None = None
     expire_min: int | None = None
@@ -121,6 +127,7 @@ class RoleAccess(BaseModel):
     require_template: bool = False
     allowed_template_ids: list[int] | None = None
     allowed_group_ids: list[int] | None = None
+    allowed_role_ids: list[int] | None = None  # roles that may be given to other admins
 
     model_config = ConfigDict(from_attributes=True)
 

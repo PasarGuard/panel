@@ -26,6 +26,7 @@ from app.models.admin_role import (
 )
 from app.operation import BaseOperation
 from app.operation.admin_sync import schedule_role_users_block_sync
+from app.operation.permissions import apply_role_access
 from app.utils.logger import get_logger
 
 logger = get_logger("admin-role-operation")
@@ -40,9 +41,9 @@ class AdminRoleOperation(BaseOperation):
             total=total,
         )
 
-    async def get_roles_simple(self, db: AsyncSession) -> AdminRolesSimpleResponse:
-        """List all roles as lightweight id/name/is_owner tuples."""
-        rows = await get_roles_simple(db)
+    async def get_roles_simple(self, db: AsyncSession, admin: AdminDetails) -> AdminRolesSimpleResponse:
+        """List the roles the admin may give to others as lightweight id/name/is_owner tuples."""
+        rows = await get_roles_simple(db, apply_role_access(admin, None))
         return AdminRolesSimpleResponse(
             roles=[AdminRoleSimple(id=row[0], name=row[1], is_owner=row[2]) for row in rows],
             total=len(rows),

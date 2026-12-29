@@ -34,7 +34,7 @@ from app.db.models import Admin, AdminStatus
 from app.models.admin import AdminDetails, Token
 from app.models.passkey import PasskeyAuthenticationRequest, PasskeyOptionsRequest, PasskeyRegistrationRequest
 from app.operation import BaseOperation
-from app.operation.permissions import PermissionDenied, enforce_permission
+from app.operation.permissions import PermissionDenied, enforce_permission, is_admin_in_scope
 from app.utils.jwt import create_admin_token
 from config import auth_settings
 
@@ -58,6 +58,8 @@ class PasskeyOperation(BaseOperation):
                 enforce_permission(current_admin, "admins", "passkeys")
             except PermissionDenied as exc:
                 await self.raise_error(message=str(exc), code=403)
+            if not is_admin_in_scope(current_admin, "passkeys", target):
+                await self.raise_error(message="Admin not found", code=404)
         return target
 
     async def list_admin_passkeys(

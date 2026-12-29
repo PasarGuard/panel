@@ -40,10 +40,10 @@ async def get_roles(
 @router.get("s/simple", response_model=AdminRolesSimpleResponse)
 async def get_roles_simple(
     db: AsyncSession = Depends(get_db),
-    _: AdminDetails = Depends(require_permission("admin_roles", "read_simple")),
+    admin: AdminDetails = Depends(require_permission("admin_roles", "read_simple")),
 ):
-    """List all roles as lightweight id/name/is_owner tuples."""
-    return await role_operator.get_roles_simple(db)
+    """List the roles the admin may give to others as lightweight id/name/is_owner tuples."""
+    return await role_operator.get_roles_simple(db, admin)
 
 
 @router.get("/{role_id}", response_model=AdminRoleResponse, responses={404: responses._404})

@@ -35,13 +35,16 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   {
     labelKey: 'admins',
     actions: [
-      { resource: 'admins', action: 'read' },
-      { resource: 'admins', action: 'read_simple' },
+      { resource: 'admins', action: 'read', scoped: true },
+      { resource: 'admins', action: 'read_simple', scoped: true },
       { resource: 'admins', action: 'create' },
-      { resource: 'admins', action: 'update' },
-      { resource: 'admins', action: 'delete' },
-      { resource: 'admins', action: 'reset_usage' },
-      { resource: 'admins', action: 'passkeys' },
+      { resource: 'admins', action: 'update', scoped: true },
+      { resource: 'admins', action: 'delete', scoped: true },
+      { resource: 'admins', action: 'reset_usage', scoped: true },
+      { resource: 'admins', action: 'set_status', scoped: true },
+      { resource: 'admins', action: 'set_users_status', scoped: true },
+      { resource: 'admins', action: 'delete_users', scoped: true },
+      { resource: 'admins', action: 'passkeys', scoped: true },
     ],
   },
   {
@@ -237,6 +240,7 @@ const optionalNullableNumber = z.union([z.number(), z.string().transform(v => (v
 
 const limitsSchema = z.object({
   max_users: optionalNullableNumber,
+  max_admins: optionalNullableNumber,
   data_limit_min: optionalNullableNumber,
   data_limit_max: optionalNullableNumber,
   expire_days_min: optionalNullableNumber,
@@ -275,6 +279,7 @@ const accessSchema = z.object({
   require_template: z.boolean(),
   allowed_template_ids: z.array(z.number().int().positive()).nullable(),
   allowed_group_ids: z.array(z.number().int().positive()).nullable(),
+  allowed_role_ids: z.array(z.number().int().positive()).nullable(),
 })
 
 const hwidPolicySchema = z
@@ -321,6 +326,7 @@ export const defaultAdminRoleAccess = (): AdminRoleFormValues['access'] => ({
   require_template: false,
   allowed_template_ids: null,
   allowed_group_ids: null,
+  allowed_role_ids: null,
 })
 
 export const defaultAdminRoleHwid = (): AdminRoleFormValues['hwid'] => ({
@@ -337,6 +343,7 @@ export const adminRoleFormDefaultValues: AdminRoleFormValuesInput = {
   permissions: {},
   limits: {
     max_users: null,
+    max_admins: null,
     data_limit_min: null,
     data_limit_max: null,
     expire_days_min: null,
@@ -359,6 +366,7 @@ export const adminRoleFormFromResponse = (role: AdminRoleResponse): AdminRoleFor
   permissions: sanitizeRolePermissions(role.permissions),
   limits: {
     max_users: role.limits?.max_users ?? null,
+    max_admins: role.limits?.max_admins ?? null,
     data_limit_min: role.limits?.data_limit_min ?? null,
     data_limit_max: role.limits?.data_limit_max ?? null,
     expire_days_min: secondsToDays(role.limits?.expire_min),
@@ -376,6 +384,7 @@ export const adminRoleFormFromResponse = (role: AdminRoleResponse): AdminRoleFor
     require_template: role.access?.require_template ?? false,
     allowed_template_ids: role.access?.allowed_template_ids ?? null,
     allowed_group_ids: role.access?.allowed_group_ids ?? null,
+    allowed_role_ids: role.access?.allowed_role_ids ?? null,
   },
   hwid: {
     mode: role.hwid?.mode ?? 'use_global',
@@ -394,6 +403,7 @@ export const adminRoleFormToPayload = (values: AdminRoleFormValues) => {
   // Convert form's day-based fields back to seconds, then drop empty/null entries
   const limitsRaw = {
     max_users: values.limits.max_users,
+    max_admins: values.limits.max_admins,
     data_limit_min: values.limits.data_limit_min,
     data_limit_max: values.limits.data_limit_max,
     expire_min: daysToSeconds(values.limits.expire_days_min),
@@ -413,6 +423,8 @@ export const adminRoleFormToPayload = (values: AdminRoleFormValues) => {
       require_template: values.access.require_template,
       allowed_template_ids: values.access.allowed_template_ids?.length ? values.access.allowed_template_ids : null,
       allowed_group_ids: values.access.allowed_group_ids?.length ? values.access.allowed_group_ids : null,
+      // An empty list allows no role: it is what remains when the last allowed role is deleted.
+      allowed_role_ids: values.access.allowed_role_ids,
     } as RoleAccess,
     hwid: {
       mode: values.hwid.mode,

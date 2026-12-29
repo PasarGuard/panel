@@ -52,6 +52,7 @@ export const adminFormSchema = z
     password: z.string().optional(),
     passwordConfirm: z.string().optional(),
     role_id: z.number().min(1, 'Role is required'),
+    parent_id: z.number().nullable().optional(),
     status: adminStatusEditEnum.optional(),
     data_limit: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number().min(0)]).optional(),
     is_disabled: z.boolean().optional(),
@@ -79,6 +80,7 @@ export const adminFormSchema = z
     permission_overrides: z
       .object({
         max_users: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number()]).optional(),
+        max_admins: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number()]).optional(),
         data_limit_min: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number()]).optional(),
         data_limit_max: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number()]).optional(),
         expire_days_min: z.union([z.literal('').transform(() => null), z.null(), z.coerce.number()]).optional(),
@@ -128,6 +130,7 @@ export type AdminFormValuesInput = z.input<typeof adminFormSchema>
 
 export const adminPermissionOverridesDefaultValues = {
   max_users: null,
+  max_admins: null,
   data_limit_min: null,
   data_limit_max: null,
   expire_days_min: null,
@@ -141,6 +144,7 @@ export const adminPermissionOverridesDefaultValues = {
 export const adminFormDefaultValues: Partial<AdminFormValuesInput> = {
   username: '',
   role_id: 3,
+  parent_id: undefined,
   password: '',
   passwordConfirm: '',
   status: 'active',

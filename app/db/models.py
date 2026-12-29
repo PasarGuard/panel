@@ -134,6 +134,7 @@ class Admin(Base, CreatedAtUTCMixin):
     note: Mapped[str | None] = mapped_column(String(500), default=None)
     role_id: Mapped[int] = fk_id_column("admin_roles.id", default=0)
     role: Mapped[AdminRole | None] = relationship(back_populates="admins", init=False, lazy="select")
+    parent_id: Mapped[int | None] = fk_id_column("admins.id", ondelete="SET NULL", default=None, index=True)
     permission_overrides: Mapped[dict | None] = mapped_column(PostgresJSONB, default=None)
 
     @hybrid_property

@@ -114,6 +114,7 @@ from app.operation.permissions import (
     enforce_permission,
     get_effective_limits,
     get_scope_admin_id,
+    is_admin_in_scope,
     is_scope_all,
 )
 from app.settings import general_settings, hwid_settings, subscription_settings
@@ -170,7 +171,7 @@ async def _resolve_users_usage_admins_filter(
         if username == admin.username:
             continue
         db_admin = await get_admin(db, username, load_users=False, load_usage_logs=False)
-        if not db_admin:
+        if not db_admin or not is_admin_in_scope(admin, "read", db_admin):
             await operation.raise_error(message="Admin not found", code=404)
 
     return admins_filter
@@ -2213,7 +2214,9 @@ class UserOperation(BaseOperation):
                 if not can_read_admins and admin_id != admin.id:
                     await self.raise_error(message="You're not allowed", code=403)
                 elif can_read_admins and admin_id != admin.id:
-                    await self.get_validated_admin_by_id(db, admin_id)
+                    db_admin = await self.get_validated_admin_by_id(db, admin_id)
+                    if not is_admin_in_scope(admin, "read", db_admin):
+                        await self.raise_error(message="Admin not found", code=404)
                 resolved_admin_id = admin_id
             else:
                 resolved_admin_id = get_scope_admin_id(admin, "users", "read")

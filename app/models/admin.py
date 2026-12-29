@@ -148,6 +148,7 @@ class AdminDetails(AdminContactInfo):
     lifetime_used_traffic: int | None = None
     note: str | None = None
     role: AdminRoleData | None = None
+    parent_id: int | None = None
     permission_overrides: RoleLimits | None = None
     # Id of the custom-permission API key the request authenticated with. `role.permissions` then holds that
     # key's permissions, not the admin's. Never serialized.
@@ -192,6 +193,11 @@ class AdminModify(BaseModel):
     note: str | None = None
     notification_enable: OwnerNotificationEnable | None = None
     role_id: int | None = None
+    parent_id: int | None = Field(
+        default=None,
+        ge=0,
+        description="ID of the admin this admin belongs to, 0 for none. Only the owner can set it; a new admin belongs to its creator.",
+    )
     permission_overrides: RoleLimits | None = None
 
     @field_validator("discord_webhook")

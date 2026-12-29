@@ -10,20 +10,15 @@ import { useTranslation } from 'react-i18next'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isOwner, roleLabel } from '@/utils/rbac'
+import type { AdminRowActions } from './columns'
 import UsageSliderCompact from '@/components/common/usage-slider-compact'
 
 interface DataTableProps<TData extends AdminDetails> {
   columns: ColumnDef<TData, any>[]
   data: TData[]
   currentAdminUsername?: string
-  onEdit?: (admin: AdminDetails) => void
-  onDelete?: (admin: AdminDetails) => void
-  onToggleStatus?: (admin: AdminDetails) => void
+  getRowActions: (admin: AdminDetails) => AdminRowActions
   setStatusToggleDialogOpen: (isOpen: boolean) => void
-  onResetUsage?: (admin: AdminDetails) => void
-  onDisableAllActiveUsers?: (admin: AdminDetails) => void
-  onActivateAllDisabledUsers?: (admin: AdminDetails) => void
-  onRemoveAllUsers?: (admin: AdminDetails) => void
   onSelectionChange?: (selectedUsernames: string[]) => void
   resetSelectionKey?: number
   enableSelection?: boolean
@@ -46,15 +41,8 @@ const ExpandedRowContent = memo(
     currentAdminUsername,
   }: {
     row: AdminDetails
-    onEdit?: (admin: AdminDetails) => void
-    onDelete?: (admin: AdminDetails) => void
-    onToggleStatus?: (admin: AdminDetails) => void
-    onResetUsage?: (admin: AdminDetails) => void
-    onDisableAllActiveUsers?: (admin: AdminDetails) => void
-    onActivateAllDisabledUsers?: (admin: AdminDetails) => void
-    onRemoveAllUsers?: (admin: AdminDetails) => void
     currentAdminUsername?: string
-  }) => {
+  } & AdminRowActions) => {
     const { t } = useTranslation()
     const isOwnerTarget = isOwner(row)
     const isDisabled = getAdminStatus(row) === 'disabled'
@@ -196,13 +184,7 @@ export function DataTable<TData extends AdminDetails>({
   columns,
   data,
   currentAdminUsername,
-  onEdit,
-  onDelete,
-  onToggleStatus,
-  onResetUsage,
-  onDisableAllActiveUsers,
-  onActivateAllDisabledUsers,
-  onRemoveAllUsers,
+  getRowActions,
   onSelectionChange,
   resetSelectionKey = 0,
   enableSelection = true,
@@ -373,9 +355,9 @@ export function DataTable<TData extends AdminDetails>({
         return
       }
 
-      onEdit?.(rowData)
+      getRowActions(rowData).onEdit?.(rowData)
     },
-    [handleRowToggle, onEdit],
+    [handleRowToggle, getRowActions],
   )
 
   return (
@@ -460,13 +442,7 @@ export function DataTable<TData extends AdminDetails>({
                           <TableCell colSpan={columns.length} className="p-0 text-sm">
                             <ExpandedRowContent
                               row={row.original}
-                              onEdit={onEdit}
-                              onDelete={onDelete}
-                              onToggleStatus={onToggleStatus}
-                              onResetUsage={onResetUsage}
-                              onDisableAllActiveUsers={onDisableAllActiveUsers}
-                              onActivateAllDisabledUsers={onActivateAllDisabledUsers}
-                              onRemoveAllUsers={onRemoveAllUsers}
+                              {...getRowActions(row.original)}
                               currentAdminUsername={currentAdminUsername}
                             />
                           </TableCell>

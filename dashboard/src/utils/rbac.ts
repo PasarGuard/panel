@@ -33,6 +33,16 @@ export const hasScopeAll = (admin: AdminDetails | null | undefined, resource: st
   return value === true || isScopeAllValue(value)
 }
 
+/** With scope "own" an admin reaches itself and the admins that belong to it, as on the server. */
+export const canManageAdmin = (admin: AdminDetails | null | undefined, action: string, target: Pick<AdminDetails, 'id' | 'parent_id'>) => {
+  if (hasScopeAll(admin, 'admins', action)) return true
+  if (!hasPermission(admin, 'admins', action) || admin?.id == null) return false
+  return target.id === admin.id || target.parent_id === admin.id
+}
+
+/** Roles the admin may give to others, or null when there is no such restriction. */
+export const getAssignableRoleIds = (admin: AdminDetails | null | undefined) => (isOwner(admin) ? null : (admin?.role?.access?.allowed_role_ids ?? null))
+
 /**
  * Full dashboard pages are exposed by the resource `read` permission only.
  * Simple read permissions are reserved for selector/dropdown endpoints and do

@@ -14,7 +14,7 @@ import {
   useRemoveAllUsersById,
 } from '@/service/api'
 import { DataTable } from './data-table'
-import { setupColumns } from './columns'
+import { setupColumns, type AdminRowActions } from './columns'
 import { Filters } from './filters'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { PaginationControls } from '@/components/common/pagination-controls'
@@ -28,7 +28,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { BulkActionItem, BulkActionsBar } from '@/features/users/components/bulk-actions-bar'
 import { BulkActionAlertDialog } from '@/features/users/components/bulk-action-alert-dialog'
 import { Power, PowerOff, RefreshCw, Trash2, UserCheck, UserMinus, UserX } from 'lucide-react'
-import { hasPermission, hasScopeAll } from '@/utils/rbac'
+import { canManageAdmin, hasPermission } from '@/utils/rbac'
 import { translateHtml } from '@/utils/html-translation'
 import { DeleteAdminsDialog, type AdminRemovalChoice } from '@/features/admins/dialogs/delete-admins-dialog'
 
@@ -46,6 +46,8 @@ interface AdminsTableProps {
   onResetUsage: (admin: AdminDetails) => void
   onTotalAdminsChange?: (counts: { total: number; active: number; disabled: number; limited: number } | null) => void
 }
+
+const BULK_ACTIONS = ['delete', 'reset_usage', 'set_status', 'set_users_status', 'delete_users']
 
 type BulkUsersActionType = 'disable' | 'activate'
 type BulkAdminActionType = 'delete' | 'reset' | 'disable' | 'enable' | 'disableUsers' | 'activateUsers' | 'removeUsers'
@@ -180,12 +182,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { admin: currentAdmin } = useAdmin()
-  const canUpdateAdmins = hasPermission(currentAdmin, 'admins', 'update')
-  const canDeleteAdmins = hasPermission(currentAdmin, 'admins', 'delete')
-  const canResetAdmins = hasPermission(currentAdmin, 'admins', 'reset_usage')
-  const canUpdateAllUsers = hasScopeAll(currentAdmin, 'users', 'update')
-  const canDeleteAllUsers = hasScopeAll(currentAdmin, 'users', 'delete')
-  const canUseBulkSelection = canUpdateAdmins || canDeleteAdmins || canResetAdmins || canUpdateAllUsers || canDeleteAllUsers
+  const canUseBulkSelection = BULK_ACTIONS.some(action => hasPermission(currentAdmin, 'admins', action))
   const [currentPage, setCurrentPage] = useState(0)
   const [itemsPerPage, setItemsPerPage] = useState(getAdminsPerPageLimitSize())
   const [isChangingPage, setIsChangingPage] = useState(false)
@@ -233,6 +230,10 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
   const selectedAdmins = adminsData.filter(admin => selectedAdminUsernames.includes(admin.username))
   const selectedEnableEligibleAdmins = selectedAdmins.filter(admin => getAdminStatus(admin) === 'disabled')
   const selectedDisableEligibleAdmins = selectedAdmins.filter(admin => getAdminStatus(admin) !== 'disabled')
+  // A bulk request fails as a whole, so an action is offered only if it is allowed on every selected admin.
+  const canManageSelected = (action: string) => selectedAdmins.every(admin => canManageAdmin(currentAdmin, action, admin))
+  const canSetSelectedStatus = canManageSelected('set_status')
+  const canSetSelectedUsersStatus = canManageSelected('set_users_status')
   const selectedAdminIds = compactAdminIds(selectedAdmins)
   const selectedEnableEligibleIds = compactAdminIds(selectedEnableEligibleAdmins)
   const selectedDisableEligibleIds = compactAdminIds(selectedDisableEligibleAdmins)
@@ -682,7 +683,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
   const disableEligibleCount = selectedDisableEligibleAdmins.length
   const bulkActions: BulkActionItem[] = selectedCount
     ? [
-        ...(canDeleteAdmins
+        ...(canManageSelected('delete')
           ? [
               {
                 key: 'delete',
@@ -694,7 +695,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
               } as BulkActionItem,
             ]
           : []),
-        ...(canResetAdmins
+        ...(canManageSelected('reset_usage')
           ? [
               {
                 key: 'reset',
@@ -704,7 +705,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
               } as BulkActionItem,
             ]
           : []),
-        ...(canUpdateAdmins && disableEligibleCount > 0
+        ...(canSetSelectedStatus && disableEligibleCount > 0
           ? [
               {
                 key: 'disable',
@@ -714,7 +715,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
               } as BulkActionItem,
             ]
           : []),
-        ...(canUpdateAdmins && enableEligibleCount > 0
+        ...(canSetSelectedStatus && enableEligibleCount > 0
           ? [
               {
                 key: 'enable',
@@ -724,7 +725,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
               } as BulkActionItem,
             ]
           : []),
-        ...(canUpdateAllUsers
+        ...(canSetSelectedUsersStatus
           ? [
               {
                 key: 'disableUsers',
@@ -740,7 +741,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
               } as BulkActionItem,
             ]
           : []),
-        ...(canDeleteAllUsers
+        ...(canManageSelected('delete_users')
           ? [
               {
                 key: 'removeUsers',
@@ -819,18 +820,25 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
   }
   const activeBulkActionConfig = bulkAction && bulkAction !== 'delete' ? bulkActionConfigs[bulkAction] : null
 
+  const getRowActions = (admin: AdminDetails): AdminRowActions => {
+    const canSetUsersStatus = canManageAdmin(currentAdmin, 'set_users_status', admin)
+    return {
+      onEdit: canManageAdmin(currentAdmin, 'update', admin) ? onEdit : undefined,
+      onDelete: canManageAdmin(currentAdmin, 'delete', admin) ? handleDeleteClick : undefined,
+      onToggleStatus: canManageAdmin(currentAdmin, 'set_status', admin) ? handleStatusToggleClick : undefined,
+      onResetUsage: canManageAdmin(currentAdmin, 'reset_usage', admin) ? handleResetUsersUsageClick : undefined,
+      onDisableAllActiveUsers: canSetUsersStatus ? handleDisableAllActiveUsersClick : undefined,
+      onActivateAllDisabledUsers: canSetUsersStatus ? handleActivateAllDisabledUsersClick : undefined,
+      onRemoveAllUsers: canManageAdmin(currentAdmin, 'delete_users', admin) ? handleRemoveAllUsersClick : undefined,
+    }
+  }
+
   const columns = setupColumns({
     t,
     handleSort,
     filters,
     currentAdminUsername: currentAdmin?.username,
-    onEdit: canUpdateAdmins ? onEdit : undefined,
-    onDelete: canDeleteAdmins ? handleDeleteClick : undefined,
-    toggleStatus: canUpdateAdmins ? handleStatusToggleClick : undefined,
-    onResetUsage: canResetAdmins ? handleResetUsersUsageClick : undefined,
-    onDisableAllActiveUsers: canUpdateAllUsers ? handleDisableAllActiveUsersClick : undefined,
-    onActivateAllDisabledUsers: canUpdateAllUsers ? handleActivateAllDisabledUsersClick : undefined,
-    onRemoveAllUsers: canDeleteAllUsers ? handleRemoveAllUsersClick : undefined,
+    getRowActions,
   })
 
   const isCurrentlyLoading = isLoading || (isFetching && !adminsResponse)
@@ -843,13 +851,7 @@ export default function AdminsTable({ onEdit, onDelete, onToggleStatus, onResetU
       <DataTable
         columns={columns}
         data={adminsData || []}
-        onEdit={canUpdateAdmins ? onEdit : undefined}
-        onDelete={canDeleteAdmins ? handleDeleteClick : undefined}
-        onToggleStatus={canUpdateAdmins ? handleStatusToggleClick : undefined}
-        onResetUsage={canResetAdmins ? handleResetUsersUsageClick : undefined}
-        onDisableAllActiveUsers={canUpdateAllUsers ? handleDisableAllActiveUsersClick : undefined}
-        onActivateAllDisabledUsers={canUpdateAllUsers ? handleActivateAllDisabledUsersClick : undefined}
-        onRemoveAllUsers={canDeleteAllUsers ? handleRemoveAllUsersClick : undefined}
+        getRowActions={getRowActions}
         onSelectionChange={canUseBulkSelection ? setSelectedAdminUsernames : undefined}
         resetSelectionKey={resetSelectionKey}
         currentAdminUsername={currentAdmin?.username}

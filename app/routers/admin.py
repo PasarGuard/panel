@@ -90,7 +90,12 @@ async def admin_mini_app_token(
     "",
     response_model=AdminDetails,
     status_code=status.HTTP_201_CREATED,
-    responses={201: {"description": "Admin created successfully"}, 409: responses._409},
+    responses={
+        201: {"description": "Admin created successfully"},
+        400: responses._400,
+        404: responses._404,
+        409: responses._409,
+    },
 )
 async def create_admin(
     new_admin: AdminCreate,
@@ -104,7 +109,7 @@ async def create_admin(
 @router.put(
     "/{id}",
     response_model=AdminDetails,
-    responses={403: responses._403, 404: responses._404, 409: responses._409},
+    responses={400: responses._400, 403: responses._403, 404: responses._404, 409: responses._409},
 )
 async def modify_admin(
     id: int,
@@ -121,7 +126,7 @@ async def modify_admin(
 @router.put(
     "/by-username/{username}",
     response_model=AdminDetails,
-    responses={403: responses._403, 404: responses._404, 409: responses._409},
+    responses={400: responses._400, 403: responses._403, 404: responses._404, 409: responses._409},
 )
 async def modify_admin_by_username(
     username: str,
@@ -137,7 +142,7 @@ async def modify_admin_by_username(
 @router.put(
     "/by-id/{admin_id}",
     response_model=AdminDetails,
-    responses={403: responses._403, 404: responses._404, 409: responses._409},
+    responses={400: responses._400, 403: responses._403, 404: responses._404, 409: responses._409},
 )
 async def modify_admin_by_id(
     admin_id: int,
@@ -155,7 +160,7 @@ _REMOVE_ADMIN_DOC = """Remove an admin.
 - **users_action**: what happens to the admin's users
   - `keep` (default): they stay as they are, without an owner
   - `transfer`: they move to the admin `transfer_to`, whose usage takes over their traffic (needs `users.set_owner` on all users)
-  - `delete`: they are deleted
+  - `delete`: they are deleted (needs `admins.delete_users`)
 - **transfer_to**: ID of the admin that receives the users; only with `users_action=transfer`
 - **disable_users**: also disable the active and on_hold users that move (needs `users.update` on all users); only with `users_action=transfer`
 """
@@ -287,7 +292,7 @@ async def get_admin_usage_by_id(
 async def disable_all_active_users(
     id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     """Disable all active users under a specific admin."""
     await admin_operator.disable_all_active_users_by_id(db, admin_id=id, admin=admin)
@@ -298,7 +303,7 @@ async def disable_all_active_users(
 async def disable_all_active_users_by_username(
     username: str,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     await admin_operator.disable_all_active_users(db, username=username, admin=admin)
     return {}
@@ -308,7 +313,7 @@ async def disable_all_active_users_by_username(
 async def disable_all_active_users_by_id(
     admin_id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     await admin_operator.disable_all_active_users_by_id(db, admin_id=admin_id, admin=admin)
     return {}
@@ -318,7 +323,7 @@ async def disable_all_active_users_by_id(
 async def activate_all_disabled_users(
     id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     """Activate all disabled users under a specific admin."""
     await admin_operator.activate_all_disabled_users_by_id(db, admin_id=id, admin=admin)
@@ -329,7 +334,7 @@ async def activate_all_disabled_users(
 async def activate_all_disabled_users_by_username(
     username: str,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     await admin_operator.activate_all_disabled_users(db, username=username, admin=admin)
     return {}
@@ -339,7 +344,7 @@ async def activate_all_disabled_users_by_username(
 async def activate_all_disabled_users_by_id(
     admin_id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     await admin_operator.activate_all_disabled_users_by_id(db, admin_id=admin_id, admin=admin)
     return {}
@@ -349,7 +354,7 @@ async def activate_all_disabled_users_by_id(
 async def remove_all_users(
     id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "delete")),
+    admin: AdminDetails = Depends(require_permission("admins", "delete_users")),
 ):
     """Remove all users under a specific admin."""
     deleted = await admin_operator.remove_all_users_by_id(db, admin_id=id, admin=admin)
@@ -360,7 +365,7 @@ async def remove_all_users(
 async def remove_all_users_by_username(
     username: str,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "delete")),
+    admin: AdminDetails = Depends(require_permission("admins", "delete_users")),
 ):
     deleted = await admin_operator.remove_all_users(db, username=username, admin=admin)
     return {"detail": f"operation has been successfuly done {deleted} users deleted"}
@@ -370,7 +375,7 @@ async def remove_all_users_by_username(
 async def remove_all_users_by_id(
     admin_id: int,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "delete")),
+    admin: AdminDetails = Depends(require_permission("admins", "delete_users")),
 ):
     deleted = await admin_operator.remove_all_users_by_id(db, admin_id=admin_id, admin=admin)
     return {"detail": f"operation has been successfuly done {deleted} users deleted"}
@@ -444,7 +449,7 @@ async def bulk_reset_admins_usage(
 async def bulk_disable_admins(
     bulk_admins: BulkAdminSelection,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_status")),
 ):
     """Disable selected admins by ID."""
     return await admin_operator.bulk_set_admins_disabled(db, bulk_admins, admin, is_disabled=True)
@@ -458,7 +463,7 @@ async def bulk_disable_admins(
 async def bulk_enable_admins(
     bulk_admins: BulkAdminSelection,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_status")),
 ):
     """Enable selected admins by ID."""
     return await admin_operator.bulk_set_admins_disabled(db, bulk_admins, admin, is_disabled=False)
@@ -472,7 +477,7 @@ async def bulk_enable_admins(
 async def bulk_disable_all_active_users(
     bulk_admins: BulkAdminSelection,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     """Disable all active users under selected admins."""
     return await admin_operator.bulk_disable_all_active_users_for_admins(db, bulk_admins, admin)
@@ -486,7 +491,7 @@ async def bulk_disable_all_active_users(
 async def bulk_activate_all_disabled_users(
     bulk_admins: BulkAdminSelection,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "update")),
+    admin: AdminDetails = Depends(require_permission("admins", "set_users_status")),
 ):
     """Activate all disabled users under selected admins."""
     return await admin_operator.bulk_activate_all_disabled_users_for_admins(db, bulk_admins, admin)
@@ -500,7 +505,7 @@ async def bulk_activate_all_disabled_users(
 async def bulk_remove_all_users(
     bulk_admins: BulkAdminSelection,
     db: AsyncSession = Depends(get_db),
-    admin: AdminDetails = Depends(require_permission("admins", "delete")),
+    admin: AdminDetails = Depends(require_permission("admins", "delete_users")),
 ):
     """Remove all users under selected admins."""
     return await admin_operator.bulk_remove_all_users_for_admins(db, bulk_admins, admin)

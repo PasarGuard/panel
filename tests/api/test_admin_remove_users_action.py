@@ -280,7 +280,7 @@ def test_invalid_transfer_options_change_nothing(access_token):
     ids=["move", "move-and-disable"],
 )
 def test_transfer_requires_permissions_on_all_users(access_token, users_permissions, options):
-    permissions = {"admins": {"read": True, "delete": True}, "users": users_permissions}
+    permissions = {"admins": {"read": True, "delete": True, "delete_users": True}, "users": users_permissions}
     role_id = _create_blocking_role(access_token, permissions=permissions)
     password = strong_password("RemoverAdmin")
     remover = create_admin(access_token, password=password, role_id=role_id)
@@ -302,7 +302,7 @@ def test_transfer_requires_permissions_on_all_users(access_token, users_permissi
     assert transfer.json()["detail"] == f"Permission denied: {denied} (scope: all)"
     assert _users(user_ids) == {user_ids[0]: (admin["id"], UserStatus.active)}
 
-    # Deleting the users only needs admins.delete, like DELETE /api/admin/by-id/{id}/users.
+    # Deleting the users needs admins.delete_users instead, like DELETE /api/admin/by-id/{id}/users.
     assert _delete(remover_token, admin["id"], users_action="delete").status_code == status.HTTP_204_NO_CONTENT
     assert _users(user_ids) == {}
     for leftover in (target, remover):

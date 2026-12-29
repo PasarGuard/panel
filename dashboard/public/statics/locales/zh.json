@@ -883,6 +883,9 @@
     "editAdmin": "编辑管理员",
     "profileSection": "资料与联系方式",
     "deleteAdmin": "删除管理员",
+    "parent": "所属管理员",
+    "noParent": "无所属管理员",
+    "parentHint": "如果该管理员的角色对管理员的范围为「自己的」，则可以查看和管理此管理员。",
     "deleteUsers": {
       "question": "该管理员拥有 {{count}} 个用户。如何处理这些用户？",
       "bulkQuestion": "所选管理员共拥有 {{count}} 个用户。如何处理这些用户？",
@@ -892,7 +895,8 @@
       "alsoDisable": "同时禁用这些用户",
       "delete": "删除用户",
       "deleteDescription": "用户及其数据将被永久删除。",
-      "deleteConfirm": "我了解 {{count}} 个用户将被永久删除。"
+      "deleteConfirm": "我了解 {{count}} 个用户将被永久删除。",
+      "keepDescription": "{{count}} 个用户将没有所有者。"
     },
     "username": "用户名",
     "password": "密码",
@@ -1063,7 +1067,7 @@
     "limits": "限制",
     "limitsAndFeatures": "限制与功能",
     "limitsHint": "留空以使用默认值。设置为 0 表示禁用。",
-    "roleFormHint": "带范围的用户操作使用「无」、「自己的」或「全部」。其他操作为布尔开关。",
+    "roleFormHint": "带范围的操作使用「无」、「自己的」或「全部」。其他操作为布尔开关。对于管理员，「自己的」指管理员本人及其下属管理员。",
     "scopedActionInfo": "选择权限范围：无表示拒绝访问，自己的仅限管理员自己的用户，全部表示完全访问。",
     "allowAll": "允许全部",
     "features": "功能",
@@ -1101,6 +1105,9 @@
     "allowedGroupsDescription": "限制此角色可管理的用户组。留空以允许全部。",
     "noTemplates": "没有可用模板",
     "noGroups": "没有可用分组",
+    "allowedRoles": "可分配的角色",
+    "allowedRolesDescription": "限制此角色可分配给其他管理员的角色。留空以允许所有权限不超过自身的角色。",
+    "noRoles": "没有可用角色",
     "names": {
       "administrator": "管理员",
       "operator": "操作员"
@@ -1140,6 +1147,9 @@
       },
       "admins": {
         "reset_usage": "重置管理员用量",
+        "set_status": "启用或禁用管理员",
+        "set_users_status": "启用或禁用管理员的用户",
+        "delete_users": "删除管理员的用户",
         "passkeys": "管理管理员通行密钥"
       },
       "settings": {
@@ -1186,6 +1196,7 @@
     },
     "limitFields": {
       "max_users": "最大用户数",
+      "max_admins": "最大管理员数",
       "data_limit_min": "最小流量限制",
       "data_limit_max": "最大流量限制",
       "expire_days_min": "最小到期天数",

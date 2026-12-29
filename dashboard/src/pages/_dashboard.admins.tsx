@@ -9,16 +9,16 @@ import AdminsTable from '@/features/admins/components/admins-table'
 import AdminModal from '@/features/admins/dialogs/admin-modal'
 import type { AdminRemovalChoice } from '@/features/admins/dialogs/delete-admins-dialog'
 import { adminFormDefaultValues, adminFormSchema, adminPermissionOverridesDefaultValues, type AdminFormValuesInput } from '@/features/admins/forms/admin-form'
-import { useModifyAdminById, useRemoveAdminById, useResetAdminUsageById } from '@/service/api'
+import { useBulkDisableAdmins, useBulkEnableAdmins, useRemoveAdminById, useResetAdminUsageById } from '@/service/api'
 import type { AdminDetails } from '@/service/api'
 import AdminsStatistics from '@/features/admins/components/admin-statistics'
 import { zodResolver } from '@hookform/resolvers/zod'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors'
-import { removeAdminFromAdminsCache, upsertAdminInAdminsCache } from '@/utils/adminsCache'
+import { patchAdminInAdminsCache, removeAdminFromAdminsCache, upsertAdminInAdminsCache } from '@/utils/adminsCache'
 import { useQueryClient } from '@tanstack/react-query'
 import { useGetRolesSimple } from '@/service/api'
 import { useAdmin } from '@/hooks/use-admin'
-import { hasPermission } from '@/utils/rbac'
+import { getAssignableRoleIds, hasPermission } from '@/utils/rbac'
 import { useCommandCreate } from '@/hooks/use-command-create'
 
 export default function AdminsPage() {
@@ -36,7 +36,8 @@ export default function AdminsPage() {
   })
 
   const removeAdminMutation = useRemoveAdminById()
-  const modifyAdminMutation = useModifyAdminById()
+  const enableAdminsMutation = useBulkEnableAdmins()
+  const disableAdminsMutation = useBulkDisableAdmins()
   const rolesQuery = useGetRolesSimple({ query: { enabled: canUpdateAdmins } })
   const resetUsageMutation = useResetAdminUsageById()
   const handleError = useDynamicErrorHandler()
@@ -94,21 +95,9 @@ export default function AdminsPage() {
 
     try {
       const disabled = isAdminDisabled(admin)
-      const updatedAdmin = await modifyAdminMutation.mutateAsync({
-        adminId,
-        data: {
-          status: disabled ? 'active' : 'disabled',
-          discord_webhook: admin.discord_webhook,
-          sub_template: admin.sub_template,
-          telegram_id: admin.telegram_id,
-          support_url: admin.support_url,
-          profile_title: admin.profile_title,
-          sub_domain: admin.sub_domain,
-          custom_variables: admin.custom_variables || [],
-          note: admin.note,
-        },
-      })
-      upsertAdminInAdminsCache(queryClient, updatedAdmin, { allowInsert: true })
+      // Needs admins.set_status only, while editing the admin would also need admins.update.
+      await (disabled ? enableAdminsMutation : disableAdminsMutation).mutateAsync({ data: { ids: [adminId] } })
+      patchAdminInAdminsCache(queryClient, adminId, { status: disabled ? 'active' : 'disabled', is_disabled: !disabled })
 
       toast.success(t('success', { defaultValue: 'Success' }), {
         description: t(disabled ? 'admins.enableSuccess' : 'admins.disableSuccess', {
@@ -149,6 +138,7 @@ export default function AdminsPage() {
     form.reset({
       username: admin.username,
       role_id: roleId,
+      parent_id: admin.parent_id ?? null,
       status: (admin.status || (admin.is_disabled ? 'disabled' : 'active')) === 'disabled' ? 'disabled' : 'active',
       data_limit: admin.data_limit ?? null,
       is_disabled: admin.status === 'disabled' || admin.is_disabled || undefined,
@@ -220,9 +210,14 @@ export default function AdminsPage() {
   const handleCreateAdmin = useCallback(() => {
     if (!canCreateAdmins) return
     setEditingAdmin(null)
-    form.reset(adminFormDefaultValues)
+    const assignableRoleIds = getAssignableRoleIds(currentAdmin)
+    const defaultRoleId = adminFormDefaultValues.role_id
+    form.reset({
+      ...adminFormDefaultValues,
+      role_id: !assignableRoleIds || assignableRoleIds.includes(defaultRoleId!) ? defaultRoleId : (assignableRoleIds[0] ?? defaultRoleId),
+    })
     setIsDialogOpen(true)
-  }, [canCreateAdmins, form])
+  }, [canCreateAdmins, currentAdmin, form])
 
   useCommandCreate('admin', handleCreateAdmin)
 

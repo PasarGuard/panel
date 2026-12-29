@@ -1,5 +1,6 @@
-import type { AdminFormValuesInput } from '@/features/admins/forms/admin-form'
+import { adminPermissionOverridesDefaultValues, type AdminFormValuesInput } from '@/features/admins/forms/admin-form'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import AdminFilterCombobox from '@/components/common/admin-filter-combobox'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DecimalInput } from '@/components/common/decimal-input'
@@ -14,16 +15,16 @@ import { Textarea } from '@/components/ui/textarea'
 import { CustomVariablesPopover, normalizeCustomVariableKey, VariablesPopover } from '@/components/ui/variables-popover'
 import { useAdmin } from '@/hooks/use-admin'
 import useDynamicErrorHandler from '@/hooks/use-dynamic-errors.ts'
-import { deleteAdminPasskey as deleteAdminPasskeyForAdmin, adminPasskeyRegisterOptions as getAdminPasskeyRegistrationOptionsForAdmin, listAdminPasskeys as getAdminPasskeysForAdmin, adminPasskeyRegisterVerify as registerAdminPasskeyForAdmin, useCreateAdmin, useGetRolesSimple, useModifyAdminById } from '@/service/api'
+import { deleteAdminPasskey as deleteAdminPasskeyForAdmin, adminPasskeyRegisterOptions as getAdminPasskeyRegistrationOptionsForAdmin, listAdminPasskeys as getAdminPasskeysForAdmin, adminPasskeyRegisterVerify as registerAdminPasskeyForAdmin, useCreateAdmin, useGetAdminsSimple, useGetRolesSimple, useModifyAdminById } from '@/service/api'
 import { fromBase64Url, getDefaultPasskeyName, serializeCredential } from '@/utils/passkeys'
-import type { AdminDetails, RoleLimits } from '@/service/api'
+import type { AdminDetails, AdminSimple, RoleLimits } from '@/service/api'
 import { builtInVariableKeys, normalizeCustomVariablesForPayload } from '@/features/subscriptions/components/subscription-settings-schema'
 import { upsertAdminInAdminsCache } from '@/utils/adminsCache'
 import { removeAuthToken } from '@/utils/authStorage'
-import { hasPermission } from '@/utils/rbac'
+import { canManageAdmin, getAssignableRoleIds, isOwner } from '@/utils/rbac'
 import { bytesToFormGigabytes, formatBytes, gbToBytes } from '@/utils/formatByte'
 import { useQueryClient } from '@tanstack/react-query'
-import { Bell, IdCard, KeyRound, LoaderCircle, Pencil, Plus, Sliders, Trash2, UserCog } from 'lucide-react'
+import { Bell, IdCard, KeyRound, LoaderCircle, Pencil, Plus, Sliders, Trash2, UserCog, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -52,6 +53,7 @@ const normalizePermissionOverrides = (overrides: AdminFormValuesInput['permissio
   const maxTimeoutDays = normalizeOverrideValue(overrides?.on_hold_timeout_days_max)
   return {
     max_users: normalizeOverrideValue(overrides?.max_users),
+    max_admins: normalizeOverrideValue(overrides?.max_admins),
     data_limit_min: normalizeOverrideValue(overrides?.data_limit_min),
     data_limit_max: normalizeOverrideValue(overrides?.data_limit_max),
     expire_min: minDays === null ? null : Math.round(minDays * SECONDS_PER_DAY),
@@ -99,13 +101,16 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
   const modifyAdminMutation = useModifyAdminById()
   const rolesQuery = useGetRolesSimple()
   const selectedRoleId = form.watch('role_id')
+  const parentId = form.watch('parent_id')
   const isEditingCurrentAdmin = Boolean(editingAdmin && currentAdminDetails && ((currentAdminDetails.id != null && editingAdminId === currentAdminDetails.id) || form.getValues('username') === currentAdminDetails.username))
   const passkeyAdminId = editingAdminId ?? (isEditingCurrentAdmin ? currentAdminDetails?.id : null)
   const canManagePasskeys = Boolean(
     editingAdmin &&
     passkeyAdminId != null &&
-    (isEditingCurrentAdmin || hasPermission(currentAdminDetails, 'admins', 'passkeys')),
+    (isEditingCurrentAdmin || canManageAdmin(currentAdminDetails, 'passkeys', { id: editingAdminId, parent_id: parentId })),
   )
+  const canSetStatus = !editingAdmin || canManageAdmin(currentAdminDetails, 'set_status', { id: editingAdminId, parent_id: parentId })
+  const canSetParent = isOwner(currentAdminDetails) && !(editingAdmin && selectedRoleId === 1)
   const canRegisterPasskeys = Boolean(canManagePasskeys && isEditingCurrentAdmin)
   const [passkeys, setPasskeys] = useState<Array<{ id: number; name: string }>>([])
   const [passkeysLoading, setPasskeysLoading] = useState(false)
@@ -124,8 +129,11 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
       }
     })
 
-    return Array.from(rolesById.values()).sort((a, b) => a.id - b.id)
-  }, [rolesQuery.data])
+    const assignableRoleIds = getAssignableRoleIds(currentAdminDetails)
+    return Array.from(rolesById.values())
+      .filter(role => !assignableRoleIds || assignableRoleIds.includes(role.id))
+      .sort((a, b) => a.id - b.id)
+  }, [rolesQuery.data, currentAdminDetails])
   const selectedRoleExists = selectedRoleId == null || roleOptions.some(role => role.id === selectedRoleId)
 
   useEffect(() => {
@@ -253,10 +261,13 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
         : dataLimitHasValue
           ? { data_limit: normalizeDataLimit(values.data_limit) }
           : {}
+      // 0 leaves the admin without a parent
+      const parentPayload = canSetParent && form.formState.dirtyFields.parent_id ? { parent_id: values.parent_id ?? 0 } : {}
       const editData = {
         password: values.password || undefined,
         ...(form.formState.dirtyFields.status ? { status: values.status || 'active' } : {}),
         ...dataLimitPayload,
+        ...parentPayload,
         // The admin list hides webhooks from some admins: an untouched field may be empty although a webhook is saved
         ...(form.formState.dirtyFields.discord_webhook ? { discord_webhook: values.discord_webhook } : {}),
         sub_domain: values.sub_domain,
@@ -301,6 +312,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
           password: values.password, // Ensure password is present
           status: values.status || 'active',
           ...dataLimitPayload,
+          ...parentPayload,
           discord_webhook: values.discord_webhook,
           sub_domain: values.sub_domain,
           sub_template: values.sub_template,
@@ -332,6 +344,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
         'password',
         'passwordConfirm',
         'role_id',
+        'parent_id',
         'status',
         'data_limit',
         'discord_webhook',
@@ -401,7 +414,9 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                             )}
                             {!selectedRoleExists && !isOwnerAdmin && selectedRoleId != null && (
                               <SelectItem value={String(selectedRoleId)} disabled>
-                                {t('adminRoles.currentRoleUnavailable', { defaultValue: 'Current role unavailable' })}
+                                {isEditingCurrentAdmin && currentAdminDetails?.role?.name
+                                  ? t(`adminRoles.names.${currentAdminDetails.role.name}`, { defaultValue: currentAdminDetails.role.name })
+                                  : t('adminRoles.currentRoleUnavailable', { defaultValue: 'Current role unavailable' })}
                               </SelectItem>
                             )}
                             {roleOptions.map(role => (
@@ -464,7 +479,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('status', { defaultValue: 'Status' })}</FormLabel>
-                      <Select value={field.value || 'active'} onValueChange={field.onChange}>
+                      <Select value={field.value || 'active'} onValueChange={field.onChange} disabled={!canSetStatus}>
                         <FormControl>
                           <SelectTrigger>
                             <SelectValue placeholder={t('status', { defaultValue: 'Status' })} />
@@ -480,6 +495,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                   )}
                 />
                 <AdminDataLimitField form={form} />
+                {canSetParent && <AdminParentField form={form} editingAdmin={!!editingAdmin} editingAdminId={editingAdminId} currentAdmin={currentAdminDetails} />}
               </div>
 
               {/* Advanced settings: collapsed by default */}
@@ -879,7 +895,7 @@ export default function AdminModal({ isDialogOpen, onOpenChange, editingAdminId,
                     <div className="flex items-center gap-2">
                       <Sliders className="h-4 w-4" />
                       <span>{t('admins.permissionOverrides', { defaultValue: 'Permission overrides' })}</span>
-                      <span className="text-muted-foreground text-xs">{permissionOverridesCount}/9</span>
+                      <span className="text-muted-foreground text-xs">{permissionOverridesCount}/{Object.keys(adminPermissionOverridesDefaultValues).length}</span>
                     </div>
                   </AccordionTrigger>
                   <AccordionContent className="px-1 pt-1">
@@ -913,25 +929,46 @@ function PermissionOverridesFields({ form }: { form: AdminForm }) {
 
   return (
     <div className="space-y-3">
-      <FormField
-        control={form.control}
-        name="permission_overrides.max_users"
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel className="text-xs">{t('adminRoles.limitFields.max_users', { defaultValue: 'Max users' })}</FormLabel>
-            <FormControl>
-              <DecimalInput
-                placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
-                value={typeof field.value === 'number' ? field.value : null}
-                emptyValue={null as any}
-                zeroValue={0}
-                onValueChange={value => field.onChange(value ?? null)}
-              />
-            </FormControl>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FormField
+          control={form.control}
+          name="permission_overrides.max_users"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs">{t('adminRoles.limitFields.max_users', { defaultValue: 'Max users' })}</FormLabel>
+              <FormControl>
+                <DecimalInput
+                  placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
+                  value={typeof field.value === 'number' ? field.value : null}
+                  emptyValue={null as any}
+                  zeroValue={0}
+                  onValueChange={value => field.onChange(value ?? null)}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="permission_overrides.max_admins"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs">{t('adminRoles.limitFields.max_admins', { defaultValue: 'Max admins' })}</FormLabel>
+              <FormControl>
+                <DecimalInput
+                  placeholder={t('adminRoles.unlimited', { defaultValue: 'Unlimited' })}
+                  value={typeof field.value === 'number' ? field.value : null}
+                  emptyValue={null as any}
+                  zeroValue={0}
+                  onValueChange={value => field.onChange(value ?? null)}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <BytesLimitField form={form} name="permission_overrides.data_limit_min" labelKey="adminRoles.limitFields.data_limit_min" />
@@ -953,6 +990,68 @@ function PermissionOverridesFields({ form }: { form: AdminForm }) {
         <NumberLimitField form={form} name="permission_overrides.on_hold_timeout_days_max" labelKey="adminRoles.limitFields.on_hold_timeout_days_max" />
       </div>
     </div>
+  )
+}
+
+function AdminParentField({
+  form,
+  editingAdmin,
+  editingAdminId,
+  currentAdmin,
+}: {
+  form: AdminForm
+  editingAdmin: boolean
+  editingAdminId?: number | null
+  currentAdmin: AdminDetails | null
+}) {
+  const { t } = useTranslation()
+  const parentId = form.watch('parent_id')
+  const [picked, setPicked] = useState<AdminSimple | null>(null)
+  const parentQuery = useGetAdminsSimple({ ids: parentId ? [parentId] : [] }, { query: { enabled: parentId != null && picked?.id !== parentId } })
+  // A new admin belongs to whoever creates it until another admin is picked.
+  const username =
+    parentId === undefined && !editingAdmin
+      ? currentAdmin?.id != null
+        ? currentAdmin.username
+        : ''
+      : parentId == null
+        ? ''
+        : picked?.id === parentId
+          ? picked.username
+          : (parentQuery.data?.admins[0]?.username ?? `#${parentId}`)
+
+  return (
+    <FormField
+      control={form.control}
+      name="parent_id"
+      render={({ field }) => (
+        <FormItem className="sm:col-span-2">
+          <FormLabel>{t('admins.parent', { defaultValue: 'Belongs to' })}</FormLabel>
+          <div className="flex items-center gap-2">
+            <AdminFilterCombobox
+              value={username}
+              onValueChange={() => undefined}
+              onAdminSelect={admin => {
+                setPicked(admin)
+                field.onChange(admin?.id ?? null)
+              }}
+              includeAllOption={false}
+              excludeIds={editingAdminId != null ? [editingAdminId] : undefined}
+              placeholder={t('admins.noParent', { defaultValue: 'No admin' })}
+            />
+            {username !== '' && (
+              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" title={t('remove', { defaultValue: 'Remove' })} onClick={() => field.onChange(null)}>
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+          <p className="text-muted-foreground text-xs">
+            {t('admins.parentHint', { defaultValue: 'That admin can see and manage this one if its role has the "own" scope on admins.' })}
+          </p>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
   )
 }
 
