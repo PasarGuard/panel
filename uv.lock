@@ -1195,7 +1195,7 @@ requires-dist = [
     { name = "qrcode", specifier = ">=8.3.1" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.10" },
-    { name = "sse-starlette", specifier = ">=4.0.2" },
+    { name = "sse-starlette", specifier = ">=4.0.3" },
     { name = "typer", specifier = ">=0.29.5" },
     { name = "uvicorn", specifier = "==0.58.0" },
     { name = "uvloop", marker = "sys_platform != 'win32'", specifier = ">=0.24.0" },
@@ -1823,15 +1823,15 @@ wheels = [
 
 [[package]]
 name = "sse-starlette"
-version = "4.0.2"
+version = "4.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/da/71994d1a28a031c9b295196317ce1131c0c2f6e015ecfff7f2613cd33793/sse_starlette-4.0.2.tar.gz", hash = "sha256:525f5965119cfe176966e305a54cd21ffe804df812e8d77263626c4e15859cc5", size = 61057, upload-time = "2026-12-25T13:19:11.544Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/af/24c17900062dc8707632fa44de66573d6dc587d4fb3fe270a0f74be3c9a2/sse_starlette-4.0.3.tar.gz", hash = "sha256:e5c1b6f43ff93c072b086902b8be604d94c74baa804901e2d0c8aac1adf751e4", size = 61666, upload-time = "2026-12-26T12:11:44.477Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/a7/23048865d42f11e6123915fa829dfe96c15aac737e930827161bf61a9561/sse_starlette-4.0.2-py3-none-any.whl", hash = "sha256:e35ab25d2e5331e7e3bdb86dff5b962561445e599f0e3877bc63721dd5d8b0d3", size = 24089, upload-time = "2026-12-25T13:19:09.963Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/79/8c3013eaa33ebb0b9fb4c809f62863347e996eba5028f45548ae925dc5ab/sse_starlette-4.0.3-py3-none-any.whl", hash = "sha256:bc6cd3ba338313a10e4c44329e4ae1382d95e86bc6ea1349db3c390eef033384", size = 23941, upload-time = "2026-12-26T12:11:42.895Z" },
 ]
 
 [[package]]
