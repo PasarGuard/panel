@@ -203,13 +203,43 @@ async def test_telegram_admin_messages_escape_role_name_and_client_ip(monkeypatc
     )
     await telegram_admin.create_admin(admin, "owner")
     await telegram_admin.modify_admin(admin, "owner")
-    await telegram_admin.admin_login("reseller", "secret", "<x", success=False)
+    await telegram_admin.admin_login("reseller", "<x", success=False)
 
     assert len(sent) == 3
     for message in sent:
         assert _raw_markup(message) == []
     assert "&lt;b&gt;Resellers &amp; co" in sent[0]
     assert "<code>&lt;x</code>" in sent[2]
+    assert "Password" not in sent[2]
+    import inspect
+
+    assert "password" not in inspect.signature(telegram_admin.admin_login).parameters
+
+
+async def test_discord_admin_login_message_has_no_password(monkeypatch):
+    from app.notification.discord import admin as discord_admin
+
+    sent: list[dict] = []
+
+    async def fake_send(data, webhook):
+        sent.append(data)
+
+    async def fake_settings():
+        return SimpleNamespace(notify_discord=True)
+
+    monkeypatch.setattr(discord_admin, "send_discord_webhook", fake_send)
+    monkeypatch.setattr(discord_admin, "notification_settings", fake_settings)
+    monkeypatch.setattr(discord_admin, "get_discord_webhook", lambda settings, entity: "https://discord.invalid/hook")
+
+    await discord_admin.admin_login("reseller", "203.0.113.7", success=False)
+
+    assert len(sent) == 1
+    description = sent[0]["embeds"][0]["description"]
+    assert "reseller" in description and "203.0.113.7" in description
+    assert "Password" not in description
+    import inspect
+
+    assert "password" not in inspect.signature(discord_admin.admin_login).parameters
 
 
 async def test_telegram_node_messages_escape_reported_values(monkeypatch):
