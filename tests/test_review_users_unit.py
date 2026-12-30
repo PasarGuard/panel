@@ -52,6 +52,10 @@ def _user(user_id: int, *, next_plan=None) -> SimpleNamespace:
     return SimpleNamespace(id=user_id, username=f"u{user_id}", next_plan=next_plan)
 
 
+async def _update_status(_db, users, _status, *, condition=None):
+    return users
+
+
 @pytest.mark.asyncio
 async def test_apply_status_changes_syncs_plain_users_in_one_call():
     users = [_user(1), _user(2), _user(3)]
@@ -60,7 +64,7 @@ async def test_apply_status_changes_syncs_plain_users_in_one_call():
         return SimpleNamespace(id=db_user.id, username=db_user.username)
 
     with (
-        patch("app.jobs.review_users.update_users_status", new_callable=AsyncMock) as update_status,
+        patch("app.jobs.review_users.update_users_status", side_effect=_update_status) as update_status,
         patch("app.jobs.review_users.sync_users", new_callable=AsyncMock) as sync,
         patch.object(review_users.user_operator, "validate_user", side_effect=_validate),
         patch("app.jobs.review_users.notification.bulk_user_status_change", new_callable=AsyncMock) as status_change,
@@ -88,7 +92,7 @@ async def test_apply_status_changes_resets_next_plan_users_separately():
         return SimpleNamespace(id=db_user.id, username=db_user.username)
 
     with (
-        patch("app.jobs.review_users.update_users_status", new_callable=AsyncMock) as update_status,
+        patch("app.jobs.review_users.update_users_status", side_effect=_update_status) as update_status,
         patch("app.jobs.review_users.sync_users", new_callable=AsyncMock) as sync,
         patch.object(review_users.user_operator, "validate_user", side_effect=_validate),
         patch("app.jobs.review_users.notification.bulk_user_status_change", new_callable=AsyncMock),
