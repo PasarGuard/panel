@@ -6,6 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import notification, scheduler
 from app.db import GetDB
 from app.db.crud.user import (
+    ON_HOLD_CONNECTED,
+    ON_HOLD_READY,
+    ON_HOLD_TIMED_OUT,
     REVIEW_CONDITIONS,
     bulk_create_notification_reminders,
     get_active_to_expire_users,
@@ -13,8 +16,9 @@ from app.db.crud.user import (
     get_days_left_reached_users,
     get_on_hold_to_active_users,
     get_usage_percentage_reached_users,
+    get_users_by_ids,
     reload_review_users,
-    remove_users,
+    remove_users_matching,
     reset_user_by_next,
     start_users_expire,
     update_users_status,
@@ -81,26 +85,32 @@ async def apply_status_changes(
     if not next_plan_users:
         return
 
-    # Read ids up front: a rollback below expires every loaded user, primary keys included.
+    # Read these up front: a rollback below expires every loaded user, primary keys included.
     user_ids = [db_user.id for db_user in next_plan_users]
+    usernames = [db_user.username for db_user in next_plan_users]
     reset_ids: list[int] = []
     reset_users: list[User] = []
-    for index, db_user in enumerate(next_plan_users):
-        username = db_user.username
+    for index, (db_user, username) in enumerate(zip(next_plan_users, usernames)):
         try:
-            reset_users.append(
-                await reset_user_by_next(
-                    db,
-                    db_user,
-                    clean_chart_data=(await general_settings()).usage.reset_usage_clean_chart_data,
-                )
+            reset_user = await reset_user_by_next(
+                db,
+                db_user,
+                clean_chart_data=(await general_settings()).usage.reset_usage_clean_chart_data,
+                condition=REVIEW_CONDITIONS[status],
             )
-            reset_ids.append(user_ids[index])
         except Exception:
             # One bad next plan must not stall every user after it: skip it, the next run retries it.
             logger.exception(f'Failed to activate next plan of user "{username}", skipped')
+            reset_user = None
+        if reset_user is None:
+            # Also a user renewed since the job selected it: it keeps its next plan
             await db.rollback()
             await reload_review_users(db, reset_ids + user_ids[index + 1 :])
+            continue
+        reset_users.append(reset_user)
+        reset_ids.append(user_ids[index])
+    if not reset_users:
+        return
     await sync_users(reset_users)
     await _notify_next_plan(reset_users)
 
@@ -122,13 +132,27 @@ async def remove_on_hold_users(db: AsyncSession, db_users: list[User]):
 
     # Await node cleanup for every user before touching the database.
     # If the node update fails (serialization error, NATS publish failure, etc.)
-    # an exception is raised here and remove_users is never called, leaving the
+    # an exception is raised here and nothing is deleted, leaving the
     # rows intact so the next job cycle can retry.
     for user in users:
         await sync_remove_user_awaited(user)
 
     # Node updates confirmed – now commit the database deletions atomically.
-    await remove_users(db, db_users)
+    # A user edited since the job selected it is kept, and goes back to the nodes.
+    removed_ids = await remove_users_matching(db, [user.id for user in users], ON_HOLD_TIMED_OUT)
+    if kept_ids := [user.id for user in users if user.id not in removed_ids]:
+        kept_users = await get_users_by_ids(
+            db,
+            kept_ids,
+            load_admin_role=True,
+            load_group_inbounds=True,
+            load_usage_logs=False,
+            populate_existing=True,
+        )
+        await sync_users(kept_users)
+        users = [user for user in users if user.id in removed_ids]
+    if not users:
+        return
 
     # A delivery re-reads the database, so one that ran before the commit sent
     # these users as still on hold. Queue the removals again now that they are gone.
@@ -150,18 +174,22 @@ async def on_hold_to_active_users_job():
             # traffic since their last edit. The timeout action is only for the latter: a user who started
             # using the service is always activated.
             timed_out_users: list[User] = []
+            condition = ON_HOLD_READY
             if settings.on_hold_timeout_action != OnHoldTimeoutAction.activate:
                 timed_out_users = [user for user in on_hold_users if not user.came_online]
                 on_hold_users = [user for user in on_hold_users if user.came_online]
+                condition = ON_HOLD_CONNECTED
 
             if on_hold_users:
-                updated_users = await start_users_expire(db, on_hold_users)
+                updated_users = await start_users_expire(db, on_hold_users, condition=condition)
                 await apply_status_changes(db, updated_users, UserStatus.active)
 
             if timed_out_users:
                 match settings.on_hold_timeout_action:
                     case OnHoldTimeoutAction.disable:
-                        updated_users = await update_users_status(db, timed_out_users, UserStatus.disabled)
+                        updated_users = await update_users_status(
+                            db, timed_out_users, UserStatus.disabled, condition=ON_HOLD_TIMED_OUT
+                        )
                         await apply_status_changes(
                             db, updated_users, UserStatus.disabled, UserEventReason.on_hold_timeout
                         )
