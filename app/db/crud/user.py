@@ -25,6 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, load_only, selectinload, with_expression
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql import CompoundSelect, Select
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import coalesce
@@ -2303,7 +2304,7 @@ async def update_users_status(
         condition: If provided, only update the users that still match it when the row is written.
 
     Returns:
-        list[User]: The updated user objects.
+        list[User]: The user objects whose row this call updated.
     """
     if not users:
         return []
@@ -2314,24 +2315,33 @@ async def update_users_status(
         selected.append(condition)
     changed_at = datetime.now(UTC)
     reseted_usage = _snapshot_reseted_usage(users)
+    returning = db.bind.dialect.update_returning
+    if condition is not None and not returning:
+        # MySQL/MariaDB cannot return the updated rows: lock the matching ones first, then update exactly those
+        locked = select(User.id).where(*selected).order_by(User.id).with_for_update()
+        user_ids = (await db.execute(locked)).scalars().all()
+        selected = [User.id.in_(user_ids)]
     stmt = (
         update(User)
         .where(locked_in_id_order(db, User, *selected))
         .values(status=status, last_status_change=changed_at)
         .execution_options(synchronize_session=False)
     )
-    await db.execute(stmt)
-    if condition is not None:
-        updated = select(User.id).where(User.id.in_(user_ids), User.status == status)
-        updated_ids = set((await db.execute(updated)).scalars().all())
-        users = [user for user in users if user.id in updated_ids]
+    if returning:
+        user_ids = (await db.execute(stmt.returning(User.id))).scalars().all()
+    elif user_ids:
+        await db.execute(stmt)
     await db.commit()
 
+    updated_ids = set(user_ids)
+    users = [user for user in users if user.id in updated_ids]
     # These users were eager-loaded by the scheduled status queries. Keep their
     # relationships intact instead of refreshing every user after the bulk update.
+    # The values are already saved: a plain assignment would write them again on the next commit
+    # of this session, over an edit that was committed in between.
     for user in users:
-        user.status = status
-        user.last_status_change = changed_at
+        set_committed_value(user, "status", status)
+        set_committed_value(user, "last_status_change", changed_at)
     _restore_reseted_usage(users, reseted_usage)
     return users
 

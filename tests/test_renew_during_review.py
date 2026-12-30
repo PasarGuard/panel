@@ -18,9 +18,10 @@ from app.db.crud.user import (
     reset_user_data_usage,
     update_users_status,
 )
-from app.db.models import User, UserStatus
+from app.db.models import NextPlan, User, UserStatus
 from app.jobs import review_users
 from app.models.proxy import ProxyTable
+from app.models.settings import General
 from app.models.user import UserModify
 from app.operation import OperatorType, user as user_module
 from app.operation.user import UserOperation
@@ -38,6 +39,13 @@ ENDED = {
 RENEW = {
     UserStatus.expired: UserModify(expire=dt.now(UTC) + td(days=30)),
     UserStatus.limited: UserModify(data_limit=1000),
+}
+
+
+# An edit that leaves the user past its limit, so it sets the ended status itself
+STILL_ENDED = {
+    UserStatus.expired: UserModify(expire=dt.now(UTC) - td(days=1)),
+    UserStatus.limited: UserModify(data_limit=150),
 }
 
 
@@ -92,6 +100,54 @@ async def test_edit_commits_between_the_select_and_the_update_of_the_job(session
     assert [user.username for user in updated] == [ended]
     assert await _status(session_factory, renewed) == UserStatus.active
     assert await _status(session_factory, ended) == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [UserStatus.expired, UserStatus.limited])
+async def test_job_skips_a_user_that_an_edit_already_ended(session_factory, status):  # noqa: F811
+    username = await _add_user(session_factory, **ENDED[status])
+
+    async with session_factory() as edit_db, session_factory() as job_db:
+        users = [user for user in await SELECT[status](job_db) if user.username == username]
+        edited = await modify_user(edit_db, await get_user(edit_db, username), STILL_ENDED[status])
+        assert edited.status == status
+        assert await update_users_status(job_db, users, status, condition=REVIEW_CONDITIONS[status]) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [UserStatus.expired, UserStatus.limited])
+async def test_next_plan_commit_keeps_a_user_renewed_after_the_update(session_factory, status, monkeypatch):  # noqa: F811
+    renewed = await _add_user(session_factory, **ENDED[status])
+    ended = await _add_user(session_factory, **ENDED[status])
+    with_plan = await _add_user(session_factory, **ENDED[status])
+
+    async with session_factory() as db:
+        user = await get_user(db, with_plan)
+        db.add(NextPlan(user_id=user.id, user_template_id=None, data_limit=5000, expire=86400))
+        await db.commit()
+
+    async def renew_after_the_update(users):
+        # The job has committed the ended users by now, and has not started with the next plans
+        if renewed in [user.username for user in users]:
+            assert await _status(session_factory, renewed) == status
+            async with session_factory() as edit_db:
+                await modify_user(edit_db, await get_user(edit_db, renewed), RENEW[status])
+
+    monkeypatch.setattr(review_users, "general_settings", AsyncMock(return_value=General()))
+    monkeypatch.setattr(review_users, "sync_users", renew_after_the_update)
+    monkeypatch.setattr(review_users, "_notify_status_change", AsyncMock())
+    monkeypatch.setattr(review_users, "_notify_next_plan", AsyncMock())
+
+    async with session_factory() as job_db:
+        users = [user for user in await SELECT[status](job_db) if user.username in (renewed, ended, with_plan)]
+        assert len(users) == 3
+        await review_users.apply_status_changes(job_db, users, status)
+
+    assert await _status(session_factory, renewed) == UserStatus.active
+    assert await _status(session_factory, ended) == status
+    async with session_factory() as db:
+        user = await get_user(db, with_plan)
+        assert (user.status, user.data_limit, user.next_plan) == (UserStatus.active, 5000, None)
 
 
 @pytest.mark.asyncio
