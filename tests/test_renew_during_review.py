@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 
 from app.db.crud.user import (
     REVIEW_CONDITIONS,
@@ -18,9 +19,21 @@ from app.db.crud.user import (
     modify_user,
     reset_user_by_next,
     reset_user_data_usage,
+    revoke_user_sub,
     update_users_status,
 )
-from app.db.models import NextPlan, User, UserStatus
+from app.db.crud.wireguard import ensure_wireguard_subnet_pools
+from app.db.models import (
+    CoreConfig,
+    CoreType,
+    Group,
+    NextPlan,
+    ProxyInbound,
+    User,
+    UserStatus,
+    UserStatusCreate,
+    UserTemplate,
+)
 from app.jobs import review_users
 from app.models.proxy import ProxyTable
 from app.models.settings import General, OnHoldTimeoutAction
@@ -259,7 +272,13 @@ def _on_hold(**values) -> dict:
     return {**on_hold, "on_hold_timeout": now - td(minutes=1), **values}
 
 
-async def _run_on_hold_job(session_factory, monkeypatch, action, edit) -> tuple[AsyncMock, AsyncMock]:  # noqa: F811
+async def _run_on_hold_job(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    action,
+    edit,
+    sync: AsyncMock | None = None,
+) -> tuple[AsyncMock, AsyncMock]:
     """Run the job with the edit committed right after the job selected its users."""
 
     async def select_then_edit(db):
@@ -269,7 +288,7 @@ async def _run_on_hold_job(session_factory, monkeypatch, action, edit) -> tuple[
         return users
 
     settings = General(on_hold_timeout_action=action)
-    sync, removed = AsyncMock(), AsyncMock()
+    sync, removed = sync or AsyncMock(), AsyncMock()
     monkeypatch.setattr(review_users, "GetDB", session_factory)
     monkeypatch.setattr(review_users, "get_on_hold_to_active_users", select_then_edit)
     monkeypatch.setattr(review_users, "general_settings", AsyncMock(return_value=settings))
@@ -333,6 +352,24 @@ async def test_on_hold_job_keeps_a_user_whose_timeout_was_extended(session_facto
         assert [user.username for user in removed.call_args.args[0]] == [untouched]
     else:
         assert list(_synced(sync)) == [untouched]
+
+
+@pytest.mark.asyncio
+async def test_deleted_users_leave_the_nodes_when_the_kept_ones_cannot_be_sent(session_factory, monkeypatch):  # noqa: F811
+    extended = await _add_user(session_factory, **_on_hold())
+    untouched = await _add_user(session_factory, **_on_hold())
+
+    async def extend(db):
+        await modify_user(db, await get_user(db, extended), UserModify(on_hold_timeout=dt.now(UTC) + td(days=7)))
+
+    failing_sync = AsyncMock(side_effect=RuntimeError("sync failed"))
+    with pytest.raises(RuntimeError, match="sync failed"):
+        await _run_on_hold_job(session_factory, monkeypatch, OnHoldTimeoutAction.delete, extend, failing_sync)
+
+    async with session_factory() as db:
+        assert await get_user(db, untouched) is None
+    # The delete is committed, so its second removal must not depend on the other users of the batch
+    assert [call.args[0].username for call in review_users.sync_remove_user.await_args_list] == [untouched]
 
 
 @pytest.mark.asyncio
@@ -445,6 +482,105 @@ async def test_next_plan_carries_over_the_traffic_of_an_edited_limit(session_fac
 
     async with session_factory() as db:
         assert (await get_user(db, username)).data_limit == 5000 + 3000 - 200
+
+
+@pytest.mark.asyncio
+async def test_next_plan_without_an_expire_replaces_the_expire_of_an_edit(session_factory, monkeypatch):  # noqa: F811
+    username = await _add_user(session_factory, **ENDED[UserStatus.limited])
+    await _add_next_plan(session_factory, username, expire=0)
+
+    async def set_expire(db):
+        await modify_user(db, await get_user(db, username), UserModify(expire=dt.now(UTC) + td(days=1)))
+
+    await _run_next_plans(session_factory, monkeypatch, UserStatus.limited, [username], set_expire)
+
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        assert (user.status, user.data_limit, user.expire) == (UserStatus.active, 5000, None)
+
+
+@pytest.mark.asyncio
+async def test_on_hold_plan_does_not_start_with_an_earlier_connection(session_factory, monkeypatch):  # noqa: F811
+    template_id, _ = await _add_wireguard_template(
+        session_factory, status=UserStatusCreate.on_hold, expire_duration=86400
+    )
+    username = await _add_user(session_factory, **ENDED[UserStatus.expired])
+    await _add_next_plan(session_factory, username, user_template_id=template_id)
+
+    async def connect(db):
+        await db.execute(update(User).where(User.username == username).values(online_at=dt.now(UTC)))
+        await db.commit()
+
+    await _run_next_plans(session_factory, monkeypatch, UserStatus.expired, [username], connect)
+
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        assert (user.status, user.online_at) == (UserStatus.on_hold, None)
+
+
+async def _add_wireguard_template(session_factory, **values) -> tuple[int, dict[str, int]]:  # noqa: F811
+    """A template whose group gives access to a WireGuard core, and two more groups."""
+    async with session_factory() as db:
+        inbound = ProxyInbound(tag="wg0")
+        groups = [Group(name=name, inbounds=[inbound]) for name in ("plan", "before", "added")]
+        template = UserTemplate(
+            name="plan",
+            username_prefix=None,
+            username_suffix=None,
+            extra_settings=None,
+            groups=groups[:1],
+            data_limit=5000,
+            **values,
+        )
+        core = CoreConfig(name="wg", config={"interface_name": "wg0", "address": ["10.77.0.1/24"]}, type=CoreType.wg)
+        db.add_all([inbound, *groups, template, core])
+        await db.flush()
+        await ensure_wireguard_subnet_pools(db)
+        await db.commit()
+        return template.id, {group.name: group.id for group in groups}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [UserStatus.expired, UserStatus.limited])
+async def test_next_plan_keeps_the_credentials_of_a_revoke(session_factory, monkeypatch, status):  # noqa: F811
+    template_id, _ = await _add_wireguard_template(session_factory)
+    username = await _add_user(session_factory, **ENDED[status])
+    await _add_next_plan(session_factory, username, user_template_id=template_id)
+    revoked = {}
+
+    async def revoke(db):
+        revoked.update((await revoke_user_sub(db, await get_user(db, username))).proxy_settings)
+
+    await _run_next_plans(session_factory, monkeypatch, status, [username], revoke)
+
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        assert (user.status, user.data_limit, user.next_plan) == (UserStatus.active, 5000, None)
+        # The plan gives the user its peer IP and keys, and leaves the new credentials alone
+        assert user.proxy_settings["wireguard"]["peer_ips"]
+        assert {**user.proxy_settings, "wireguard": None} == {**revoked, "wireguard": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edited_groups", [["before", "added"], ["added"], ["plan"]])
+async def test_next_plan_replaces_the_groups_of_an_edit(session_factory, monkeypatch, edited_groups):  # noqa: F811
+    template_id, group_ids = await _add_wireguard_template(session_factory)
+    username = await _add_user(session_factory, **ENDED[UserStatus.expired])
+    async with session_factory() as db:
+        await modify_user(db, await get_user(db, username), UserModify(group_ids=[group_ids["before"]]))
+    await _add_next_plan(session_factory, username, user_template_id=template_id)
+
+    async def change_groups(db):
+        edit = UserModify(group_ids=[group_ids[name] for name in edited_groups])
+        await modify_user(db, await get_user(db, username), edit)
+
+    await _run_next_plans(session_factory, monkeypatch, UserStatus.expired, [username], change_groups)
+
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        assert (user.status, user.next_plan) == (UserStatus.active, None)
+        assert [group.name for group in user.groups] == ["plan"]
+        assert len(user.proxy_settings["wireguard"]["peer_ips"]) == 1
 
 
 @pytest.mark.asyncio

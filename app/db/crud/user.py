@@ -90,6 +90,7 @@ from .general import (
 from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
+    ensure_wireguard_subnet_pools,
     lock_all_subnets,
     lock_users_subnets,
     release_allocations,
@@ -1661,7 +1662,16 @@ def build_revoked_proxy_settings(db_user: User) -> dict:
 async def _next_plan_is_due(db: AsyncSession, db_user: User, condition: ColumnElement[bool]) -> bool:
     """Lock the user and check that it still matches the condition and still has the next plan it was loaded with."""
     # The plan is computed from these, or SQLAlchemy leaves them out of the UPDATE when they equal the loaded value
-    columns = (User.data_limit, User.used_traffic, User.data_limit_reset_strategy)
+    columns = (
+        User.data_limit,
+        User.used_traffic,
+        User.data_limit_reset_strategy,
+        User.proxy_settings,
+        User._expire,
+        User.online_at,
+        User.on_hold_expire_duration,
+        User.on_hold_timeout,
+    )
     locked = select(*columns).where(User.id == db_user.id, condition).with_for_update(key_share=True)
     row = (await db.execute(locked)).one_or_none()
     if row is None:
@@ -1672,6 +1682,15 @@ async def _next_plan_is_due(db: AsyncSession, db_user: User, condition: ColumnEl
         return False
     for column, value in zip(columns, row):
         set_committed_value(db_user, column.key, value)
+    if db_user.next_plan.user_template_id is not None:
+        # The template replaces the groups, so SQLAlchemy has to know the ones that are stored now
+        groups = (
+            select(Group)
+            .join(users_groups_association, users_groups_association.c.groups_id == Group.id)
+            .where(users_groups_association.c.user_id == db_user.id)
+            .with_for_update(of=users_groups_association)
+        )
+        set_committed_value(db_user, "groups", list((await db.scalars(groups)).unique()))
     return True
 
 
@@ -1696,14 +1715,19 @@ async def reset_user_by_next(
     """
     if condition is not None and db_user.next_plan is None:
         return None
-    if db_user.next_plan.user_template_id is not None:
+    has_template = db_user.next_plan.user_template_id is not None
+    if has_template:
         await db_user.next_plan.awaitable_attrs.user_template
         await db_user.next_plan.user_template.awaitable_attrs.groups
+    if condition is not None:
+        if has_template:
+            # The allocation below needs the subnet rows, and every writer locks them before user rows
+            await ensure_wireguard_subnet_pools(db)
+        if not await _next_plan_is_due(db, db_user, condition):
+            return None
+    if has_template:
         db_user.groups = db_user.next_plan.user_template.groups
         await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
-    # Not earlier: the allocation above locks subnet rows, which every writer takes before user rows.
-    if condition is not None and not await _next_plan_is_due(db, db_user, condition):
-        return None
 
     now = datetime.now(UTC)
     db_user.status = UserStatus.active

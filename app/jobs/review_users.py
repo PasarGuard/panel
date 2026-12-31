@@ -140,7 +140,24 @@ async def remove_on_hold_users(db: AsyncSession, db_users: list[User]):
     # Node updates confirmed – now commit the database deletions atomically.
     # A user edited since the job selected it is kept, and goes back to the nodes.
     removed_ids = await remove_users_matching(db, [user.id for user in users], ON_HOLD_TIMED_OUT)
-    if kept_ids := [user.id for user in users if user.id not in removed_ids]:
+    kept_ids = [user.id for user in users if user.id not in removed_ids]
+    removed_users = [user for user in users if user.id in removed_ids]
+
+    # A delivery re-reads the database, so one that ran before the commit sent
+    # these users as still on hold. Queue the removals again now that they are gone,
+    # before the kept users: loading or sending those can fail.
+    for user in removed_users:
+        await sync_remove_user(user)
+
+    # Notifications and logging run after successful removal, same as before.
+    if removed_users:
+        asyncio.create_task(
+            notification.bulk_remove_users(removed_users, SYSTEM_ADMIN, UserEventReason.on_hold_timeout)
+        )
+    for user in removed_users:
+        logger.info(f'User "{user.username}" removed after on-hold timeout')
+
+    if kept_ids:
         kept_users = await get_users_by_ids(
             db,
             kept_ids,
@@ -150,19 +167,6 @@ async def remove_on_hold_users(db: AsyncSession, db_users: list[User]):
             populate_existing=True,
         )
         await sync_users(kept_users)
-        users = [user for user in users if user.id in removed_ids]
-    if not users:
-        return
-
-    # A delivery re-reads the database, so one that ran before the commit sent
-    # these users as still on hold. Queue the removals again now that they are gone.
-    for user in users:
-        await sync_remove_user(user)
-
-    # Notifications and logging run after successful removal, same as before.
-    asyncio.create_task(notification.bulk_remove_users(users, SYSTEM_ADMIN, UserEventReason.on_hold_timeout))
-    for user in users:
-        logger.info(f'User "{user.username}" removed after on-hold timeout')
 
 
 async def on_hold_to_active_users_job():
