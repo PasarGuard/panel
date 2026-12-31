@@ -73,7 +73,7 @@ async def admin_usage_limit_reached(admin: AdminDetails, usage_percentage: int, 
         await send_telegram_message(data, chat_id=admin.telegram_id)
 
 
-async def admin_login(username: str, password: str | None, client_ip: str, success: bool):
+async def admin_login(username: str, password: str | None, client_ip: str, success: bool, disabled: bool = False):
     username, client_ip = escape_tg_html((username, client_ip))
     if success:
         password_line = "<b>Password:</b> <code>🔒</code>\n"
@@ -84,7 +84,7 @@ async def admin_login(username: str, password: str | None, client_ip: str, succe
         (escaped_password,) = escape_tg_html((password,))
         password_line = f"<b>Password:</b> <code>{escaped_password}</code>\n"
     data = messages.ADMIN_LOGIN.format(
-        status="Successful" if success else "Failed",
+        status="Successful" if success else ("Failed (account disabled)" if disabled else "Failed"),
         username=username,
         password_line=password_line,
         client_ip=client_ip,
