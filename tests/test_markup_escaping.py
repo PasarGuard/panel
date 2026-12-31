@@ -221,11 +221,11 @@ async def test_admin_login_password_visibility(monkeypatch):
 
     tg_sent = _capture_telegram(monkeypatch, telegram_admin)
     await telegram_admin.admin_login("reseller", "wrong-pass", "203.0.113.7", success=False)
-    await telegram_admin.admin_login("reseller", None, "203.0.113.7", success=False)
+    await telegram_admin.admin_login("reseller", None, "203.0.113.7", success=False, disabled=True)
     await telegram_admin.admin_login("reseller", "", "203.0.113.7", success=True)
 
     assert "<b>Password:</b> <code>wrong-pass</code>" in tg_sent[0]
-    assert "Password" not in tg_sent[1]
+    assert "Password" not in tg_sent[1] and "account disabled" in tg_sent[1]
     assert "<b>Password:</b> <code>🔒</code>" in tg_sent[2]
 
     ds_sent: list[dict] = []
@@ -241,12 +241,13 @@ async def test_admin_login_password_visibility(monkeypatch):
     monkeypatch.setattr(discord_admin, "get_discord_webhook", lambda settings, entity: "https://discord.invalid/hook")
 
     await discord_admin.admin_login("reseller", "wrong-pass", "203.0.113.7", success=False)
-    await discord_admin.admin_login("reseller", None, "203.0.113.7", success=False)
+    await discord_admin.admin_login("reseller", None, "203.0.113.7", success=False, disabled=True)
     await discord_admin.admin_login("reseller", "", "203.0.113.7", success=True)
 
     descriptions = [item["embeds"][0]["description"] for item in ds_sent]
     assert "**Password:** wrong-pass" in descriptions[0]
     assert "Password" not in descriptions[1]
+    assert "account disabled" in ds_sent[1]["embeds"][0]["footer"]["text"]
     assert "**Password:** 🔒" in descriptions[2]
     for description in descriptions:
         assert "reseller" in description and "203.0.113.7" in description
