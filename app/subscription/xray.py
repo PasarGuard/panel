@@ -20,7 +20,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import dumps_compact, uri_host
+from .base import dumps_compact, dumps_compact_bytes, uri_host
 from .share_links import SHARE_LINK_ERRORS, parse_share_link
 
 type OutboundResult = tuple[dict, list[dict]]
@@ -96,6 +96,9 @@ class XrayConfiguration(BaseSubscription):
 
     def render(self):
         return dumps_compact(self.config)
+
+    def render_bytes(self) -> bytes:
+        return dumps_compact_bytes(self.config)
 
     def add_share_links(self, links: Iterable[str]):
         """Add a configuration for each vmess, vless, trojan or shadowsocks share link in ``links``.

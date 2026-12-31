@@ -11,7 +11,7 @@ from app.models.subscription import (
 )
 
 from . import BaseSubscription
-from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact
+from .base import SHADOWSOCKS_IETF_METHODS, dumps_compact, dumps_compact_bytes
 
 _RATE = re.compile(r"(\d+(?:\.\d+)?)\s*([kmgt]?)(b?)", re.IGNORECASE)
 _MBPS_PER_UNIT = {"k": 0.001, "m": 1, "g": 1000, "t": 1_000_000}
@@ -83,6 +83,10 @@ class SingBoxConfiguration(BaseSubscription):
     def render(self):
         self._finalize_config()
         return dumps_compact(self.config)
+
+    def render_bytes(self) -> bytes:
+        self._finalize_config()
+        return dumps_compact_bytes(self.config)
 
     def _finalize_config(self):
         urltest_types = ["vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic", "http", "ssh"]

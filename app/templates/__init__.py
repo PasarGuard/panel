@@ -1,5 +1,6 @@
 from datetime import UTC, datetime as dt
 from functools import lru_cache
+from io import BytesIO
 
 from jinja2 import Environment, FileSystemLoader
 from jinja2.sandbox import SandboxedEnvironment
@@ -37,3 +38,10 @@ def _compile_sandboxed(template_content: str):
 def render_template_string(template_content: str, context: dict | None = None, *, cache: bool = True) -> str:
     template = _compile_sandboxed(template_content) if cache else sandbox_env.from_string(template_content)
     return template.render(context or {})
+
+
+def render_template_bytes(template_content: str, context: dict) -> bytes:
+    with BytesIO() as output:
+        for fragment in _compile_sandboxed(template_content).generate(context):
+            output.write(fragment.encode("utf-8"))
+        return output.getvalue()

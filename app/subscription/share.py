@@ -44,6 +44,8 @@ TELEGRAM_PAGE_LINKS_FORMAT = "links_telegram"
 
 # Formats that carry the external share links of the subscription settings (Outline and WireGuard do not).
 SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration)
+STRUCTURED_FORMATS = (XrayConfiguration, SingBoxConfiguration, ClashConfiguration, OutlineConfiguration)
+STRUCTURED_FORMAT_NAMES = frozenset({"xray", "sing_box", "clash", "clash_meta", "outline"})
 
 
 def _build_subscription_config(
@@ -102,8 +104,11 @@ async def generate_subscription(
     config_format: str,
     as_base64: bool,
     randomize_order: bool = False,
+    *,
+    as_bytes: bool = False,
 ) -> str | bytes:
-    cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order)
+    render_bytes = as_bytes and not as_base64 and config_format in STRUCTURED_FORMAT_NAMES
+    cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order, as_bytes=render_bytes)
 
     async def render() -> str | bytes:
         client_templates = await subscription_client_templates()
@@ -125,12 +130,19 @@ async def generate_subscription(
                 randomize_order=randomize_order,
                 custom_variables=custom_variables,
                 external_links=sub_settings.external_links,
+                as_bytes=render_bytes,
             )
         finally:
             # The handler registries hold bound methods, so the renderer can
             # outlive this call until cyclic garbage collection runs.
             if isinstance(conf, StandardLinks):
                 conf.clear_links()
+            elif isinstance(conf, ClashConfiguration):
+                conf.data.clear()
+                conf.proxy_remarks.clear()
+            elif isinstance(conf, (XrayConfiguration, SingBoxConfiguration)):
+                conf.config.clear()
+                conf.proxy_remarks.clear()
         if as_base64 and not isinstance(conf, StandardLinks) and isinstance(config, str):
             config = base64.b64encode(config.encode()).decode()
         return config
@@ -470,6 +482,8 @@ async def process_inbounds_and_tags(
     randomize_order: bool = False,
     custom_variables: list | tuple | None = None,
     external_links: list[str] | None = None,
+    *,
+    as_bytes: bool = False,
 ) -> str | bytes:
     proxy_settings = user.proxy_settings.dict()
     proxy_settings["_user_id"] = user.id
@@ -544,6 +558,8 @@ async def process_inbounds_and_tags(
     if external_links and isinstance(conf, SHARE_LINK_FORMATS):
         conf.add_share_links(external_links)
 
+    if as_bytes and isinstance(conf, STRUCTURED_FORMATS):
+        return conf.render_bytes()
     return conf.render()
 
 
