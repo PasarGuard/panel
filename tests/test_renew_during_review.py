@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime as dt, timedelta as td
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -581,6 +582,32 @@ async def test_next_plan_replaces_the_groups_of_an_edit(session_factory, monkeyp
         assert (user.status, user.next_plan) == (UserStatus.active, None)
         assert [group.name for group in user.groups] == ["plan"]
         assert len(user.proxy_settings["wireguard"]["peer_ips"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_next_plan_does_not_wait_for_an_edit_of_the_old_group(session_factory, monkeypatch):  # noqa: F811
+    """A group edit locks the group and then the subnets, which the plan has locked already."""
+    template_id, group_ids = await _add_wireguard_template(session_factory)
+    username = await _add_user(session_factory, **ENDED[UserStatus.expired])
+    async with session_factory() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            pytest.skip("SQLite has no row locks")
+        await modify_user(db, await get_user(db, username), UserModify(group_ids=[group_ids["before"]]))
+    await _add_next_plan(session_factory, username, user_template_id=template_id)
+
+    async with session_factory() as group_edit:
+
+        async def disable_group(_):
+            await group_edit.execute(update(Group).where(Group.id == group_ids["before"]).values(is_disabled=True))
+
+        run = _run_next_plans(session_factory, monkeypatch, UserStatus.expired, [username], disable_group)
+        await asyncio.wait_for(run, timeout=20)
+        await group_edit.commit()
+
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        assert (user.status, user.next_plan) == (UserStatus.active, None)
+        assert [group.name for group in user.groups] == ["plan"]
 
 
 @pytest.mark.asyncio

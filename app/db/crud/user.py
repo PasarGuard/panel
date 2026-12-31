@@ -1683,14 +1683,10 @@ async def _next_plan_is_due(db: AsyncSession, db_user: User, condition: ColumnEl
     for column, value in zip(columns, row):
         set_committed_value(db_user, column.key, value)
     if db_user.next_plan.user_template_id is not None:
-        # The template replaces the groups, so SQLAlchemy has to know the ones that are stored now
-        groups = (
-            select(Group)
-            .join(users_groups_association, users_groups_association.c.groups_id == Group.id)
-            .where(users_groups_association.c.user_id == db_user.id)
-            .with_for_update(of=users_groups_association)
-        )
-        set_committed_value(db_user, "groups", list((await db.scalars(groups)).unique()))
+        # The template replaces the groups. An edit may have changed the stored ones, so delete those rows here.
+        # Reading the groups instead would also lock them on MariaDB, and a group edit locks them before the subnets.
+        await db.execute(delete(users_groups_association).where(users_groups_association.c.user_id == db_user.id))
+        set_committed_value(db_user, "groups", [])
     return True
 
 
