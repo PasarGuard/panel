@@ -107,7 +107,7 @@ async def admin_usage_limit_reached(admin: AdminDetails, usage_percentage: int, 
         await send_discord_webhook(data, admin.discord_webhook)
 
 
-async def admin_login(username: str, password: str | None, client_ip: str, success: bool):
+async def admin_login(username: str, password: str | None, client_ip: str, success: bool, disabled: bool = False):
     (username,) = escape_ds_markdown_list((username,))
     if success:
         password_line = "**Password:** 🔒\n"
@@ -123,7 +123,9 @@ async def admin_login(username: str, password: str | None, client_ip: str, succe
         password_line=password_line,
         client_ip=client_ip,
     )
-    message["footer"]["text"] = message["footer"]["text"].format(status="Successful" if success else "Failed")
+    message["footer"]["text"] = message["footer"]["text"].format(
+        status="Successful" if success else ("Failed (account disabled)" if disabled else "Failed")
+    )
     data = {
         "embeds": [message],
     }
