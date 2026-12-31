@@ -1409,6 +1409,72 @@ async def remove_users(db: AsyncSession, db_users: list[User]):
     await db.commit()
 
 
+async def _load_stored_proxy_settings(db: AsyncSession, users: Sequence[User]) -> None:
+    """Lock the users in id order and replace their loaded proxy settings with the stored ones."""
+    selected = _explicit_ids(User.id, [user.id for user in users])
+    locked = select(User.id, User.proxy_settings).where(selected).order_by(User.id).with_for_update(key_share=True)
+    stored = {row.id: row.proxy_settings for row in await db.execute(locked)}
+    for user in users:
+        if user.id in stored:
+            set_committed_value(user, "proxy_settings", stored[user.id])
+
+
+async def begin_group_edit(db: AsyncSession) -> None:
+    """
+    End the transaction that loaded the users and lock the WireGuard subnet rows in a new one.
+
+    On MySQL and MariaDB a transaction keeps showing the rows as they were at its first plain read. The groups of a
+    user can only be read again after the users are locked, so that read has to be the first one of the transaction.
+    The subnet rows come first because an edit allocates addresses, and every writer locks them before user rows.
+    Pending changes are committed: call this before the users are changed.
+    """
+    await db.commit()
+    await lock_all_subnets(db)
+
+
+async def reload_user_access(db: AsyncSession, db_user: User, modify: UserModify) -> bool:
+    """
+    Lock the user and take the groups and proxy settings that an edit replaces from the stored row.
+
+    Another request can change both after the user was loaded. The edit would then write the old credentials and
+    WireGuard addresses back, or fail because SQLAlchemy deletes group rows that are no longer there. Call this right
+    before `modify_user`, in the same transaction, which `begin_group_edit` has to start if the edit has groups.
+
+    Args:
+        db (AsyncSession): Database session.
+        db_user (User): User that is edited.
+        modify (UserModify): The edit. Proxy settings it does not change are replaced with the stored ones.
+
+    Returns:
+        bool: True if the groups or the proxy settings were changed after the user was loaded.
+    """
+    if modify.group_ids is None and modify.proxy_settings is None:
+        return False
+
+    loaded = db_user.proxy_settings
+    await _load_stored_proxy_settings(db, [db_user])
+    stored = db_user.proxy_settings or {}
+    changed = stored != (loaded or {})
+
+    if modify.proxy_settings is not None and changed:
+        requested = modify.proxy_settings.dict()
+        unchanged = ProxyTable.model_validate(loaded or {}).dict()
+        for protocol, settings in requested.items():
+            if settings == unchanged[protocol] and protocol in stored:
+                requested[protocol] = stored[protocol]
+        requested["wireguard"]["peer_ips"] = (stored.get("wireguard") or {}).get("peer_ips") or []
+        modify.proxy_settings = ProxyTable.model_validate(requested)
+
+    if modify.group_ids is not None:
+        loaded_group_ids = {group.id for group in await db_user.awaitable_attrs.groups}
+        stored_groups = list(await db.scalars(select(Group).join(Group.users).where(User.id == db_user.id)))
+        if {group.id for group in stored_groups} != loaded_group_ids:
+            set_committed_value(db_user, "groups", stored_groups)
+            changed = True
+
+    return changed
+
+
 async def modify_user(
     db: AsyncSession,
     db_user: User,
@@ -1703,6 +1769,19 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
     return db_user
 
 
+def _revoked_proxy_settings(db_user: User, prepared: dict | None) -> dict:
+    """The new credentials of a user, with the WireGuard addresses and the MTProto limits that are stored now: an edit
+    may have changed the ones the credentials were prepared with."""
+    stored = build_revoked_proxy_settings(db_user)
+    if prepared is None:
+        return stored
+    return {
+        **prepared,
+        "wireguard": {**prepared["wireguard"], "peer_ips": stored["wireguard"]["peer_ips"]},
+        "mtproto": {**stored["mtproto"], "secret": prepared["mtproto"]["secret"]},
+    }
+
+
 async def revoke_user_sub(db: AsyncSession, db_user: User, *, proxy_settings: dict | None = None) -> User:
     """
     Revokes the subscription of a user and updates proxies settings.
@@ -1714,8 +1793,9 @@ async def revoke_user_sub(db: AsyncSession, db_user: User, *, proxy_settings: di
     Returns:
         User: The updated user object.
     """
+    await _load_stored_proxy_settings(db, [db_user])
     db_user.sub_revoked_at = datetime.now(UTC)
-    db_user.proxy_settings = proxy_settings if proxy_settings is not None else build_revoked_proxy_settings(db_user)
+    db_user.proxy_settings = _revoked_proxy_settings(db_user, proxy_settings)
     await db.commit()
     await refresh_and_load_user(db, db_user)
     return db_user
@@ -1734,14 +1814,11 @@ async def bulk_revoke_user_sub(
     Returns:
         list[User]: The refreshed users.
     """
+    await _load_stored_proxy_settings(db, users)
     revoked_at = datetime.now(UTC)
     for user in users:
         user.sub_revoked_at = revoked_at
-        user.proxy_settings = (
-            proxy_settings_by_user_id.get(user.id)
-            if proxy_settings_by_user_id is not None and user.id in proxy_settings_by_user_id
-            else build_revoked_proxy_settings(user)
-        )
+        user.proxy_settings = _revoked_proxy_settings(user, (proxy_settings_by_user_id or {}).get(user.id))
 
     await db.commit()
     # One reload for all users (with the node-sync relations), without materializing their reset history
