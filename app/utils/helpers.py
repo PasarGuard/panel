@@ -63,7 +63,7 @@ def ensure_datetime_timezone(value: dt | int | str, default_tz: tz = UTC) -> dt:
 
 
 def format_validation_error(error: ValidationError) -> str:
-    return "\n".join([e["loc"][0].replace("_", " ").capitalize() + ": " + e["msg"] for e in error.errors()])
+    return "\n".join(f"{e['loc'][0].replace('_', ' ').capitalize()}: {e['msg']}" for e in error.errors())
 
 
 def escape_tg_html(list: tuple[str]) -> tuple[str]:

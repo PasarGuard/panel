@@ -14,6 +14,7 @@ from app.models.subscription import (
     WebSocketTransportConfig,
     XHTTPTransportConfig,
 )
+from app.utils.string_builder import StringBuilder
 
 from . import BaseSubscription
 from .base import uri_host
@@ -57,14 +58,26 @@ class StandardLinks(BaseSubscription):
             "wireguard": self._build_wireguard,
         }
 
-    def add_link(self, link):
-        self.links.append(link)
+    @property
+    def links(self) -> list[str]:
+        return self._links
+
+    @links.setter
+    def links(self, values: list[str]) -> None:
+        self._links = values
+        self._link_builder = StringBuilder(values)
+
+    def add_link(self, link: str) -> None:
+        self._link_builder.append(link)
 
     def add_share_links(self, links: Iterable[str]):
-        self.links.extend(links)
+        self._link_builder.extend(links)
 
-    def render(self):
-        return "\n".join(self.links)
+    def render(self) -> str:
+        return self._link_builder.build("\n")
+
+    def clear_links(self) -> None:
+        self._link_builder.clear()
 
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """
@@ -222,7 +235,8 @@ class StandardLinks(BaseSubscription):
             self._apply_tls_settings(payload, inbound.tls_config)
 
         payload = self._normalize_and_remove_none_values(payload)
-        return "vmess://" + base64.b64encode(json.dumps(payload, sort_keys=True).encode("utf-8")).decode()
+        encoded = base64.b64encode(json.dumps(payload, sort_keys=True).encode("utf-8")).decode()
+        return f"vmess://{encoded}"
 
     def _build_vless(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> str:
         """Build VLESS link"""
@@ -283,15 +297,15 @@ class StandardLinks(BaseSubscription):
         self._apply_finalmask(payload, "shadowsocks", inbound)
 
         encoded = base64.b64encode(f"{method}:{password}".encode()).decode()
-        link = f"ss://{encoded}@{address}:{inbound.port}"
+        query = ""
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
             plugin_options = ["obfs=http"]
             if obfs_host:
                 plugin_options.append(f"obfs-host={obfs_host}")
             plugin = ";".join(["obfs-local", *plugin_options])
             payload["plugin"] = plugin
-            link += "?" + urlparse.urlencode(payload, quote_via=urlparse.quote)
-        return f"{link}#{urlparse.quote(remark)}"
+            query = f"?{urlparse.urlencode(payload, quote_via=urlparse.quote)}"
+        return f"ss://{encoded}@{address}:{inbound.port}{query}#{urlparse.quote(remark)}"
 
     def _build_hysteria(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> str:
         """Build Hysteria link"""

@@ -113,16 +113,22 @@ async def generate_subscription(
         sub_settings = await subscription_settings()
         custom_variables = get_effective_custom_variables(user, sub_settings.custom_variables)
         format_variables = setup_format_variables(user, sub_settings.custom_variables)
-        config = await process_inbounds_and_tags(
-            user,
-            format_variables,
-            conf,
-            client_templates,
-            xray_template_overrides=xray_template_overrides,
-            randomize_order=randomize_order,
-            custom_variables=custom_variables,
-            external_links=sub_settings.external_links,
-        )
+        try:
+            config = await process_inbounds_and_tags(
+                user,
+                format_variables,
+                conf,
+                client_templates,
+                xray_template_overrides=xray_template_overrides,
+                randomize_order=randomize_order,
+                custom_variables=custom_variables,
+                external_links=sub_settings.external_links,
+            )
+        finally:
+            # The handler registries hold bound methods, so the renderer can
+            # outlive this call until cyclic garbage collection runs.
+            if isinstance(conf, StandardLinks):
+                conf.clear_links()
         if as_base64 and not isinstance(config, bytes):
             config = base64.b64encode(config.encode()).decode()
         return config
@@ -138,7 +144,7 @@ def inject_body_placement(conf: str | bytes, lines: list[str], placement: str, a
     if as_base64:
         try:
             decoded = base64.b64decode(conf).decode()
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return conf
         merged = f"{block}\n{decoded}" if placement == "body_start" else f"{decoded}\n{block}"
         return base64.b64encode(merged.encode()).decode()

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from types import SimpleNamespace
@@ -460,6 +461,44 @@ async def test_generate_subscription_passes_external_links_from_settings(monkeyp
         config_cache.clear_sub_config_cache()
 
     assert process.await_args.kwargs["external_links"] == ["vless://a"]
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError, asyncio.CancelledError])
+async def test_generate_subscription_releases_links_before_encoding_and_on_failure(monkeypatch, failure):
+    conf = StandardLinks()
+    conf.links = ["vless://a#سلام", "ss://b#🌍"]
+    conf.add_share_links(iter(["trojan://c"]))
+    expected = "vless://a#سلام\nss://b#🌍\ntrojan://c"
+    assert conf.render() == conf.render() == expected
+
+    def encode(data):
+        assert conf.links == []
+        return base64.b64encode(data)
+
+    async def process(*args, **kwargs):
+        if failure is not None:
+            raise failure()
+        return conf.render()
+
+    monkeypatch.setattr("app.subscription.share.base64", SimpleNamespace(b64encode=encode))
+    monkeypatch.setattr("app.subscription.share._build_subscription_config", lambda *_: conf)
+    monkeypatch.setattr("app.subscription.share.subscription_client_templates", AsyncMock(return_value={}))
+    monkeypatch.setattr("app.subscription.share.subscription_settings", AsyncMock(return_value=Subscription(rules=[])))
+    monkeypatch.setattr("app.subscription.share.get_effective_custom_variables", lambda *_: [])
+    monkeypatch.setattr("app.subscription.share.setup_format_variables", lambda *_: {})
+    monkeypatch.setattr("app.subscription.share.process_inbounds_and_tags", process)
+    config_cache.clear_sub_config_cache()
+    user = SimpleNamespace(id=1, status=UserStatus.active, inbounds=[], data_limit=None, expire=None)
+
+    try:
+        if failure is None:
+            assert await generate_subscription(user, "links", True) == base64.b64encode(expected.encode()).decode()
+        else:
+            with pytest.raises(failure):
+                await generate_subscription(user, "links", True)
+        assert conf.links == []
+    finally:
+        config_cache.clear_sub_config_cache()
 
 
 def test_legacy_xray_fragment_is_ignored_while_singbox_and_finalmask_still_work():

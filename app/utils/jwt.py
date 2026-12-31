@@ -79,7 +79,7 @@ async def get_admin_payload(token: str, *, secret_key: str | None = None) -> dic
 
 
 async def create_subscription_token(user_id: int) -> str:
-    data = "v3," + str(user_id) + "," + str(ceil(time.time()))
+    data = f"v3,{user_id!s},{ceil(time.time())}"
     data_b64_str = b64encode(data.encode("utf-8"), altchars=b"-_").decode("utf-8").rstrip("=")
     secret = await get_secret_key()
     # HMAC-SHA256 over the payload, url-safe base64, no truncation.
@@ -93,7 +93,7 @@ async def create_subscription_token(user_id: int) -> str:
         .decode("utf-8")
         .rstrip("=")
     )
-    return data_b64_str + "." + signature
+    return f"{data_b64_str}.{signature}"
 
 
 def _parse_subscription_data(data_str: str) -> dict | None:

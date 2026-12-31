@@ -522,9 +522,9 @@ async def _user_search_filters(db: AsyncSession, term: str, *, username_only: bo
         return filters
 
     # Quoted FTS phrases preserve punctuation and neutralize MATCH operators.
-    phrase = '"' + term.replace('"', '""') + '"'
+    phrase = f'"{term.replace('"', '""')}"'
     match = "SELECT rowid FROM users_search_fts WHERE users_search_fts MATCH :phrase"
-    if await db.scalar(text(match + " LIMIT 1 OFFSET :n"), {"phrase": phrase, "n": _SMALL_SEARCH}) is not None:
+    if await db.scalar(text(f"{match} LIMIT 1 OFFSET :n"), {"phrase": phrase, "n": _SMALL_SEARCH}) is not None:
         return filters
     # Re-evaluate the subquery inside the page and count statements so a
     # concurrent edit cannot leave a frozen list of matching IDs.

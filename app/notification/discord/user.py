@@ -122,7 +122,7 @@ def _build_digest(
     rows, more = user_details.digest_rows(users, kind, extras)
     lines = [
         f"**{escape_ds_markdown(username)}**: "
-        + ", ".join(f"{escape_ds_markdown(label)} {escape_ds_markdown(value)}" for label, value in values)
+        f"{', '.join(f'{escape_ds_markdown(label)} {escape_ds_markdown(value)}' for label, value in values)}"
         for username, values in rows
     ]
     lines = user_details.fit_digest_lines(lines, more, lambda count: f"*and {count} more*")
