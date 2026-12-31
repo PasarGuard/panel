@@ -1,3 +1,4 @@
+import { DEFAULT_XRAY_OUTBOUNDS } from '@/lib/default-xray-core-config'
 import { ClientTemplateType } from '@/service/api'
 import { z } from 'zod'
 
@@ -95,17 +96,7 @@ rules:
           settings: { allowTransparent: false },
         },
       ],
-      outbounds: [
-        {
-          protocol: 'freedom',
-          tag: 'DIRECT',
-        },
-        {
-          protocol: 'freedom',
-          settings: { firewall: [{ action: 'block', delay: 0, logLevel: 'none' }] },
-          tag: 'BLOCK',
-        },
-      ],
+      outbounds: DEFAULT_XRAY_OUTBOUNDS,
       dns: {
         servers: ['1.1.1.1', '8.8.8.8'],
       },

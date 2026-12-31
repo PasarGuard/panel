@@ -1,7 +1,34 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { importRawToProfile, profileToPersistedConfig, validateProfileForPersist } from './xray-adapter'
+import { createNewXrayProfile, importRawToProfile, profileToPersistedConfig, validateProfileForPersist } from './xray-adapter'
 import { DEFAULT_XRAY_CORE_CONFIG } from '@/lib/default-xray-core-config'
+
+test('default Direct outbounds are editable and retain their firewall on save', () => {
+  const profile = createNewXrayProfile()
+  const block = profile.outbounds?.find(outbound => outbound.tag === 'BLOCK')
+  assert.ok(block?.protocol === 'freedom')
+  assert.ok(block.settings?.firewall?.[0])
+
+  const saved = validateProfileForPersist(profile)
+  assert.ok(saved.ok, JSON.stringify(saved))
+  assert.deepEqual(saved.config.outbounds, DEFAULT_XRAY_CORE_CONFIG.outbounds)
+  assert.deepEqual(saved.config.routing, DEFAULT_XRAY_CORE_CONFIG.routing)
+
+  const editedBlock = {
+    ...block,
+    settings: { ...block.settings, firewall: [{ ...block.settings.firewall[0], delay: 5 }] },
+  }
+  const edited = validateProfileForPersist({
+    ...profile,
+    outbounds: profile.outbounds?.map(outbound => outbound === block ? editedBlock : outbound),
+  })
+  assert.ok(edited.ok, JSON.stringify(edited))
+  assert.deepEqual((edited.config.outbounds as Record<string, unknown>[])[1], {
+    protocol: 'direct',
+    tag: 'BLOCK',
+    settings: { firewall: [{ action: 'block', delay: 5, logLevel: 'none' }] },
+  })
+})
 
 test('v26.11.9 settings migrate on import and survive subsequent edits', () => {
   const raw = {
