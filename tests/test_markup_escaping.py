@@ -203,13 +203,54 @@ async def test_telegram_admin_messages_escape_role_name_and_client_ip(monkeypatc
     )
     await telegram_admin.create_admin(admin, "owner")
     await telegram_admin.modify_admin(admin, "owner")
-    await telegram_admin.admin_login("reseller", "secret", "<x", success=False)
+    await telegram_admin.admin_login("reseller", "wrong<pass", "<x", success=False)
 
     assert len(sent) == 3
     for message in sent:
         assert _raw_markup(message) == []
     assert "&lt;b&gt;Resellers &amp; co" in sent[0]
     assert "<code>&lt;x</code>" in sent[2]
+    # Failed login keeps the submitted password (panel owner's choice), escaped.
+    assert "<b>Password:</b> <code>wrong&lt;pass</code>" in sent[2]
+
+
+async def test_admin_login_password_visibility(monkeypatch):
+    """Failed: password shown. Disabled (password=None): omitted. Success: masked."""
+    from app.notification.discord import admin as discord_admin
+    from app.notification.telegram import admin as telegram_admin
+
+    tg_sent = _capture_telegram(monkeypatch, telegram_admin)
+    await telegram_admin.admin_login("reseller", "wrong-pass", "203.0.113.7", success=False)
+    await telegram_admin.admin_login("reseller", None, "203.0.113.7", success=False, disabled=True)
+    await telegram_admin.admin_login("reseller", "", "203.0.113.7", success=True)
+
+    assert "<b>Password:</b> <code>wrong-pass</code>" in tg_sent[0]
+    assert "Password" not in tg_sent[1] and "account disabled" in tg_sent[1]
+    assert "<b>Password:</b> <code>🔒</code>" in tg_sent[2]
+
+    ds_sent: list[dict] = []
+
+    async def fake_send(data, webhook):
+        ds_sent.append(data)
+
+    async def fake_settings():
+        return SimpleNamespace(notify_discord=True)
+
+    monkeypatch.setattr(discord_admin, "send_discord_webhook", fake_send)
+    monkeypatch.setattr(discord_admin, "notification_settings", fake_settings)
+    monkeypatch.setattr(discord_admin, "get_discord_webhook", lambda settings, entity: "https://discord.invalid/hook")
+
+    await discord_admin.admin_login("reseller", "wrong-pass", "203.0.113.7", success=False)
+    await discord_admin.admin_login("reseller", None, "203.0.113.7", success=False, disabled=True)
+    await discord_admin.admin_login("reseller", "", "203.0.113.7", success=True)
+
+    descriptions = [item["embeds"][0]["description"] for item in ds_sent]
+    assert "**Password:** wrong-pass" in descriptions[0]
+    assert "Password" not in descriptions[1]
+    assert "account disabled" in ds_sent[1]["embeds"][0]["footer"]["text"]
+    assert "**Password:** 🔒" in descriptions[2]
+    for description in descriptions:
+        assert "reseller" in description and "203.0.113.7" in description
 
 
 async def test_telegram_node_messages_escape_reported_values(monkeypatch):

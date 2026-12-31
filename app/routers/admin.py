@@ -54,7 +54,8 @@ async def admin_token(
             status_code=401, detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"}
         )
     if db_admin.status == AdminStatus.disabled:
-        asyncio.create_task(notification.admin_login(form_data.username, form_data.password, client_ip, False))
+        # Correct password, disabled account: never include it in the notification.
+        asyncio.create_task(notification.admin_login(form_data.username, None, client_ip, False, disabled=True))
         raise HTTPException(
             status_code=403, detail="your account has been disabled", headers={"WWW-Authenticate": "Bearer"}
         )
@@ -72,6 +73,7 @@ async def admin_mini_app_token(
     if not db_admin:
         raise HTTPException(status_code=401, detail="admin not found.", headers={"WWW-Authenticate": "Bearer"})
     if db_admin.status == AdminStatus.disabled:
+        asyncio.create_task(notification.admin_login(db_admin.username, None, client_ip, False, disabled=True))
         raise HTTPException(
             status_code=403, detail="your account has been disabled", headers={"WWW-Authenticate": "Bearer"}
         )
