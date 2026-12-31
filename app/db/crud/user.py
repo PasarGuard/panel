@@ -91,6 +91,7 @@ from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
     lock_all_subnets,
+    lock_group_subnets,
     lock_users_subnets,
     release_allocations,
     release_users_allocations,
@@ -1288,9 +1289,10 @@ async def create_user(
 
     db_user.proxy_settings = new_user.proxy_settings.dict()
 
+    group_tags = await lock_group_subnets(db, groups)
     db.add(db_user)
     await db.flush()
-    await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(groups))
+    await sync_user_allocations(db, db_user, accessible_tags=group_tags)
 
     if new_user.next_plan:
         db_user.next_plan = NextPlan(user_id=db_user.id, **new_user.next_plan.model_dump())
@@ -1323,9 +1325,9 @@ async def create_users_bulk(
         db_user.proxy_settings = new_user.proxy_settings.dict()
         db_users.append(db_user)
 
+    group_tags = await lock_group_subnets(db, groups)
     db.add_all(db_users)
     await db.flush()
-    group_tags = await tags_from_groups(groups)
     await sync_users_allocations(db, db_users, tags_by_user={user.id: group_tags for user in db_users})
 
     next_plans: list[NextPlan] = []
@@ -1435,7 +1437,7 @@ async def modify_user(
         db_user.proxy_settings = modify.proxy_settings.dict()
     if modify.group_ids is not None:
         db_user.groups = groups or await get_groups_by_ids(db, modify.group_ids, load_users=False, load_inbounds=True)
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
+        await sync_user_allocations(db, db_user, accessible_tags=await lock_group_subnets(db, db_user.groups))
 
     if modify.status is not None or modify.expire is not None or modify.data_limit is not None:
         # The new status depends on the current one, and the review job can change that after the user was loaded.

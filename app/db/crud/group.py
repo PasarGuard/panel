@@ -281,4 +281,5 @@ async def remove_groups(db: AsyncSession, group_ids: list[int]) -> None:
     await db.execute(delete(inbounds_groups_association).where(inbounds_groups_association.c.group_id.in_(group_ids)))
     await db.execute(delete(Group).where(Group.id.in_(group_ids)))
     await remove_ids_from_role_access(db, "allowed_group_ids", group_ids)
-    await db.commit()
+    # No commit: the caller releases the WireGuard addresses of the members first and commits both together.
+    await db.flush()

@@ -15,7 +15,7 @@ from app.db.crud.group import (
     remove_groups,
 )
 from app.db.crud.user import get_users
-from app.db.crud.wireguard import sync_users_allocations
+from app.db.crud.wireguard import begin_users_allocation, sync_users_allocations
 from app.db.models import Admin, User
 from app.models.group import (
     BulkGroup,
@@ -53,7 +53,7 @@ class GroupOperation(BaseOperation):
 
     async def _sync_users_allocations(self, db: AsyncSession, users) -> None:
         try:
-            await sync_users_allocations(db, users)
+            await sync_users_allocations(db, users, reload_settings=True)
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
 
@@ -100,9 +100,10 @@ class GroupOperation(BaseOperation):
         return GroupsSimpleResponse(groups=groups, total=total)
 
     async def modify_group(self, db: AsyncSession, group_id: int, modified_group: GroupModify, admin: Admin) -> Group:
-        db_group = await self._get_group_with_access(db, group_id, admin)
         if modified_group.inbound_tags is not None:
             await self.check_inbound_tags(modified_group.inbound_tags)
+        await begin_users_allocation(db)
+        db_group = await self._get_group_with_access(db, group_id, admin)
         name_before, access_before = db_group.name, (set(db_group.inbound_tags), db_group.is_disabled)
         db_group = await modify_group(db, db_group, modified_group)
 
@@ -131,6 +132,7 @@ class GroupOperation(BaseOperation):
         return group
 
     async def remove_group(self, db: AsyncSession, group_id: int, admin: Admin) -> None:
+        await begin_users_allocation(db)
         db_group = await self._get_group_with_access(db, group_id, admin)
 
         username_list = await get_group_usernames(db, [db_group.id])
@@ -161,6 +163,7 @@ class GroupOperation(BaseOperation):
             n = await count_bulk_group_scope(db, bulk_model, scope_admin_id=scope_admin_id)
             return BulkOperationDryRunResponse(affected_users=n)
 
+        await begin_users_allocation(db)
         users, users_count = await add_groups_to_users(db, bulk_model, scope_admin_id=scope_admin_id)
         await self._sync_users_allocations(db, users)
         await db.commit()
@@ -177,6 +180,7 @@ class GroupOperation(BaseOperation):
             n = await count_bulk_group_scope(db, bulk_model, scope_admin_id=scope_admin_id)
             return BulkOperationDryRunResponse(affected_users=n)
 
+        await begin_users_allocation(db)
         users, users_count = await remove_groups_from_users(db, bulk_model, scope_admin_id=scope_admin_id)
         await self._sync_users_allocations(db, users)
         await db.commit()
@@ -190,6 +194,7 @@ class GroupOperation(BaseOperation):
         self, db: AsyncSession, bulk_groups: BulkGroupSelection, admin: Admin
     ) -> RemoveGroupsResponse:
         """Remove multiple groups by ID"""
+        await begin_users_allocation(db)
         requested_ids = list(bulk_groups.ids)
         allowed_ids = apply_group_access(admin, requested_ids)
         # Fetch all allowed groups in one query
@@ -206,10 +211,10 @@ class GroupOperation(BaseOperation):
 
         await remove_groups(db, group_ids)
 
-        if all_affected_usernames:
-            users = await self._get_users_for_sync(db, all_affected_usernames)
-            await self._sync_users_allocations(db, users)
-            await db.commit()
+        users = await self._get_users_for_sync(db, all_affected_usernames)
+        await self._sync_users_allocations(db, users)
+        await db.commit()
+        if users:
             await sync_users(users)
 
         for name, group_id in zip(group_names, group_ids):
@@ -231,6 +236,7 @@ class GroupOperation(BaseOperation):
         *,
         is_disabled: bool,
     ) -> BulkGroupsActionResponse:
+        await begin_users_allocation(db)
         requested_ids = list(bulk_groups.ids)
         allowed_ids = apply_group_access(admin, requested_ids)
         db_groups = await get_groups_by_ids(db, allowed_ids or [], load_users=False, load_inbounds=False)
