@@ -43,3 +43,18 @@ test('legacy reverse and ambiguous legacy endpoints block persistence', () => {
   ])
     assert.equal(validateProfileForPersist(importRawToProfile(raw).profile).ok, false)
 })
+
+test('native user levels, KCP limits and Tsudoku survive a dashboard save', () => {
+  const mask = { type: 'tsudoku', settings: { password: '11111111-1111-4111-8111-111111111111', paddingRate: 0, lowEntropy: false } }
+  const streamSettings = { network: 'kcp', kcpSettings: { cwndMultiplier: 2, maxSendingWindow: 65536 }, finalmask: { udp: [mask] } }
+  const input = {
+    inbounds: [],
+    routing: { rules: [{ userLevel: '0,3-4', outboundTag: 'DIRECT' }] },
+    outbounds: [{ protocol: 'freedom', tag: 'DIRECT', streamSettings }],
+  }
+  const { profile } = importRawToProfile(input)
+  const saved = validateProfileForPersist(profile)
+  assert.ok(saved.ok, JSON.stringify(saved))
+  assert.deepEqual(saved.config.routing, input.routing)
+  assert.deepEqual((saved.config.outbounds as typeof input.outbounds)[0].streamSettings, streamSettings)
+})

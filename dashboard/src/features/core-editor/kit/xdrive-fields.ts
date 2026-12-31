@@ -11,14 +11,10 @@ export type XdriveTuningField = (typeof XDRIVE_TUNING_FIELDS)[number]
 /** Xray reads the XDrive numbers as uint32. */
 export const XDRIVE_UINT32_MAX = 4294967295
 
-/**
- * The two spellings of the Google Drive service: Xray v26.10.17 renamed "Google Drive" to "google-drive" and still
- * reads the old name, which is the only one older releases know. Typed against the kit's service list.
- */
+/** Accept the legacy spelling on import. The default target requires google-drive. */
 const GOOGLE_DRIVE_SERVICES: ReadonlySet<unknown> = new Set<XDriveService>(['Google Drive', 'google-drive'])
 
-/** The spelling new configs get, like the kit default: XDrive peers on Xray 26.9.30 to 26.10.10 know only this one. */
-const NEW_GOOGLE_DRIVE_SERVICE: XDriveService = 'Google Drive'
+const NEW_GOOGLE_DRIVE_SERVICE: XDriveService = 'google-drive'
 
 /** An XDrive number: empty means "not set" (Xray's default); otherwise a whole number 0 to 4294967295. */
 export function parseXdriveNumberInput(raw: string): ParsedInput<number | undefined> {
@@ -68,38 +64,13 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string')
 }
 
-export interface XdriveS3ConfigRecord {
-  endpoint: string
-  region: string
-  bucket: string
-  pathStyle: boolean
+export function xdriveS3Config(settings: Record<string, unknown>) {
+  const s3 = typeof settings.s3 === 'object' && settings.s3 !== null ? settings.s3 as Record<string, unknown> : {}
+  return { prefix: typeof s3.prefix === 'string' ? s3.prefix : '', region: typeof s3.region === 'string' ? s3.region : '' }
 }
 
-export function xdriveS3Config(settings: Record<string, unknown>): XdriveS3ConfigRecord {
-  const s3 = typeof settings.s3 === 'object' && settings.s3 !== null && !Array.isArray(settings.s3)
-    ? (settings.s3 as Record<string, unknown>)
-    : {}
-  return {
-    endpoint: typeof s3.endpoint === 'string' ? s3.endpoint : '',
-    region: typeof s3.region === 'string' ? s3.region : '',
-    bucket: typeof s3.bucket === 'string' ? s3.bucket : '',
-    pathStyle: typeof s3.pathStyle === 'boolean' ? s3.pathStyle : true,
-  }
-}
-
-export function setXdriveS3Config<K extends keyof XdriveS3ConfigRecord>(
-  settings: Record<string, unknown>,
-  key: K,
-  value: XdriveS3ConfigRecord[K],
-): Record<string, unknown> {
-  const cur = xdriveS3Config(settings)
-  return {
-    ...settings,
-    s3: {
-      ...cur,
-      [key]: value,
-    },
-  }
+export function setXdriveS3Config(settings: Record<string, unknown>, key: 'prefix' | 'region', value: string) {
+  return { ...settings, s3: { ...xdriveS3Config(settings), [key]: value } }
 }
 
 /** The three S3 secrets (AccessKeyID, SecretAccessKey, SessionToken). */
@@ -119,19 +90,17 @@ export function setXdriveS3Secret(settings: Record<string, unknown>, index: 0 | 
   return { ...settings, secrets: result }
 }
 
-/**
- * A copy of the XDrive settings for `service`, keeping `remoteFolder` and every other key, and dropping what the
- * service does not read: `local` drops `secrets`, `template`, and `s3`; Google Drive drops `template` and `s3` and
- * keeps exactly three secrets; `s3` drops `template`, keeps `s3` config, and manages S3 credentials; `template`
- * drops `s3` and keeps a `secrets` list only when it holds strings.
- */
-export function applyXdriveService(settings: Record<string, unknown>, service: XDriveService): Record<string, unknown> {
+export function applyXdriveService(settings: Record<string, unknown>, service: XDriveService | 'db'): Record<string, unknown> {
   const next = { ...settings }
+  if (service !== settings.service && (service === 'db' || settings.service === 'db' || service === 's3' || settings.service === 's3')) {
+    for (const key of ['remoteFolder', 'endpoint', 'db', 's3', 'secrets', 'template']) delete next[key]
+  }
+  if (service === 'db') return { ...next, service, secrets: next.secrets ?? ['', ''] }
   if (isXdriveGoogleDriveService(service)) {
     next.service = isXdriveGoogleDriveService(settings.service) ? settings.service : service
     delete next.template
     delete next.s3
-    next.secrets = xdriveGoogleDriveSecrets(settings)
+    next.secrets = xdriveGoogleDriveSecrets(next)
     return next
   }
   next.service = service
@@ -141,16 +110,12 @@ export function applyXdriveService(settings: Record<string, unknown>, service: X
     delete next.s3
   } else if (service === 's3') {
     delete next.template
-    next.s3 = xdriveS3Config(settings)
-    const secrets = xdriveS3Secrets(settings)
+    next.s3 = xdriveS3Config(next)
+    const secrets = xdriveS3Secrets(next)
     next.secrets = secrets[2] ? [secrets[0], secrets[1], secrets[2]] : [secrets[0], secrets[1]]
   } else {
     delete next.s3
-    if (service !== 'template' && !isStringArray(next.secrets)) {
-      delete next.secrets
-    } else if (service === 'template' && !isStringArray(next.secrets)) {
-      delete next.secrets
-    }
+    if (!isStringArray(next.secrets)) delete next.secrets
   }
   return next
 }

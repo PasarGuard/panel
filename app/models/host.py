@@ -118,7 +118,7 @@ class FinalMaskFragmentSettings(FinalMaskBaseModel):
 class FinalMaskTcpType(str, Enum):
     header_custom = "header-custom"
     fragment = "fragment"
-    sudoku = "sudoku"
+    tsudoku = "tsudoku"
     xmc = "xmc"
     proxy_protocol = "proxy-protocol"
 
@@ -128,7 +128,7 @@ class FinalMaskUdpType(str, Enum):
     mkcp_legacy = "mkcp-legacy"
     noise = "noise"
     salamander = "salamander"
-    sudoku = "sudoku"
+    tsudoku = "tsudoku"
     xdns = "xdns"
     turn = "turn"
     xicmp = "xicmp"
@@ -260,12 +260,12 @@ class FinalMaskPasswordSettings(FinalMaskBaseModel):
     password: str | None = Field(default=None)
 
 
-class FinalMaskSudokuSettings(FinalMaskPasswordSettings):
-    ascii: str | None = Field(default=None)
-    custom_table: str | None = Field(default=None, alias="customTable")
-    custom_tables: list[str] | None = Field(default=None, alias="customTables")
-    padding_min: int | None = Field(default=None, alias="paddingMin")
-    padding_max: int | None = Field(default=None, alias="paddingMax")
+class FinalMaskTsudokuSettings(FinalMaskBaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+    padding_rate: float | None = Field(None, alias="paddingRate", ge=0, le=1)
+    low_entropy: bool | None = Field(None, alias="lowEntropy")
 
 
 class FinalMaskXmcProfile(FinalMaskBaseModel):
@@ -552,7 +552,7 @@ FinalMaskTcpSettings = (
     FinalMaskProxyProtocolSettings
     | FinalMaskTcpHeaderCustomSettings
     | FinalMaskFragmentSettings
-    | FinalMaskSudokuSettings
+    | FinalMaskTsudokuSettings
     | FinalMaskXmcSettings
     | dict[str, Any]
 )
@@ -560,7 +560,7 @@ FinalMaskUdpSettings = (
     FinalMaskTurnSettings
     | FinalMaskUdpHeaderCustomSettings
     | FinalMaskPasswordSettings
-    | FinalMaskSudokuSettings
+    | FinalMaskTsudokuSettings
     | FinalMaskDomainSettings
     | FinalMaskXdnsSettings
     | FinalMaskXicmpSettings
@@ -577,7 +577,7 @@ FINAL_MASK_TCP_SETTINGS_MODELS = {
     FinalMaskTcpType.proxy_protocol: FinalMaskProxyProtocolSettings,
     FinalMaskTcpType.header_custom: FinalMaskTcpHeaderCustomSettings,
     FinalMaskTcpType.fragment: FinalMaskFragmentSettings,
-    FinalMaskTcpType.sudoku: FinalMaskSudokuSettings,
+    FinalMaskTcpType.tsudoku: FinalMaskTsudokuSettings,
     FinalMaskTcpType.xmc: FinalMaskXmcSettings,
 }
 
@@ -595,7 +595,7 @@ FINAL_MASK_UDP_SETTINGS_MODELS = {
     FinalMaskUdpType.mkcp_aes128gcm: FinalMaskPasswordSettings,
     FinalMaskUdpType.noise: FinalMaskNoiseSettings,
     FinalMaskUdpType.salamander: FinalMaskSalamanderSettings,
-    FinalMaskUdpType.sudoku: FinalMaskSudokuSettings,
+    FinalMaskUdpType.tsudoku: FinalMaskTsudokuSettings,
     FinalMaskUdpType.xdns: FinalMaskXdnsSettings,
     FinalMaskUdpType.xicmp: FinalMaskXicmpSettings,
     FinalMaskUdpType.realm: FinalMaskRealmSettings,
@@ -612,6 +612,8 @@ def _dispatch_final_mask_settings(
         return value
 
     settings = value.get("settings")
+    if value.get("type") == "tsudoku" and not isinstance(settings, dict):
+        raise ValueError("Tsudoku requires settings with a UUID password")
     if not isinstance(settings, dict):
         return value
 
@@ -834,9 +836,14 @@ class KCPSettings(BaseModel):
     tti: int | None = Field(default=None)
     uplink_capacity: int | None = Field(default=None)
     downlink_capacity: int | None = Field(default=None)
-    congestion: bool | None = Field(default=None)
-    read_buffer_size: int | None = Field(default=None)
-    write_buffer_size: int | None = Field(default=None)
+    cwnd_multiplier: int | None = Field(None, ge=1, le=4294967295)
+    max_sending_window: int | None = Field(None, ge=1, le=4294967295)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.max_sending_window is not None and self.mtu is not None and self.max_sending_window < self.mtu:
+            raise ValueError("max_sending_window must be at least the MTU")
+        return self
 
 
 class GRPCSettings(BaseModel):
@@ -875,9 +882,30 @@ class XrayMuxSettings(BaseModel):
     max_reuse_times: int | None = Field(None, alias="maxReuseTimes", ge=0, le=2147483647)
     xudp_max_reuse_times: int | None = Field(None, alias="xudpMaxReuseTimes", ge=0, le=2147483647)
     enabled: bool = Field(default=False)
-    concurrency: int | None = Field(default=None)
-    xudp_concurrency: int | None = Field(None, serialization_alias="xudpConcurrency")
-    xudp_proxy_udp_443: XUDP = Field(default=XUDP.reject, serialization_alias="xudpProxyUDP443")
+    xudp_proxy_udp_443: XUDP = Field(default=XUDP.reject, alias="xudpProxyUDP443")
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_mux(cls, value):
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        # Hosts stored before native multiplex used concurrency and xudp_concurrency.
+        tcp = data.pop("concurrency", None)
+        udp = data.pop("xudpConcurrency", data.pop("xudp_concurrency", None))
+        native = any(
+            data.get(k) is not None
+            for k in ("maxInnerConns", "max_inner_conns", "xudpMaxInnerConns", "xudp_max_inner_conns")
+        )
+        if not native and (data.get("enabled") or tcp is not None or udp is not None):
+            try:
+                tcp = int(tcp if tcp is not None else 0)
+                udp = int(udp if udp is not None else 0)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Invalid legacy Xray multiplex concurrency") from exc
+            data["maxInnerConns"] = 0 if tcp < 0 else max(128, tcp)
+            data["xudpMaxInnerConns"] = max(0, udp)
+        return data
 
 
 class MuxSettings(BaseModel):

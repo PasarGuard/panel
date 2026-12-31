@@ -107,6 +107,7 @@ export function applyOutboundStreamNetwork(stream: Record<string, unknown>, netw
     delete next.xdriveSettings
   }
   if (name !== 'masque') delete next.masqueSettings
+  if (name !== 'kcp' && name !== 'mkcp') delete next.kcpSettings
   return next
 }
 

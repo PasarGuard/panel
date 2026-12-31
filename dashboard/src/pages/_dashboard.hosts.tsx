@@ -144,7 +144,7 @@ export default function HostsPage() {
                       xudpMaxInnerConns: formData.mux_settings.xray.xudpMaxInnerConns ?? undefined,
                       maxReuseTimes: formData.mux_settings.xray.maxReuseTimes ?? undefined,
                       xudpMaxReuseTimes: formData.mux_settings.xray.xudpMaxReuseTimes ?? undefined,
-                      xudp_proxy_udp_443: formData.mux_settings.xray.xudp_proxy_443 === 'none' ? undefined : (formData.mux_settings.xray.xudp_proxy_443 as Xudp),
+                      xudpProxyUDP443: formData.mux_settings.xray.xudp_proxy_443 === 'none' ? undefined : (formData.mux_settings.xray.xudp_proxy_443 as Xudp),
                     }
                   : undefined,
               }

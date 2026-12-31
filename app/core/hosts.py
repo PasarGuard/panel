@@ -502,9 +502,12 @@ async def _prepare_subscription_inbound_data(
         inbound_tti = inbound_config.get("tti")
         inbound_uplink_capacity = inbound_config.get("uplink_capacity")
         inbound_downlink_capacity = inbound_config.get("downlink_capacity")
-        inbound_congestion = inbound_config.get("congestion")
-        inbound_read_buffer_size = inbound_config.get("read_buffer_size")
-        inbound_write_buffer_size = inbound_config.get("write_buffer_size")
+        cwnd = ks.cwnd_multiplier if ks and ks.cwnd_multiplier is not None else inbound_config.get("cwnd_multiplier")
+        window = (
+            ks.max_sending_window
+            if ks and ks.max_sending_window is not None
+            else inbound_config.get("max_sending_window")
+        )
         transport_config = KCPTransportConfig(
             path="",
             host=[],
@@ -514,15 +517,8 @@ async def _prepare_subscription_inbound_data(
             downlink_capacity=ks.downlink_capacity
             if ks and ks.downlink_capacity is not None
             else inbound_downlink_capacity,
-            congestion=ks.congestion
-            if ks and ks.congestion is not None
-            else (inbound_congestion if inbound_congestion is not None else False),
-            read_buffer_size=ks.read_buffer_size
-            if ks and ks.read_buffer_size is not None
-            else inbound_read_buffer_size,
-            write_buffer_size=ks.write_buffer_size
-            if ks and ks.write_buffer_size is not None
-            else inbound_write_buffer_size,
+            cwnd_multiplier=cwnd,
+            max_sending_window=window,
         )
     elif network == "quic":
         qs = ts.quic_settings if ts else None
@@ -534,6 +530,8 @@ async def _prepare_subscription_inbound_data(
     elif network == "xdrive":
         xs = ts.xdrive_settings if ts else None
         transport_config = XDriveTransportConfig(
+            endpoint=inbound_config.get("xdrive_endpoint"),
+            db=inbound_config.get("xdrive_db"),
             remote_folder=inbound_config.get("xdrive_remote_folder"),
             service=inbound_config.get("xdrive_service"),
             secrets=inbound_config.get("xdrive_secrets"),

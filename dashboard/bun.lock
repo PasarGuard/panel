@@ -11,7 +11,7 @@
         "@hookform/resolvers": "^5.9.0",
         "@monaco-editor/react": "^4.7.0",
         "@noble/post-quantum": "^0.5.4",
-        "@pasarguard/core-kit": "0.5.0",
+        "@pasarguard/core-kit": "0.7.0",
         "@radix-ui/react-accordion": "^1.2.20",
         "@radix-ui/react-alert-dialog": "^1.1.23",
         "@radix-ui/react-avatar": "^1.2.6",
@@ -451,13 +451,15 @@
 
     "@oxc-project/types": ["@oxc-project/types@0.144.0", "", {}, "sha512-nuhZIOLuI6TFQ32I/WnUx+SCPY7SdSKwgnFHydAuoS1+Z4BRcaP+RRJmGzl9lw+0OFF7UmaESf7KQRXaNLHypg=="],
 
-    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.5.0", "", { "dependencies": { "@pasarguard/telemt-config-kit": "0.1.0", "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.5.0" } }, "sha512-F60v1IBhlQEjy34LVAT7aLBvUkkRE0xU7z4J7dtCT7Y/FadS/YbQhHwtnTsChBN0rCgGNzc9vWpJJvaAe8ltXQ=="],
+    "@pasarguard/core-kit": ["@pasarguard/core-kit@0.7.0", "", { "dependencies": { "@pasarguard/singbox-config-kit": "0.1.0", "@pasarguard/telemt-config-kit": "0.1.0", "@pasarguard/wireguard-config-kit": "0.1.0", "@pasarguard/xray-config-kit": "0.6.0" } }, "sha512-3ONaW+Ku0OIYtyV8ChWfx9HKqwNlF9E0FK9XIs/ZzaGnAN1tZ5zgimUusHsA6y4Ifs6U19nEEjFTC+bEV/kZxA=="],
+
+    "@pasarguard/singbox-config-kit": ["@pasarguard/singbox-config-kit@0.1.0", "", { "dependencies": { "@stablelib/sha256": "^2.0.1", "@stablelib/x25519": "^2.0.1" } }, "sha512-Euk1zbcUB0d/4Rolj6fXY5qlwFL1hFxlFsmvXKjy56A7SGtVzhETFzAP+2dZnLr3Kw90Qtgl7BOdi1iRjlJyog=="],
 
     "@pasarguard/telemt-config-kit": ["@pasarguard/telemt-config-kit@0.1.0", "", {}, "sha512-zqJpJvRwjXQ75FZsdQckRpSWxZNRhMG5yu4+dScCVUnPr7Dv2vmfE7jEj5OQO0EbRoKSy4lFCMrTJQ66sqLxJQ=="],
 
     "@pasarguard/wireguard-config-kit": ["@pasarguard/wireguard-config-kit@0.1.0", "", { "dependencies": { "@stablelib/x25519": "^2.0.1", "zod": "^3.25.76" } }, "sha512-vC4ULRfrgsN+W9mFLHFkr74G+6yPmMtxj1/1ZjIwulHPeQ5qHVGA0ed1vSMxL9f722rmV3jj/eMeRQCasGJsrw=="],
 
-    "@pasarguard/xray-config-kit": ["@pasarguard/xray-config-kit@0.5.0", "", { "dependencies": { "@noble/post-quantum": "^0.5.4", "@stablelib/x25519": "^2.0.1", "mlkem": "^2.7.0", "zod": "^3.23.8", "zod-to-json-schema": "^3.25.2" } }, "sha512-iZYd5rLwPDf7sFUk0MWXDyEGACWXGJwkONYOIOK2mzGkdDR7GmVfHE860+GAMtqWfhLWNiBA3iKCqcpGaCt5KQ=="],
+    "@pasarguard/xray-config-kit": ["@pasarguard/xray-config-kit@0.6.0", "", { "dependencies": { "@noble/post-quantum": "^0.5.4", "@stablelib/x25519": "^2.0.1", "mlkem": "^2.7.0", "zod": "^3.23.8", "zod-to-json-schema": "^3.25.2" } }, "sha512-sRO7M23LfFBYopBXGg0ZB5hR3KtCPzK4Qy6ZsJ20rr1Xfc0Stm8EiZWCkFaXRQgxY10hMfvLvvNpsIQDsdc08w=="],
 
     "@radix-ui/number": ["@radix-ui/number@1.1.3", "", {}, "sha512-Road2bidD0uu/1BGDOWNdPI06g0lIRy6IF9GZcIrDK2KGItfor8IQwQa+yM2ERgHM1MmHxaxpTzk0/Jp42lNfA=="],
 
@@ -677,11 +679,15 @@
 
     "@stablelib/bytes": ["@stablelib/bytes@2.0.1", "", {}, "sha512-QIzI6V7nkJA5CjOZ7GoceBd4CIKrJoC471VaI6jh1xPQ2cMhkhQK4HddyzCXOR2y+fBF3/5B2HO3FXXI9C+Xzg=="],
 
+    "@stablelib/hash": ["@stablelib/hash@2.0.0", "", {}, "sha512-u3WPSqGido8lwJuMcrBgM5K54LrPGhkWAdtsyccf7dGsLixAZUds77zOAbu7bvKPwQlmoByH0txBi5rTmEKuHg=="],
+
     "@stablelib/int": ["@stablelib/int@2.0.1", "", {}, "sha512-Ht63fQp3wz/F8U4AlXEPb7hfJOIILs8Lq55jgtD7KueWtyjhVuzcsGLSTAWtZs3XJDZYdF1WcSKn+kBtbzupww=="],
 
     "@stablelib/keyagreement": ["@stablelib/keyagreement@2.0.1", "", { "dependencies": { "@stablelib/bytes": "^2.0.1" } }, "sha512-2+tWBLCMtWlHQ7GqjD5L+lQRyWtun4Lou0IOdTML8zuTuAS0EgihnHFx+4uMZwYU1In40J/WlpyKSLidHfStRQ=="],
 
     "@stablelib/random": ["@stablelib/random@2.0.1", "", { "dependencies": { "@stablelib/binary": "^2.0.1", "@stablelib/wipe": "^2.0.1" } }, "sha512-W6GAtXEEs7r+dSbuBsvoFmlyL3gLxle41tQkjKu17dDWtDdjhVUbtRfRCQcCUeczwkgjQxMPopgwYEvxXtHXGw=="],
+
+    "@stablelib/sha256": ["@stablelib/sha256@2.0.3", "", { "dependencies": { "@stablelib/binary": "^2.0.1", "@stablelib/hash": "^2.0.0", "@stablelib/wipe": "^2.0.1" } }, "sha512-vs5f+iS+BMwqE1JVHn/gTs+Ajadl8Z14DnAar0Yy5mOkR6cY7gLlkGfCeOA2577LptKzY2/1FLOzB+SmCp5dnw=="],
 
     "@stablelib/wipe": ["@stablelib/wipe@2.0.1", "", {}, "sha512-1eU2K9EgOcV4qc9jcP6G72xxZxEm5PfeI5H55l08W95b4oRJaqhmlWRc4xZAm6IVSKhVNxMi66V67hCzzuMTAg=="],
 

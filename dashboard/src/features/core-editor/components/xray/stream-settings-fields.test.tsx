@@ -206,3 +206,15 @@ test('XDrive: fields shown elsewhere are not repeated', () => {
   for (const bad of ['Protocol message for test', 'Security message for test']) assert.ok(!outbound.includes(bad), bad)
   assert.equal(occurrences(outbound, 'Mux message for test'), 1)
 })
+
+test('XDrive shows engine-specific database fields and the S3 bucket URL', () => {
+  const render = (service: string, endpoint: string) => renderToStaticMarkup(
+    <XdriveSettingsFields value={{ service, endpoint }} onChange={noop} issues={[]} onInvalidInputsChange={noop} t={t} />,
+  )
+  const sql = render('db', 'mysql://example.org/db/table')
+  assert.ok(sql.includes('Create table automatically') && sql.includes('Maximum open connections'))
+  const redis = render('db', 'redis://example.org/0')
+  assert.ok(redis.includes('Object prefix') && !redis.includes('Create table automatically'))
+  const s3 = render('s3', 'https://example.org/bucket')
+  assert.ok(s3.includes('Bucket URL') && s3.includes('Object prefix') && !s3.includes('Path-style addressing'))
+})

@@ -464,9 +464,8 @@ class XRayConfig(dict):
         settings["tti"] = net_settings.get("tti")
         settings["uplink_capacity"] = net_settings.get("uplinkCapacity")
         settings["downlink_capacity"] = net_settings.get("downlinkCapacity")
-        settings["congestion"] = net_settings.get("congestion")
-        settings["read_buffer_size"] = net_settings.get("readBufferSize")
-        settings["write_buffer_size"] = net_settings.get("writeBufferSize")
+        settings["cwnd_multiplier"] = net_settings.get("cwndMultiplier")
+        settings["max_sending_window"] = net_settings.get("maxSendingWindow")
 
     def _handle_http_settings(self, net_settings: dict, settings: dict, inbound_tag: str = ""):
         """Handle HTTP network settings."""
@@ -499,6 +498,8 @@ class XRayConfig(dict):
 
     def _handle_xdrive_settings(self, net_settings: dict, settings: dict, inbound_tag: str = ""):
         """Normalize XDrive settings for the subscription model."""
+        settings["xdrive_endpoint"] = net_settings.get("endpoint")
+        settings["xdrive_db"] = net_settings.get("db")
         settings["xdrive_remote_folder"] = net_settings.get("remoteFolder")
         settings["xdrive_service"] = net_settings.get("service")
         settings["xdrive_secrets"] = net_settings.get("secrets")

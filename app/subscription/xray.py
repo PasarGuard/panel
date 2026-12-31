@@ -34,10 +34,6 @@ def _native_multiplex(mux: dict | None, network: str | None) -> dict | None:
         for k in ("maxInnerConns", "xudpMaxInnerConns", "maxReuseTimes", "xudpMaxReuseTimes", "xudpProxyUDP443")
         if mux.get(k) is not None
     }
-    if "maxInnerConns" not in result and "xudpMaxInnerConns" not in result:
-        tcp = mux.get("concurrency") or 0
-        result["maxInnerConns"] = 0 if tcp < 0 else max(128, tcp)
-        result["xudpMaxInnerConns"] = max(0, mux.get("xudpConcurrency") or 0)
     if network == "xdrive" and result.get("xudpProxyUDP443") == "skip":
         result.pop("xudpProxyUDP443")
     return result
@@ -198,7 +194,10 @@ class XrayConfiguration(BaseSubscription):
     @staticmethod
     def _transport_xdrive(config: XDriveTransportConfig, path: str) -> dict:
         """Build XDrive transport settings using Xray's camelCase JSON keys."""
-        return config.model_dump(by_alias=True, exclude_none=True, exclude={"path", "host"})
+        settings = config.model_dump(by_alias=True, exclude_none=True, exclude={"path", "host"})
+        if settings.get("service") == "Google Drive":
+            settings["service"] = "google-drive"
+        return settings
 
     def _xhttp_download_config(self, download_settings: SubscriptionInboundData | dict) -> dict:
         if isinstance(download_settings, dict):
@@ -338,9 +337,8 @@ class XrayConfiguration(BaseSubscription):
                 "tti": config.tti if config.tti is not None else 50,
                 "uplinkCapacity": config.uplink_capacity if config.uplink_capacity is not None else 5,
                 "downlinkCapacity": config.downlink_capacity if config.downlink_capacity is not None else 20,
-                "congestion": config.congestion,
-                "readBufferSize": config.read_buffer_size if config.read_buffer_size is not None else 2,
-                "writeBufferSize": config.write_buffer_size if config.write_buffer_size is not None else 2,
+                "cwndMultiplier": config.cwnd_multiplier if config.cwnd_multiplier is not None else 1,
+                "maxSendingWindow": config.max_sending_window if config.max_sending_window is not None else 2097152,
             }
         )
 

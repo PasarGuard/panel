@@ -64,7 +64,7 @@ test('applyOutboundStreamNetwork writes the key in use and drops stale blocks', 
   assert.deepEqual(applyOutboundStreamNetwork({ network: 'tcp', security: 'tls' }, 'xdrive'), {
     network: 'xdrive',
     security: 'tls',
-    xdriveSettings: { service: 'Google Drive', remoteFolder: '', secrets: ['', '', ''] },
+    xdriveSettings: { service: 'google-drive', remoteFolder: '', secrets: ['', '', ''] },
   })
   const kept = { service: 'local', remoteFolder: '/x' }
   assert.deepEqual(applyOutboundStreamNetwork({ network: 'tcp', xdriveSettings: kept }, 'xdrive'), { network: 'xdrive', xdriveSettings: kept })
@@ -78,7 +78,7 @@ test('applyOutboundStreamNetwork leaves its input alone and replaces a non-recor
   assert.deepEqual(applyOutboundStreamNetwork(stream, 'xdrive'), {
     method: 'xdrive',
     network: 'ws',
-    xdriveSettings: { service: 'Google Drive', remoteFolder: '', secrets: ['', '', ''] },
+    xdriveSettings: { service: 'google-drive', remoteFolder: '', secrets: ['', '', ''] },
   })
   assert.deepEqual(stream, { method: 'tcp', network: 'ws', xdriveSettings: 'broken' })
   const masque = { network: 'masque', masqueSettings: { path: '/p' } }

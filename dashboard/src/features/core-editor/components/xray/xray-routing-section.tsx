@@ -134,7 +134,7 @@ const ROUTING_SECTIONS = [
     id: 'match-conditions',
     label: 'Match Conditions',
     icon: Filter,
-    keys: ['inboundTag', 'domain', 'domains', 'ip', 'port', 'sourcePort', 'sourceIP', 'source', 'localIP', 'localPort', 'network', 'protocol', 'user', 'vlessRoute', 'process'],
+    keys: ['inboundTag', 'domain', 'domains', 'ip', 'port', 'sourcePort', 'sourceIP', 'source', 'localIP', 'localPort', 'network', 'protocol', 'user', 'userLevel', 'vlessRoute', 'process'],
   },
   {
     id: 'advanced',

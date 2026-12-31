@@ -61,13 +61,13 @@ test('both Google Drive spellings are one service and the stored spelling stays'
 })
 
 test('the service select offers one Google Drive item in the stored spelling and includes s3', () => {
-  assert.deepEqual(xdriveServiceSelectOptions('Google Drive'), ['local', 'Google Drive', 'template', 's3'])
-  assert.deepEqual(xdriveServiceSelectOptions('google-drive'), ['local', 'google-drive', 'template', 's3'])
-  assert.deepEqual(xdriveServiceSelectOptions('local'), ['local', 'Google Drive', 'template', 's3'])
-  assert.deepEqual(xdriveServiceSelectOptions(undefined), ['local', 'Google Drive', 'template', 's3'])
-  assert.deepEqual(xdriveServiceSelectOptions(''), ['local', 'Google Drive', 'template', 's3'])
+  assert.deepEqual(xdriveServiceSelectOptions('Google Drive'), ['local', 'Google Drive', 'template', 's3', 'db'])
+  assert.deepEqual(xdriveServiceSelectOptions('google-drive'), ['local', 'google-drive', 'template', 's3', 'db'])
+  assert.deepEqual(xdriveServiceSelectOptions('local'), ['local', 'google-drive', 'template', 's3', 'db'])
+  assert.deepEqual(xdriveServiceSelectOptions(undefined), ['local', 'google-drive', 'template', 's3', 'db'])
+  assert.deepEqual(xdriveServiceSelectOptions(''), ['local', 'google-drive', 'template', 's3', 'db'])
   // An unknown stored service stays first so the select stays controlled; the kit reports it.
-  assert.deepEqual(xdriveServiceSelectOptions('dropbox'), ['dropbox', 'local', 'Google Drive', 'template', 's3'])
+  assert.deepEqual(xdriveServiceSelectOptions('dropbox'), ['dropbox', 'local', 'google-drive', 'template', 's3', 'db'])
 })
 
 test('isXdriveS3Service identifies s3 service', () => {
@@ -81,20 +81,13 @@ test('applyXdriveService and helpers for s3 service', () => {
   const s3Stored = applyXdriveService({ service: 'local', remoteFolder: 'backups' }, 's3')
   assert.deepEqual(s3Stored, {
     service: 's3',
-    remoteFolder: 'backups',
     secrets: ['', ''],
-    s3: { endpoint: '', region: '', bucket: '', pathStyle: true },
+    s3: { prefix: '', region: '' },
   })
-
-  // setXdriveS3Config modifies nested s3 config
-  const updated = setXdriveS3Config(s3Stored, 'bucket', 'my-bucket')
-  assert.equal(xdriveS3Config(updated).bucket, 'my-bucket')
-  const pathStyleUpdated = setXdriveS3Config(updated, 'pathStyle', false)
-  assert.equal(xdriveS3Config(pathStyleUpdated).pathStyle, false)
-
-  // s3 secrets: access key and secret key, optional session token
-  assert.deepEqual(xdriveS3Secrets(pathStyleUpdated), ['', '', ''])
-  const withKey = setXdriveS3Secret(pathStyleUpdated, 0, 'AKIAIOSFODNN7EXAMPLE')
+  const updated = setXdriveS3Config(s3Stored, 'prefix', 'objects')
+  assert.equal(xdriveS3Config(updated).prefix, 'objects')
+  assert.deepEqual(xdriveS3Secrets(updated), ['', '', ''])
+  const withKey = setXdriveS3Secret(updated, 0, 'AKIAIOSFODNN7EXAMPLE')
   const withSecret = setXdriveS3Secret(withKey, 1, 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')
   assert.deepEqual(xdriveS3Secrets(withSecret), [
     'AKIAIOSFODNN7EXAMPLE',
@@ -125,11 +118,11 @@ test('Google Drive secrets stay three trimmed entries', () => {
 })
 
 test('defaultXdriveSettings matches the kit default transport', () => {
-  assert.deepEqual(defaultXdriveSettings(), { service: 'Google Drive', remoteFolder: '', secrets: ['', '', ''] })
+  assert.deepEqual(defaultXdriveSettings(), { service: 'google-drive', remoteFolder: '', secrets: ['', '', ''] })
   const first = defaultXdriveSettings()
   ;(first.secrets as string[])[0] = 'changed'
   first.remoteFolder = 'changed'
-  assert.deepEqual(defaultXdriveSettings(), { service: 'Google Drive', remoteFolder: '', secrets: ['', '', ''] })
+  assert.deepEqual(defaultXdriveSettings(), { service: 'google-drive', remoteFolder: '', secrets: ['', '', ''] })
 })
 
 // The server half of a VLESS Encryption pair from `xray vlessenc` (X25519): Xray v26.10.17 runs xdrive only on VLESS with decryption.

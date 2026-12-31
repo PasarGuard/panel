@@ -564,7 +564,8 @@ export function getXrayStrictCompileBlockers(profile: Profile): Issue[] {
 export type XrayPersistValidationResult = { ok: true; config: Record<string, unknown> } | { ok: false; strictBlockers: Issue[]; coreKitIssues: CoreKitValidationIssue[] }
 
 export function importRawToProfile(raw: unknown): { profile: Profile; issues: Issue[] } {
-  if (isRecord(raw)) raw = upgradeXrayConfig(raw as Record<string, JsonValue>).config
+  const upgrade = isRecord(raw) ? upgradeXrayConfig(raw as Record<string, JsonValue>) : undefined
+  if (upgrade) raw = upgrade.config
   const imported = importXrayConfig(raw)
   const normalized = sanitizeProfileInbounds(normalizeProfile(imported.profile))
   const withVlessEncryption = patchVlessInboundEncryptionFromRaw(normalized, raw)
@@ -578,7 +579,7 @@ export function importRawToProfile(raw: unknown): { profile: Profile; issues: Is
     ),
   )
 
-  return { profile, issues: [...imported.issues] }
+  return { profile, issues: [...(upgrade?.issues ?? []), ...imported.issues] }
 }
 
 export function profileToPersistedConfig(profile: Profile): Record<string, unknown> {

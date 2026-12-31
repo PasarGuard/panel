@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { BaseHost, CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings } from '@/service/api'
+import type { CreateHost, FinalMask, MtprotoHostSettingsLinkType, XMuxSettings } from '@/service/api'
 
 interface Brutal {
   enable?: boolean
@@ -149,9 +149,8 @@ export interface HostFormValues {
       tti?: number
       uplink_capacity?: number
       downlink_capacity?: number
-      congestion?: boolean
-      read_buffer_size?: number
-      write_buffer_size?: number
+      cwnd_multiplier?: number
+      max_sending_window?: number
     }
     tcp_settings?: {
       header?: string
@@ -334,9 +333,8 @@ const transportSettingsSchema = z
         tti: z.number().nullish().optional(),
         uplink_capacity: z.number().nullish().optional(),
         downlink_capacity: z.number().nullish().optional(),
-        congestion: z.boolean().nullish().optional(),
-        read_buffer_size: z.number().nullish().optional(),
-        write_buffer_size: z.number().nullish().optional(),
+        cwnd_multiplier: z.number().int().min(1).max(4294967295).nullish(),
+        max_sending_window: z.number().int().min(1).max(4294967295).nullish(),
       })
       .nullish()
       .optional(),
@@ -492,22 +490,6 @@ const transportSettingsSchema = z
   })
   .nullish()
   .optional()
-
-/** The server sends two of the Xray fields under other names than it reads. */
-export const muxSettingsForApi = (mux: BaseHost['mux_settings']): CreateHost['mux_settings'] =>
-  mux && {
-    ...mux,
-    xray: mux.xray && {
-      enabled: mux.xray.enabled,
-      maxInnerConns: mux.xray.maxInnerConns,
-      xudpMaxInnerConns: mux.xray.xudpMaxInnerConns,
-      maxReuseTimes: mux.xray.maxReuseTimes,
-      xudpMaxReuseTimes: mux.xray.xudpMaxReuseTimes,
-      concurrency: mux.xray.concurrency,
-      xudp_concurrency: mux.xray.xudpConcurrency,
-      xudp_proxy_udp_443: mux.xray.xudpProxyUDP443,
-    },
-  }
 
 export const HostFormSchema = z.object({
   remark: z.string().min(1, 'Remark is required'),

@@ -750,9 +750,8 @@ export interface KCPSettings {
   tti?: number | null;
   uplink_capacity?: number | null;
   downlink_capacity?: number | null;
-  congestion?: boolean | null;
-  read_buffer_size?: number | null;
-  write_buffer_size?: number | null;
+  cwnd_multiplier?: number | null;
+  max_sending_window?: number | null;
 }
 
 export type HTTPRequestHeaders = {[key: string]: string[]} | null;
@@ -869,21 +868,19 @@ export const Xudp = {
   skip: 'skip',
 } as const;
 
-export interface XrayMuxSettingsOutput {
+export interface XrayMuxSettings {
   maxInnerConns?: number | null;
   xudpMaxInnerConns?: number | null;
   maxReuseTimes?: number | null;
   xudpMaxReuseTimes?: number | null;
   enabled?: boolean;
-  concurrency?: number | null;
-  xudpConcurrency?: number | null;
   xudpProxyUDP443?: Xudp;
 }
 
-export interface MuxSettingsOutput {
+export interface MuxSettings {
   sing_box?: SingBoxMuxSettings | null;
   clash?: ClashMuxSettings | null;
-  xray?: XrayMuxSettingsOutput | null;
+  xray?: XrayMuxSettings | null;
 }
 
 export interface SingBoxFragmentSettings {
@@ -973,7 +970,7 @@ export interface BaseHost {
   is_disabled?: boolean;
   http_headers?: BaseHostHttpHeaders;
   transport_settings?: TransportSettings | null;
-  mux_settings?: MuxSettingsOutput | null;
+  mux_settings?: MuxSettings | null;
   fragment_settings?: FragmentSettings | null;
   random_user_agent?: boolean;
   use_sni_as_host?: boolean;
@@ -1348,30 +1345,13 @@ export interface CoresSimpleResponse {
 
 export type CreateHostHttpHeaders = {[key: string]: string} | null;
 
-export interface XrayMuxSettingsInput {
-  maxInnerConns?: number | null;
-  xudpMaxInnerConns?: number | null;
-  maxReuseTimes?: number | null;
-  xudpMaxReuseTimes?: number | null;
-  enabled?: boolean;
-  concurrency?: number | null;
-  xudp_concurrency?: number | null;
-  xudp_proxy_udp_443?: Xudp;
-}
-
-export interface MuxSettingsInput {
-  sing_box?: SingBoxMuxSettings | null;
-  clash?: ClashMuxSettings | null;
-  xray?: XrayMuxSettingsInput | null;
-}
-
 export type FinalMaskTcpType = typeof FinalMaskTcpType[keyof typeof FinalMaskTcpType];
 
 
 export const FinalMaskTcpType = {
   'header-custom': 'header-custom',
   fragment: 'fragment',
-  sudoku: 'sudoku',
+  tsudoku: 'tsudoku',
   xmc: 'xmc',
   'proxy-protocol': 'proxy-protocol',
 } as const;
@@ -1413,15 +1393,12 @@ export interface FinalMaskFragmentSettings {
   [key: string]: unknown;
  }
 
-export interface FinalMaskSudokuSettings {
-  password?: string | null;
-  ascii?: string | null;
-  customTable?: string | null;
-  customTables?: string[] | null;
-  paddingMin?: number | null;
-  paddingMax?: number | null;
-  [key: string]: unknown;
- }
+export interface FinalMaskTsudokuSettings {
+  /** @pattern ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ */
+  password: string;
+  paddingRate?: number | null;
+  lowEntropy?: boolean | null;
+}
 
 export type FinalMaskXmcPaddingDirection = typeof FinalMaskXmcPaddingDirection[keyof typeof FinalMaskXmcPaddingDirection];
 
@@ -1470,7 +1447,7 @@ export interface FinalMaskXmcSettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskTcpLayerSettings = FinalMaskProxyProtocolSettings | FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskSudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
+export type FinalMaskTcpLayerSettings = FinalMaskProxyProtocolSettings | FinalMaskTcpHeaderCustomSettings | FinalMaskFragmentSettings | FinalMaskTsudokuSettings | FinalMaskXmcSettings | { [key: string]: unknown };
 
 export interface FinalMaskTcpLayer {
   type: FinalMaskTcpType;
@@ -1486,7 +1463,7 @@ export const FinalMaskUdpType = {
   'mkcp-legacy': 'mkcp-legacy',
   noise: 'noise',
   salamander: 'salamander',
-  sudoku: 'sudoku',
+  tsudoku: 'tsudoku',
   xdns: 'xdns',
   turn: 'turn',
   xicmp: 'xicmp',
@@ -1629,7 +1606,7 @@ export interface FinalMaskMkcpLegacySettings {
   [key: string]: unknown;
  }
 
-export type FinalMaskUdpLayerSettings = FinalMaskTurnSettings | FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskSudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
+export type FinalMaskUdpLayerSettings = FinalMaskTurnSettings | FinalMaskUdpHeaderCustomSettings | FinalMaskPasswordSettings | FinalMaskTsudokuSettings | FinalMaskDomainSettings | FinalMaskXdnsSettings | FinalMaskXicmpSettings | FinalMaskNoiseSettings | FinalMaskSalamanderSettings | FinalMaskRealmSettings | FinalMaskUdpHopSettings | FinalMaskMkcpLegacySettings | { [key: string]: unknown };
 
 export interface FinalMaskUdpLayer {
   type: FinalMaskUdpType;
@@ -1694,7 +1671,7 @@ export interface CreateHost {
   is_disabled?: boolean;
   http_headers?: CreateHostHttpHeaders;
   transport_settings?: TransportSettings | null;
-  mux_settings?: MuxSettingsInput | null;
+  mux_settings?: MuxSettings | null;
   fragment_settings?: FragmentSettings | null;
   random_user_agent?: boolean;
   use_sni_as_host?: boolean;
@@ -1906,7 +1883,7 @@ export interface HostResponse {
   is_disabled?: boolean;
   http_headers?: HostResponseHttpHeaders;
   transport_settings?: TransportSettings | null;
-  mux_settings?: MuxSettingsOutput | null;
+  mux_settings?: MuxSettings | null;
   fragment_settings?: FragmentSettings | null;
   random_user_agent?: boolean;
   use_sni_as_host?: boolean;

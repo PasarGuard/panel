@@ -2595,47 +2595,23 @@ const HostModal: React.FC<HostModalProps> = ({ isDialogOpen, onOpenChange, onSub
                                 )}
                               />
 
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.congestion"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.congestion')}</FormLabel>
-                                    <FormControl>
-                                      <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.read_buffer_size"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.readBufferSize')}</FormLabel>
-                                    <FormControl>
-                                      <Input type="number" {...field} onChange={e => field.onChange(e.target.value ? Number(e.target.value) : 0)} value={field.value} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-
-                              <FormField
-                                control={form.control}
-                                name="transport_settings.kcp_settings.write_buffer_size"
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('hostsDialog.kcp.writeBufferSize')}</FormLabel>
-                                    <FormControl>
-                                      <Input type="number" {...field} onChange={e => field.onChange(e.target.value ? Number(e.target.value) : 0)} value={field.value} />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
+                              {(['cwnd_multiplier', 'max_sending_window'] as const).map(key => (
+                                <FormField
+                                  key={key}
+                                  control={form.control}
+                                  name={`transport_settings.kcp_settings.${key}`}
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t(key === 'cwnd_multiplier' ? 'hostsDialog.kcp.cwndMultiplier' : 'hostsDialog.kcp.maxSendingWindow')}</FormLabel>
+                                      <FormControl>
+                                        <Input {...field} type="number" min={1} max={4294967295} placeholder={key === 'cwnd_multiplier' ? '1' : '2097152'}
+                                          onChange={e => field.onChange(e.target.value === '' ? undefined : Number(e.target.value))} value={field.value ?? ''} />
+                                      </FormControl>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              ))}
                             </div>
                           </TabsContent>
 

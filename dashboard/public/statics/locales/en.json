@@ -1613,6 +1613,8 @@
       "initialWindowsSize": "Initial Windows Size"
     },
     "kcp": {
+      "cwndMultiplier": "Congestion window multiplier",
+      "maxSendingWindow": "Maximum sending window (bytes)",
       "header": "Header",
       "mtu": "MTU",
       "tti": "TTI",
@@ -1685,6 +1687,8 @@
       "duplicateNoise": "Duplicate Noise"
     },
     "finalmask": {
+      "paddingRate": "Padding rate",
+      "lowEntropy": "Low entropy",
       "title": "FinalMask Settings",
       "enable": "Enable FinalMask",
       "info": "Configure custom finalmask client configurations (TCP, UDP, and QUIC params).",
@@ -1755,13 +1759,6 @@
       "lengthsPlaceholder": "Add length range (e.g. 3-5)",
       "delays": "Delays (ms)",
       "delaysPlaceholder": "Add delay range (e.g. 10-20)",
-      "ascii": "ASCII",
-      "asciiPlaceholder": "ASCII Table",
-      "customTable": "Custom Table",
-      "customTables": "Custom Tables",
-      "customTablesPlaceholder": "Add Table",
-      "paddingMin": "Padding Min",
-      "paddingMax": "Padding Max",
       "hostname": "Hostname",
       "profilesJson": "Profiles (JSON array of {username, uuid, texturesValue, texturesSignature})",
       "legacyUsernames": "Legacy Usernames List (Optional)",
@@ -3219,6 +3216,7 @@
       "network": "Network",
       "sourceip": "Source IP",
       "source": "Source",
+      "userlevel": "User level",
       "sourceport": "Source port",
       "user": "User",
       "vlessroute": "VLESS route",
@@ -3323,6 +3321,19 @@
       "removeClientOnly": "Remove client-only settings"
     },
     "xdrive": {
+      "database": "Database",
+      "dbEndpoint": "Database endpoint",
+      "bucketURL": "Bucket URL",
+      "dbUser": "Database username",
+      "dbPassword": "Database password",
+      "prefix": "Object prefix",
+      "autoCreateTable": "Create table automatically",
+      "disablePrefetch": "Disable prefetch",
+      "deleteBatchSize": "Delete batch size",
+      "prefetchCount": "Prefetch segments",
+      "prefetchBytes": "Prefetch limit (bytes)",
+      "maxOpenConns": "Maximum open connections",
+      "maxIdleConns": "Maximum idle connections",
       "title": "XDrive",
       "tlsHint": "With XDrive, TLS settings only shape the HTTPS client that talks to the storage API.",
       "service": "Storage service",
@@ -3828,6 +3839,7 @@
       }
     },
     "routing": {
+      "invalidUserLevel": "Enter levels or ranges from 0 to 65535.",
       "outbound": "Outbound",
       "balancer": "Balancer",
       "inbound": "Inbound",

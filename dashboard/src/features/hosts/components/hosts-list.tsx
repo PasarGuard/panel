@@ -1,7 +1,7 @@
 import { fetcher } from '@/service/http'
 import { Card, CardContent } from '@/components/ui/card'
 import { type HostAdvanceSearchFormValues, hostAdvanceSearchFormSchema } from '@/features/hosts/forms/host-advance-search-form'
-import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, muxSettingsForApi, type HostFormValues } from '@/features/hosts/forms/host-form'
+import { HostFormSchema, hostFormDefaultValues, mapXmuxForForm, type HostFormValues } from '@/features/hosts/forms/host-form'
 import HostAdvanceSearchModal from '@/features/hosts/dialogs/host-advance-search-modal'
 import { type HostListFilters, HostFilters } from '@/features/hosts/components/host-filters'
 import { getInvalidSettings } from '@/features/hosts/components/host-invalid-settings'
@@ -31,8 +31,8 @@ function mapHostMuxSettings(settings: BaseHost['mux_settings']) {
         xray: settings.xray
           ? {
               enabled: settings.xray.enabled ?? false,
-              maxInnerConns: settings.xray.maxInnerConns ?? (settings.xray.xudpMaxInnerConns != null ? 0 : (settings.xray.concurrency ?? 0) < 0 ? 0 : Math.max(128, settings.xray.concurrency ?? 0)),
-              xudpMaxInnerConns: settings.xray.xudpMaxInnerConns ?? Math.max(0, settings.xray.xudpConcurrency ?? 0),
+              maxInnerConns: settings.xray.maxInnerConns ?? undefined,
+              xudpMaxInnerConns: settings.xray.xudpMaxInnerConns ?? undefined,
               maxReuseTimes: settings.xray.maxReuseTimes,
               xudpMaxReuseTimes: settings.xray.xudpMaxReuseTimes,
               xudp_proxy_443: settings.xray.xudpProxyUDP443 ?? 'reject',
@@ -121,9 +121,8 @@ function mapHostTransportSettings(settings: BaseHost['transport_settings']) {
               tti: settings.kcp_settings.tti ?? undefined,
               uplink_capacity: settings.kcp_settings.uplink_capacity ?? undefined,
               downlink_capacity: settings.kcp_settings.downlink_capacity ?? undefined,
-              congestion: settings.kcp_settings.congestion === null ? undefined : !!settings.kcp_settings.congestion,
-              read_buffer_size: settings.kcp_settings.read_buffer_size ?? undefined,
-              write_buffer_size: settings.kcp_settings.write_buffer_size ?? undefined,
+              cwnd_multiplier: settings.kcp_settings.cwnd_multiplier ?? undefined,
+              max_sending_window: settings.kcp_settings.max_sending_window ?? undefined,
             }
           : undefined,
         tcp_settings: settings.tcp_settings
@@ -407,7 +406,7 @@ export default function HostsList({
         pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 || undefined,
         verify_peer_cert_by_name: host.verify_peer_cert_by_name || undefined,
         fragment_settings: host.fragment_settings,
-        mux_settings: muxSettingsForApi(host.mux_settings),
+        mux_settings: host.mux_settings,
         transport_settings: host.transport_settings as any, // Type cast needed due to Output/Input mismatch
         http_headers: host.http_headers || {},
         wireguard_overrides: host.wireguard_overrides ?? undefined,

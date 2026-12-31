@@ -1,4 +1,3 @@
-import { FormLabel } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 import {
   FieldMessages,
@@ -81,21 +80,39 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
   const isGoogleDrive = isXdriveGoogleDriveService(service)
   const isTemplate = service === 'template'
   const isS3 = service === 's3'
+  const isDB = service === 'db'
+  const endpoint = value.endpoint || value.remoteFolder
+  const redis = isDB && /^redis:\/\//i.test(String(endpoint))
+  const db = isPlainObject(value.db) ? value.db : {}
+  const setDB = (key: string, next: unknown) => setKey('db', setRecordKey(db, key, next))
+  const dbLabels: Record<string, string> = {
+    autoCreateTable: t('coreEditor.xdrive.autoCreateTable', { defaultValue: 'Create table automatically' }),
+    disablePrefetch: t('coreEditor.xdrive.disablePrefetch', { defaultValue: 'Disable prefetch' }),
+    deleteBatchSize: t('coreEditor.xdrive.deleteBatchSize', { defaultValue: 'Delete batch size' }),
+    prefetchCount: t('coreEditor.xdrive.prefetchCount', { defaultValue: 'Prefetch segments' }),
+    prefetchBytes: t('coreEditor.xdrive.prefetchBytes', { defaultValue: 'Prefetch limit (bytes)' }),
+    maxOpenConns: t('coreEditor.xdrive.maxOpenConns', { defaultValue: 'Maximum open connections' }),
+    maxIdleConns: t('coreEditor.xdrive.maxIdleConns', { defaultValue: 'Maximum idle connections' }),
+  }
+  const dbSecrets = Array.isArray(value.secrets) ? value.secrets : []
+  const [username, password] = dbSecrets.length === 1 ? ['', dbSecrets[0]] : dbSecrets
+  const setCredentials = (user = '', pass = '') => setKey('secrets', redis && !user ? [pass] : [user, pass])
   const secrets = xdriveGoogleDriveSecrets(value)
   const s3 = xdriveS3Config(value)
   const s3Secrets = xdriveS3Secrets(value)
   const shownFields = [
     'service',
-    'remoteFolder',
-    ...(isGoogleDrive || isTemplate || isS3 ? ['secrets'] : []),
+    'remoteFolder', 'endpoint',
+    ...(isGoogleDrive || isTemplate || isS3 || isDB ? ['secrets'] : []),
     ...(isTemplate ? ['template'] : []),
-    ...(isS3 ? ['s3', 's3.endpoint', 's3.region', 's3.bucket', 's3.pathStyle'] : []),
+    ...(isS3 ? ['s3', 's3.region', 's3.prefix'] : []),
     'xmux',
     ...XDRIVE_TUNING_FIELDS,
     ...shownElsewhere,
   ]
 
   const serviceLabel = (option: string): string => {
+    if (option === 'db') return t('coreEditor.xdrive.database', { defaultValue: 'Database' })
     if (option === 'local') return t('coreEditor.xdrive.serviceLocal', { defaultValue: 'Local folder (local)' })
     if (option === 'template') return t('coreEditor.xdrive.serviceTemplate', { defaultValue: 'Custom template (template)' })
     if (option === 's3') return t('coreEditor.xdrive.serviceS3', { defaultValue: 'Amazon S3 / S3-compatible (s3)' })
@@ -112,9 +129,9 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
   } else if (isGoogleDrive) {
     folderLabel = t('coreEditor.xdrive.folderGoogleDrive', { defaultValue: 'Folder ID' })
     folderHint = t('coreEditor.xdrive.folderGoogleDriveHint', { defaultValue: 'The ID of the Drive folder both sides share.' })
-  } else if (isS3) {
-    folderLabel = t('coreEditor.xdrive.folderS3', { defaultValue: 'Bucket Path / Prefix' })
-    folderHint = t('coreEditor.xdrive.folderS3Hint', { defaultValue: 'Relative path or prefix inside the bucket.' })
+  } else if (isDB || isS3) {
+    folderLabel = isDB ? t('coreEditor.xdrive.dbEndpoint', { defaultValue: 'Database endpoint' }) : t('coreEditor.xdrive.bucketURL', { defaultValue: 'Bucket URL' })
+    folderHint = isDB ? 'mysql://host/database/table · postgres://host/database/table · redis://host/0' : 'https://s3.example.org/bucket'
   } else {
     folderLabel = t('coreEditor.xdrive.folderTemplate', { defaultValue: 'Folder' })
     folderHint = isTemplate ? t('coreEditor.xdrive.folderTemplateHint', { defaultValue: 'Optional. The template reads it as {folder}.' }) : undefined
@@ -127,7 +144,7 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
     <div className="grid w-full min-w-0 gap-3 rounded-md border p-3 sm:col-span-2">
       <div className="grid gap-1">
         <p className="text-sm font-medium">{t('coreEditor.xdrive.title', { defaultValue: 'XDrive' })}</p>
-        <StreamFormHint>{t('coreEditor.xdrive.tlsHint', { defaultValue: 'With XDrive, TLS settings only shape the HTTPS client that talks to the storage API.' })}</StreamFormHint>
+        {!isDB && <StreamFormHint>{t('coreEditor.xdrive.tlsHint', { defaultValue: 'With XDrive, TLS settings only shape the HTTPS client that talks to the storage API.' })}</StreamFormHint>}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -142,7 +159,21 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
         >
           <FieldMessages issues={issues} field="service" />
         </SelectField>
-        <TrimmedTextField label={folderLabel} hint={folderHint} stored={value.remoteFolder} onValue={next => setKey('remoteFolder', next)}>
+        <TrimmedTextField label={folderLabel} hint={folderHint} stored={endpoint} onValue={next => {
+          const updated = setRecordKey(value, 'remoteFolder', undefined)
+          if (isDB && next && /^(redis|mysql|postgres):\/\//i.test(next)) {
+            const toRedis = /^redis:\/\//i.test(next)
+            if (toRedis && !redis) {
+              updated.db = db.prefix ? { prefix: db.prefix } : undefined
+              updated.secrets = !username ? [password ?? ''] : [username, password ?? '']
+            } else if (!toRedis) {
+              updated.db = setRecordKey(db, 'prefix', undefined)
+              if (dbSecrets.length === 1) updated.secrets = ['', dbSecrets[0]]
+            }
+          }
+          onChange(setRecordKey(updated, 'endpoint', next))
+        }}>
+          <FieldMessages issues={issues} field="endpoint" />
           <FieldMessages issues={issues} field="remoteFolder" />
         </TrimmedTextField>
       </div>
@@ -187,17 +218,36 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
         </>
       )}
 
+      {isDB && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TrimmedTextField label={t('coreEditor.xdrive.dbUser', { defaultValue: 'Database username' })} stored={username} onValue={next => setCredentials(next, password)} />
+          <TrimmedTextField password label={t('coreEditor.xdrive.dbPassword', { defaultValue: 'Database password' })} stored={password} onValue={next => setCredentials(username, next)} />
+          <FieldMessages issues={issues} field="secrets" />
+          {redis ? (
+            <TrimmedTextField label={t('coreEditor.xdrive.prefix', { defaultValue: 'Object prefix' })} stored={db.prefix} onValue={next => setDB('prefix', next)} />
+          ) : (
+            <>
+              {(['autoCreateTable', 'disablePrefetch'] as const).map(key => (
+                <div className="flex items-center justify-between gap-3" key={key}>
+                  <span className="text-sm font-medium">{dbLabels[key]}</span>
+                  <Switch aria-label={dbLabels[key]} checked={Boolean(db[key] ?? (key === 'autoCreateTable'))} onCheckedChange={checked => setDB(key, checked)} />
+                </div>
+              ))}
+              {['deleteBatchSize', 'prefetchCount', 'prefetchBytes', 'maxOpenConns', 'maxIdleConns'].map(key => (
+                <ParsedTextField key={key} label={dbLabels[key]}
+                  stored={typeof db[key] === 'number' ? (db[key] as number) : undefined}
+                  parse={parseXdriveNumberInput} format={formatNumberInput}
+                  invalidMessage={t('coreEditor.xdrive.numberInvalid', { defaultValue: 'Enter a whole number from 0 to 4294967295.' })}
+                  onValue={next => setDB(key, next)} onValidityChange={invalid => report('db.' + key, invalid)} />
+              ))}
+            </>
+          )}
+        </div>
+      )}
+
       {isS3 && (
         <div className="grid w-full min-w-0 gap-3">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <TrimmedTextField
-              label={t('coreEditor.xdrive.s3Endpoint', { defaultValue: 'Endpoint URL' })}
-              placeholder="https://s3.us-east-1.amazonaws.com"
-              stored={s3.endpoint}
-              onValue={next => onChange(setXdriveS3Config(value, 'endpoint', next ?? ''))}
-            >
-              <FieldMessages issues={issues} field="s3/endpoint" />
-            </TrimmedTextField>
+          <div className="grid gap-3 sm:grid-cols-2">
             <TrimmedTextField
               label={t('coreEditor.xdrive.s3Region', { defaultValue: 'Region' })}
               placeholder="us-east-1"
@@ -207,23 +257,13 @@ export function XdriveSettingsFields({ value, onChange, issues, onInvalidInputsC
               <FieldMessages issues={issues} field="s3/region" />
             </TrimmedTextField>
             <TrimmedTextField
-              label={t('coreEditor.xdrive.s3Bucket', { defaultValue: 'Bucket Name' })}
-              placeholder="my-bucket"
-              stored={s3.bucket}
-              onValue={next => onChange(setXdriveS3Config(value, 'bucket', next ?? ''))}
+              label={t('coreEditor.xdrive.prefix', { defaultValue: 'Object prefix' })}
+              placeholder="xdrive"
+              stored={s3.prefix}
+              onValue={next => onChange(setXdriveS3Config(value, 'prefix', next ?? ''))}
             >
-              <FieldMessages issues={issues} field="s3/bucket" />
+              <FieldMessages issues={issues} field="s3/prefix" />
             </TrimmedTextField>
-          </div>
-          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
-            <div>
-              <FormLabel className="text-sm font-medium">{t('coreEditor.xdrive.s3PathStyle', { defaultValue: 'Path-style addressing' })}</FormLabel>
-              <StreamFormHint>{t('coreEditor.xdrive.s3PathStyleHint', { defaultValue: 'Use path-style URLs (endpoint/bucket) rather than virtual-hosted style.' })}</StreamFormHint>
-            </div>
-            <Switch
-              checked={s3.pathStyle}
-              onCheckedChange={checked => onChange(setXdriveS3Config(value, 'pathStyle', checked))}
-            />
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <TrimmedTextField

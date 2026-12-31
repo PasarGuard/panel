@@ -1575,6 +1575,8 @@
       "initialWindowsSize": "初始窗口大小"
     },
     "kcp": {
+      "cwndMultiplier": "拥塞窗口倍数",
+      "maxSendingWindow": "最大发送窗口（字节）",
       "header": "头",
       "mtu": "MTU",
       "tti": "TTI",
@@ -1647,6 +1649,8 @@
       "duplicateNoise": "复制噪声"
     },
     "finalmask": {
+      "paddingRate": "填充比例",
+      "lowEntropy": "低熵",
       "title": "FinalMask 设置",
       "enable": "启用 FinalMask",
       "info": "配置自定义 finalmask 客户端配置 (TCP, UDP, 和 QUIC 参数)。",
@@ -1717,13 +1721,6 @@
       "lengthsPlaceholder": "添加长度范围（例如 3-5）",
       "delays": "延迟（毫秒）",
       "delaysPlaceholder": "添加延迟范围（例如 10-20）",
-      "ascii": "ASCII",
-      "asciiPlaceholder": "ASCII 表",
-      "customTable": "自定义表",
-      "customTables": "自定义表",
-      "customTablesPlaceholder": "添加表",
-      "paddingMin": "最小填充",
-      "paddingMax": "最大填充",
       "hostname": "主机名",
       "profilesJson": "配置文件（JSON 数组，包含 {username, uuid, texturesValue, texturesSignature}）",
       "legacyUsernames": "旧版用户名列表（可选）",
@@ -3159,6 +3156,7 @@
       "network": "网络",
       "sourceip": "源 IP",
       "source": "源",
+      "userlevel": "用户等级",
       "sourceport": "源端口",
       "user": "用户",
       "vlessroute": "VLESS 路由",
@@ -3263,6 +3261,19 @@
       "removeClientOnly": "移除仅用于客户端的设置"
     },
     "xdrive": {
+      "database": "数据库",
+      "dbEndpoint": "数据库地址",
+      "bucketURL": "存储桶网址",
+      "dbUser": "数据库用户名",
+      "dbPassword": "数据库密码",
+      "prefix": "对象前缀",
+      "autoCreateTable": "自动建表",
+      "disablePrefetch": "禁用预取",
+      "deleteBatchSize": "批量删除数",
+      "prefetchCount": "预取分段数",
+      "prefetchBytes": "预取上限（字节）",
+      "maxOpenConns": "最大连接数",
+      "maxIdleConns": "最大空闲连接数",
       "title": "XDrive",
       "tlsHint": "使用 XDrive 时，TLS 设置只影响与存储 API 通信的 HTTPS 客户端。",
       "service": "存储服务",
@@ -3766,6 +3777,7 @@
       }
     },
     "routing": {
+      "invalidUserLevel": "请输入 0 到 65535 之间的等级或范围。",
       "outbound": "出站",
       "balancer": "负载均衡",
       "inbound": "入站",

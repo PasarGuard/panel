@@ -185,7 +185,6 @@ const FIELD_LABEL_MAP: Record<string, string> = {
   // Mux
   enabled: 'Enabled',
   concurrency: 'Concurrency',
-  xudpConcurrency: 'XUDP Concurrency',
   xudpProxyUDP443: 'UDP Port 443',
   // Stream security
   serverName: 'Server Name (SNI)',
@@ -1654,6 +1653,7 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
   const streamSectionNetwork = outboundStreamSectionNetwork(streamNetwork)
 
   const realityTransportOk = outboundStreamNetworkCompatibleWithReality(streamNetwork)
+  const kcp = isPlainObject(obStreamSettings?.kcpSettings) ? obStreamSettings.kcpSettings : {}
   const storedXdriveSettings = obStreamSettings?.xdriveSettings
   const xdriveSettings = isPlainObject(storedXdriveSettings) ? storedXdriveSettings : {}
 
@@ -2219,7 +2219,18 @@ function OutboundStreamSettingsAccordion({ ob, obStreamSettings, form, patchOutb
             </>
           )}
 
-          {/* ── XDrive ───────────────────────────────────────────────── */}
+          {streamNetwork === 'kcp' && (['cwndMultiplier', 'maxSendingWindow'] as const).map(key => (
+            <FieldRow key={key} label={t('hostsDialog.kcp.' + key)}>
+              <Input type="number" min={key === 'cwndMultiplier' ? 1 : Number(kcp.mtu ?? 1350)} max={4294967295}
+                placeholder={key === 'cwndMultiplier' ? '1' : '2097152'} value={String(kcp[key] ?? '')}
+                onChange={e => {
+                  const next = { ...kcp }
+                  if (e.target.value === '') delete next[key]
+                  else next[key] = Number(e.target.value)
+                  patchStreamSettings({ kcpSettings: next })
+                }} />
+            </FieldRow>
+          ))}
           {streamNetwork === 'xdrive' && (
             <>
               <Separator className="sm:col-span-2" />

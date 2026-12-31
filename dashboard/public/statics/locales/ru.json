@@ -1844,6 +1844,8 @@
       "initialWindowsSize": "Начальный размер окна"
     },
     "kcp": {
+      "cwndMultiplier": "Множитель окна перегрузки",
+      "maxSendingWindow": "Максимальное окно отправки (байты)",
       "header": "Заголовок",
       "mtu": "MTU",
       "tti": "TTI",
@@ -1916,6 +1918,8 @@
       "duplicateNoise": "Дублировать шум"
     },
     "finalmask": {
+      "paddingRate": "Доля заполнения",
+      "lowEntropy": "Низкая энтропия",
       "title": "Настройки FinalMask",
       "enable": "Включить FinalMask",
       "info": "Настройка пользовательских конфигураций клиента finalmask (параметры TCP, UDP и QUIC).",
@@ -1986,13 +1990,6 @@
       "lengthsPlaceholder": "Добавить диапазон длины (например 3-5)",
       "delays": "Задержки (мс)",
       "delaysPlaceholder": "Добавить диапазон задержки (например 10-20)",
-      "ascii": "ASCII",
-      "asciiPlaceholder": "Таблица ASCII",
-      "customTable": "Пользовательская таблица",
-      "customTables": "Пользовательские таблицы",
-      "customTablesPlaceholder": "Добавить таблицу",
-      "paddingMin": "Мин. заполнение",
-      "paddingMax": "Макс. заполнение",
       "hostname": "Имя хоста",
       "profilesJson": "Профили (JSON-массив {username, uuid, texturesValue, texturesSignature})",
       "legacyUsernames": "Список устаревших имён пользователей (необязательно)",
@@ -3088,6 +3085,7 @@
       "network": "Сеть",
       "sourceip": "IP источника",
       "source": "Источник",
+      "userlevel": "Уровень пользователя",
       "sourceport": "Порт источника",
       "user": "Пользователь",
       "vlessroute": "Маршрут VLESS",
@@ -3192,6 +3190,19 @@
       "removeClientOnly": "Удалить настройки только для клиента"
     },
     "xdrive": {
+      "database": "База данных",
+      "dbEndpoint": "Адрес базы данных",
+      "bucketURL": "URL бакета",
+      "dbUser": "Имя пользователя БД",
+      "dbPassword": "Пароль БД",
+      "prefix": "Префикс ключа",
+      "autoCreateTable": "Автоматически создать таблицу",
+      "disablePrefetch": "Отключить предзагрузку",
+      "deleteBatchSize": "Размер пакета удаления",
+      "prefetchCount": "Сегменты предзагрузки",
+      "prefetchBytes": "Лимит предзагрузки (байты)",
+      "maxOpenConns": "Лимит открытых соединений",
+      "maxIdleConns": "Лимит простаивающих соединений",
       "title": "XDrive",
       "tlsHint": "С XDrive настройки TLS влияют только на HTTPS-клиент, который обращается к API хранилища.",
       "service": "Сервис хранилища",
@@ -3695,6 +3706,7 @@
       }
     },
     "routing": {
+      "invalidUserLevel": "Введите уровни или диапазоны от 0 до 65535.",
       "outbound": "Исходящий",
       "balancer": "Балансировщик",
       "inbound": "Входящий",

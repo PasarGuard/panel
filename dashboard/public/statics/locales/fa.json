@@ -1435,6 +1435,8 @@
       "initialWindowsSize": "اندازه اولیه پنجره"
     },
     "kcp": {
+      "cwndMultiplier": "ضریب پنجره ازدحام",
+      "maxSendingWindow": "حداکثر پنجره ارسال (بایت)",
       "header": "هدر",
       "mtu": "MTU",
       "tti": "TTI",
@@ -1507,6 +1509,8 @@
       "duplicateNoise": "تکثیر نویز"
     },
     "finalmask": {
+      "paddingRate": "نرخ پدینگ",
+      "lowEntropy": "آنتروپی کم",
       "title": "تنظیمات FinalMask",
       "enable": "فعال‌سازی FinalMask",
       "info": "پیکربندی تنظیمات کلاینت سفارشی finalmask (پارامترهای TCP، UDP و QUIC).",
@@ -1577,13 +1581,6 @@
       "lengthsPlaceholder": "افزودن بازه طول (مثلاً 3-5)",
       "delays": "تأخیرها (میلی‌ثانیه)",
       "delaysPlaceholder": "افزودن بازه تأخیر (مثلاً 10-20)",
-      "ascii": "ASCII",
-      "asciiPlaceholder": "جدول ASCII",
-      "customTable": "جدول سفارشی",
-      "customTables": "جداول سفارشی",
-      "customTablesPlaceholder": "افزودن جدول",
-      "paddingMin": "حداقل پدینگ",
-      "paddingMax": "حداکثر پدینگ",
       "hostname": "نام میزبان",
       "profilesJson": "پروفایل‌ها (آرایه JSON از {username, uuid, texturesValue, texturesSignature})",
       "legacyUsernames": "لیست نام‌های کاربری قدیمی (اختیاری)",
@@ -3117,6 +3114,7 @@
       "network": "شبکه",
       "sourceip": "IP مبدأ",
       "source": "مبدأ",
+      "userlevel": "سطح کاربر",
       "sourceport": "پورت مبدأ",
       "user": "کاربر",
       "vlessroute": "مسیر VLESS",
@@ -3221,6 +3219,19 @@
       "removeClientOnly": "حذف تنظیمات مخصوص سمت کلاینت"
     },
     "xdrive": {
+      "database": "پایگاه داده",
+      "dbEndpoint": "نشانی پایگاه داده",
+      "bucketURL": "نشانی باکت",
+      "dbUser": "نام کاربری پایگاه داده",
+      "dbPassword": "رمز عبور پایگاه داده",
+      "prefix": "پیشوند کلید",
+      "autoCreateTable": "ساخت خودکار جدول",
+      "disablePrefetch": "غیرفعال کردن پیش‌خوانی",
+      "deleteBatchSize": "اندازه دسته حذف",
+      "prefetchCount": "تعداد قطعات پیش‌خوانی",
+      "prefetchBytes": "سقف پیش‌خوانی (بایت)",
+      "maxOpenConns": "حداکثر اتصال باز",
+      "maxIdleConns": "حداکثر اتصال بیکار",
       "title": "XDrive",
       "tlsHint": "با XDrive، تنظیمات TLS فقط روی کلاینت HTTPS که با API فضای ذخیره‌سازی کار می‌کند اثر دارند.",
       "service": "سرویس ذخیره‌سازی",
@@ -3724,6 +3735,7 @@
       }
     },
     "routing": {
+      "invalidUserLevel": "سطح یا بازه‌ای بین ۰ تا ۶۵۵۳۵ وارد کنید.",
       "outbound": "خروجی",
       "balancer": "متعادل‌کننده",
       "inbound": "ورودی",

@@ -164,6 +164,8 @@ const INBOUND_TRANSPORT_PARITY_PLACEHOLDER: Readonly<Record<string, string>> = {
   authority: 'HTTP/2 :authority (optional)',
   method: 'GET or POST (WS / H2)',
   seed: 'KCP seed string',
+  cwndMultiplier: '1',
+  maxSendingWindow: '2097152',
   header: 'TCP HTTP obfuscation header JSON (per Xray)',
 }
 

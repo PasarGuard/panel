@@ -21,6 +21,10 @@ export function createRoutingRuleDialogFormSchema(t: TFunction) {
       balancerTag: z.string().optional(),
       port: portList,
       sourcePort: portList,
+      userLevel: z.string().optional().refine(value => !value?.trim() || value.split(',').every(item => {
+        const range = item.trim().match(/^(\d+)(?:-(\d+))?$/)
+        return range && Number(range[1]) <= Number(range[2] ?? range[1]) && Number(range[2] ?? range[1]) <= 65535
+      }), { message: t('coreEditor.routing.invalidUserLevel') }),
       localPort: portList,
       vlessRoute: portList,
     })
