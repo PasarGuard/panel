@@ -49,6 +49,8 @@ SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, Cl
 def _build_subscription_config(
     config_format: str,
     client_templates: dict[str, str],
+    *,
+    as_base64: bool = False,
 ) -> (
     StandardLinks
     | XrayConfiguration
@@ -65,9 +67,9 @@ def _build_subscription_config(
     }
 
     if config_format == "links":
-        return StandardLinks(**common_kwargs)
+        return StandardLinks(**common_kwargs, as_base64=as_base64)
     if config_format == TELEGRAM_PAGE_LINKS_FORMAT:
-        return TelegramLinks(**common_kwargs)
+        return TelegramLinks(**common_kwargs, as_base64=as_base64)
     if config_format == "clash":
         return ClashConfiguration(
             clash_template_content=client_templates["CLASH_SUBSCRIPTION_TEMPLATE"],
@@ -106,7 +108,7 @@ async def generate_subscription(
     async def render() -> str | bytes:
         client_templates = await subscription_client_templates()
         xray_template_overrides = await subscription_xray_templates() if config_format == "xray" else None
-        conf = _build_subscription_config(config_format, client_templates)
+        conf = _build_subscription_config(config_format, client_templates, as_base64=as_base64)
         if conf is None:
             raise ValueError(f'Unsupported format "{config_format}"')
 
@@ -129,7 +131,7 @@ async def generate_subscription(
             # outlive this call until cyclic garbage collection runs.
             if isinstance(conf, StandardLinks):
                 conf.clear_links()
-        if as_base64 and not isinstance(config, bytes):
+        if as_base64 and not isinstance(conf, StandardLinks) and isinstance(config, str):
             config = base64.b64encode(config.encode()).decode()
         return config
 

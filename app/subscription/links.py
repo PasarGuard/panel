@@ -18,6 +18,7 @@ from app.utils.string_builder import StringBuilder
 
 from . import BaseSubscription
 from .base import uri_host
+from .base64_links import Base64LinkBuilder
 
 
 class StandardLinks(BaseSubscription):
@@ -25,12 +26,15 @@ class StandardLinks(BaseSubscription):
         self,
         user_agent_template_content: str | None = None,
         grpc_user_agent_template_content: str | None = None,
+        *,
+        as_base64: bool = False,
     ):
         super().__init__(
             user_agent_template_content=user_agent_template_content,
             grpc_user_agent_template_content=grpc_user_agent_template_content,
         )
         self.links = []
+        self._base64_builder = Base64LinkBuilder() if as_base64 else None
 
         # Registry pattern for transport handlers
         self.transport_handlers = {
@@ -68,15 +72,26 @@ class StandardLinks(BaseSubscription):
         self._link_builder = StringBuilder(values)
 
     def add_link(self, link: str) -> None:
-        self._link_builder.append(link)
+        if self._base64_builder is None:
+            self._link_builder.append(link)
+        else:
+            self._base64_builder.append(link)
 
-    def add_share_links(self, links: Iterable[str]):
-        self._link_builder.extend(links)
+    def add_share_links(self, links: Iterable[str]) -> None:
+        if self._base64_builder is None:
+            self._link_builder.extend(links)
+        else:
+            for link in links:
+                self._base64_builder.append(link)
 
     def render(self) -> str:
+        if self._base64_builder is not None:
+            return self._base64_builder.build()
         return self._link_builder.build("\n")
 
     def clear_links(self) -> None:
+        if self._base64_builder is not None:
+            self._base64_builder.clear()
         self._link_builder.clear()
 
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):

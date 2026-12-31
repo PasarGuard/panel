@@ -17,10 +17,13 @@ class TelegramLinks(StandardLinks):
         self,
         user_agent_template_content: str | None = None,
         grpc_user_agent_template_content: str | None = None,
+        *,
+        as_base64: bool = False,
     ):
         super().__init__(
             user_agent_template_content=user_agent_template_content,
             grpc_user_agent_template_content=grpc_user_agent_template_content,
+            as_base64=as_base64,
         )
         self.protocol_handlers["mtproto"] = self._build_mtproto
 

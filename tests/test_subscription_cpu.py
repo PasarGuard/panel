@@ -165,7 +165,7 @@ async def test_render_started_before_a_settings_change_is_not_cached(monkeypatch
 
     monkeypatch.setattr("app.subscription.share.subscription_client_templates", templates)
     monkeypatch.setattr("app.subscription.share.subscription_xray_templates", AsyncMock(return_value={}))
-    monkeypatch.setattr("app.subscription.share._build_subscription_config", lambda *_args: object())
+    monkeypatch.setattr("app.subscription.share._build_subscription_config", lambda *_args, **_kwargs: object())
     monkeypatch.setattr("app.subscription.share.get_effective_custom_variables", lambda *_args: [])
     monkeypatch.setattr("app.subscription.share.setup_format_variables", lambda *_args: {})
     monkeypatch.setattr(
