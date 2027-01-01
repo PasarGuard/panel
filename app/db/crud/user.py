@@ -90,6 +90,7 @@ from .general import (
 from .group import get_groups_by_ids
 from .locking import locked_in_id_order
 from .wireguard import (
+    ensure_wireguard_subnet_pools,
     lock_all_subnets,
     lock_users_subnets,
     release_allocations,
@@ -941,6 +942,14 @@ async def move_users_to_admin(
     return moved
 
 
+async def remove_users_matching(db: AsyncSession, user_ids: Sequence[int], condition: ColumnElement[bool]) -> set[int]:
+    """Delete those of the users that still match the condition once their rows are locked. Returns their ids."""
+    await begin_immediate_if_sqlite(db)
+    rows = await delete_matching_users(db, _explicit_ids(User.id, user_ids), condition)
+    await db.commit()
+    return {row.id for row in rows}
+
+
 async def remove_expired_users(
     db: AsyncSession,
     expired_after: datetime | None = None,
@@ -971,6 +980,10 @@ REVIEW_CONDITIONS: dict[UserStatus, ColumnElement[bool]] = {
     UserStatus.expired: and_(User.status == UserStatus.active, User.is_expired),
     UserStatus.limited: and_(User.status == UserStatus.active, User.is_limited),
 }
+# The same for on-hold users: ready is connected or timed out, connected and timed out exclude each other.
+ON_HOLD_READY: ColumnElement[bool] = and_(User.status == UserStatus.on_hold, User.become_online)
+ON_HOLD_CONNECTED: ColumnElement[bool] = and_(User.status == UserStatus.on_hold, User.came_online)
+ON_HOLD_TIMED_OUT: ColumnElement[bool] = and_(ON_HOLD_READY, not_(User.came_online))
 
 
 async def get_active_to_expire_users(db: AsyncSession) -> list[User]:
@@ -986,7 +999,7 @@ async def get_active_to_limited_users(db: AsyncSession) -> list[User]:
 
 
 async def get_on_hold_to_active_users(db: AsyncSession) -> list[User]:
-    stmt = _review_user_select_stmt().where(User.status == UserStatus.on_hold).where(User.become_online)
+    stmt = _review_user_select_stmt().where(ON_HOLD_READY)
 
     return list((await db.execute(stmt)).unique().scalars().all())
 
@@ -1646,17 +1659,72 @@ def build_revoked_proxy_settings(db_user: User) -> dict:
     return proxy_settings.dict()
 
 
-async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_data: bool = False) -> User:
+async def _next_plan_is_due(db: AsyncSession, db_user: User, condition: ColumnElement[bool]) -> bool:
+    """Lock the user and check that it still matches the condition and still has the next plan it was loaded with."""
+    # The plan is computed from these, or SQLAlchemy leaves them out of the UPDATE when they equal the loaded value
+    columns = (
+        User.data_limit,
+        User.used_traffic,
+        User.data_limit_reset_strategy,
+        User.proxy_settings,
+        User._expire,
+        User.online_at,
+        User.on_hold_expire_duration,
+        User.on_hold_timeout,
+    )
+    locked = select(*columns).where(User.id == db_user.id, condition).with_for_update(key_share=True)
+    row = (await db.execute(locked)).one_or_none()
+    if row is None:
+        return False
+    # A locking read: on MySQL a plain one shows the state from the start of the transaction
+    next_plan = select(NextPlan.id).where(NextPlan.user_id == db_user.id).with_for_update()
+    if (await db.scalars(next_plan)).all() != [db_user.next_plan.id]:
+        return False
+    for column, value in zip(columns, row):
+        set_committed_value(db_user, column.key, value)
+    if db_user.next_plan.user_template_id is not None:
+        # The template replaces the groups. An edit may have changed the stored ones, so delete those rows here.
+        # Reading the groups instead would also lock them on MariaDB, and a group edit locks them before the subnets.
+        await db.execute(delete(users_groups_association).where(users_groups_association.c.user_id == db_user.id))
+        set_committed_value(db_user, "groups", [])
+    return True
+
+
+async def reset_user_by_next(
+    db: AsyncSession,
+    db_user: User,
+    *,
+    clean_chart_data: bool = False,
+    condition: ColumnElement[bool] | None = None,
+) -> User | None:
     """
     Resets the data usage of a user based on next user.
 
     Args:
         db (AsyncSession): Database session.
         dbuser (User): The user object whose data usage is to be reset.
+        condition: If provided, only apply the plan if the user still matches it when the row is written.
 
     Returns:
-        User: The updated user object.
+        User: The updated user object, or None if the user no longer matches the condition or its next plan
+            was changed. Nothing is committed then, and the caller has to roll back.
     """
+    if condition is not None and db_user.next_plan is None:
+        return None
+    has_template = db_user.next_plan.user_template_id is not None
+    if has_template:
+        await db_user.next_plan.awaitable_attrs.user_template
+        await db_user.next_plan.user_template.awaitable_attrs.groups
+    if condition is not None:
+        if has_template:
+            # The allocation below needs the subnet rows, and every writer locks them before user rows
+            await ensure_wireguard_subnet_pools(db)
+        if not await _next_plan_is_due(db, db_user, condition):
+            return None
+    if has_template:
+        db_user.groups = db_user.next_plan.user_template.groups
+        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
+
     now = datetime.now(UTC)
     db_user.status = UserStatus.active
     db_user.on_hold_expire_duration = None
@@ -1670,10 +1738,6 @@ async def reset_user_by_next(db: AsyncSession, db_user: User, *, clean_chart_dat
         )
         db_user.expire = now + timedelta(seconds=db_user.next_plan.expire) if db_user.next_plan.expire else None
     else:
-        await db_user.next_plan.awaitable_attrs.user_template
-        await db_user.next_plan.user_template.awaitable_attrs.groups
-        db_user.groups = db_user.next_plan.user_template.groups
-        await sync_user_allocations(db, db_user, accessible_tags=await tags_from_groups(db_user.groups))
         db_user.data_limit = db_user.next_plan.user_template.data_limit + (
             0 if not db_user.next_plan.add_remaining_traffic else remaining_traffic
         )
@@ -2415,35 +2479,45 @@ async def bulk_set_owner(db: AsyncSession, users: list[User], admin: Admin) -> l
     return users
 
 
-async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
+async def start_users_expire(
+    db: AsyncSession, users: list[User], *, condition: ColumnElement[bool] | None = None
+) -> list[User]:
     """
     Starts the expiration timer for a user.
 
     Args:
         db (AsyncSession): Database session.
         users list[User]: The users list whose expiration timer is to be started.
+        condition: If provided, only start the users that still match it when the row is written.
 
     Returns:
-        list[User]: The updated users list.
+        list[User]: The user objects whose row this call updated.
     """
     if not users:
         return []
 
     now = datetime.now(UTC)
     params = []
+    # An edit may have changed the user since it was loaded: lock the rows and take the duration from there
+    selected = [_explicit_ids(User.id, [user.id for user in users])]
+    if condition is not None:
+        selected.append(condition)
+    locked = (
+        select(User.id, User.on_hold_expire_duration).where(*selected).order_by(User.id).with_for_update(key_share=True)
+    )
+    durations = {row.id: row.on_hold_expire_duration for row in await db.execute(locked)}
+    users = [user for user in users if user.id in durations]
     # Core UPDATE expires mapped state, including query_expression. Keep the
     # already-loaded lifetime aggregate so later pydantic validation stays async-safe.
     reseted_usage = _snapshot_reseted_usage(users)
-    for user in users:
-        duration = _safe_on_hold_expire_duration(user.on_hold_expire_duration)
+    for user_id, stored_duration in durations.items():
+        duration = _safe_on_hold_expire_duration(stored_duration)
         expire_time = now + timedelta(seconds=duration) if duration is not None else None
-        user.expire = expire_time
-        user.on_hold_expire_duration = None
-        user.on_hold_timeout = None
-        user.status = UserStatus.active
-        params.append({"u_id": user.id, "u_expire": expire_time})
-    # One UPDATE per row: in id order they take their locks in the same order as the other user writers
-    params.sort(key=lambda param: param["u_id"])
+        params.append({"u_id": user_id, "u_expire": expire_time})
+
+    if not params:
+        await db.commit()
+        return []
 
     await db.execute(
         update(User.__table__)
@@ -2458,6 +2532,13 @@ async def start_users_expire(db: AsyncSession, users: list[User]) -> list[User]:
         params,
     )
     await db.commit()
+    # Already saved: a plain assignment would write the values again on the next commit of this session
+    expires = {param["u_id"]: param["u_expire"] for param in params}
+    for user in users:
+        set_committed_value(user, "_expire", expires[user.id])
+        set_committed_value(user, "on_hold_expire_duration", None)
+        set_committed_value(user, "on_hold_timeout", None)
+        set_committed_value(user, "status", UserStatus.active)
     _restore_reseted_usage(users, reseted_usage)
     return users
 

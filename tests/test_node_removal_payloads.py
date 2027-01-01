@@ -5,7 +5,7 @@ public key or no peer IPs before it computes which peers to remove, so a
 removal without them leaves the peer in place.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -227,7 +227,8 @@ async def test_disabled_user_removal_on_the_wire_keeps_credentials(maker, monkey
 async def test_on_hold_timeout_delete_is_removed_even_if_delivered_before_its_commit(maker, monkeypatch):
     user_id = await seed_wireguard_user(maker)
     async with maker() as db:
-        await db.execute(update(User).where(User.id == user_id).values(status=UserStatus.on_hold))
+        timed_out = {"status": UserStatus.on_hold, "on_hold_timeout": datetime.now(UTC) - timedelta(minutes=1)}
+        await db.execute(update(User).where(User.id == user_id).values(**timed_out))
         await db.commit()
         settings = dict((await db.execute(select(User.proxy_settings).where(User.id == user_id))).scalar_one())
 
@@ -241,14 +242,14 @@ async def test_on_hold_timeout_delete_is_removed_even_if_delivered_before_its_co
     notification = SimpleNamespace(id=user_id, username="wguser", proxy_settings=SimpleNamespace(dict=lambda: settings))
     monkeypatch.setattr(review_users.user_operator, "validate_user", AsyncMock(return_value=notification))
     monkeypatch.setattr(review_users.notification, "remove_user", AsyncMock())
-    delete_users = review_users.remove_users
+    delete_users = review_users.remove_users_matching
 
-    async def slow_delete(db, db_users):
+    async def slow_delete(db, user_ids, condition):
         # The node delivers the queued removal while the row is still on hold.
         await wait_until(lambda: seen)
-        await delete_users(db, db_users)
+        return await delete_users(db, user_ids, condition)
 
-    monkeypatch.setattr(review_users, "remove_users", slow_delete)
+    monkeypatch.setattr(review_users, "remove_users_matching", slow_delete)
     try:
         await node.connect("0.5.4", "26.10.10")
         async with maker() as db:
