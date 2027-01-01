@@ -262,7 +262,17 @@ async def add_groups_to_users(
         return [], count_effctive_users
 
     # Insert the missing (user, group) pairs server-side, one statement per chunk of users.
-    for user_ids in _chunked(affected_user_ids):
+    for user_ids in _chunked(sorted(affected_user_ids)):
+        if db.get_bind().dialect.name == "mysql":
+            # The insert takes a shared lock on the users there. The WireGuard allocation updates them afterwards, and
+            # that deadlocks if somebody else already waits to write one of them: take the exclusive lock right away.
+            await db.execute(
+                select(User.id)
+                .where(User.id.in_(user_ids))
+                .order_by(User.id)
+                .with_for_update()
+                .with_hint(User, "FORCE INDEX (PRIMARY)", "mysql")
+            )
         missing_pairs = (
             select(User.id, Group.id)
             .select_from(User)
