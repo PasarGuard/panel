@@ -4,6 +4,7 @@ from sqlalchemy import ColumnElement, Row, and_, case, delete, func, not_, selec
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.db.base import begin_immediate_if_sqlite
@@ -191,14 +192,40 @@ async def lock_admin_status(db: AsyncSession, db_admin: Admin) -> None:
     The limit job can change the status after the admin was loaded. SQLAlchemy would also leave the status out of
     the UPDATE when the new one equals the loaded value.
     """
-    await db.refresh(db_admin, attribute_names=["status", "data_limit", "used_traffic"], with_for_update=True)
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores FOR UPDATE. Take the writer slot without rolling back
+        # and expiring the other admins in a bulk operation.
+        await db.execute(
+            update(Admin)
+            .where(Admin.id == db_admin.id)
+            .values(status=Admin.status)
+            .execution_options(synchronize_session=False)
+        )
+    await db.refresh(
+        db_admin, attribute_names=["status", "data_limit", "used_traffic", "role_id"], with_for_update=True
+    )
+    # A locking read also bypasses an earlier REPEATABLE READ snapshot on MySQL.
+    # Reload both the policy and the relationship, even if the FK hasn't changed.
+    role = await db.get(AdminRole, db_admin.role_id, populate_existing=True, with_for_update={"read": True})
+    set_committed_value(db_admin, "role", role)
+
+
+async def _refresh_admin_with_role(db: AsyncSession, db_admin: Admin) -> None:
+    """Read the committed status and policy together, replacing any cached role."""
+    stmt = (
+        select(Admin)
+        .where(Admin.id == db_admin.id)
+        .options(joinedload(Admin.role))
+        .execution_options(populate_existing=True)
+    )
+    (await db.scalars(stmt)).one()
 
 
 async def update_admin(
     db: AsyncSession, db_admin: Admin, modified_admin: AdminModify, *, hashed_password: str | None = None
 ) -> Admin:
     """
-    Updates an admin's details. Call `lock_admin_status` first when the status or the data limit changes.
+    Updates an admin's details. Call `lock_admin_status` first when the status, data limit or role changes.
 
     Args:
         db (AsyncSession): Database session.
@@ -255,7 +282,7 @@ async def update_admin(
         db_admin.notification_enable = modified_admin.notification_enable.model_dump()
 
     await db.commit()
-    await db.refresh(db_admin)
+    await _refresh_admin_with_role(db, db_admin)
     await load_admin_attrs(db_admin)
     return db_admin
 
@@ -606,7 +633,7 @@ async def limit_admin(db: AsyncSession, db_admin: Admin) -> bool:
     await db.commit()
     if not result.rowcount:
         return False
-    await db.refresh(db_admin)
+    await _refresh_admin_with_role(db, db_admin)
     await load_admin_attrs(db_admin)
     return True
 
@@ -641,7 +668,7 @@ async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
         db_admin.last_status_change = datetime.now(UTC)
 
     await db.commit()
-    await db.refresh(db_admin)
+    await _refresh_admin_with_role(db, db_admin)
     await db.refresh(db_admin, attribute_names=["usage_logs"])
     await load_admin_attrs(db_admin)
     return db_admin

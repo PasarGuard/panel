@@ -267,7 +267,11 @@ class AdminOperation(BaseOperation):
 
         # Hashing is slow: do it before the lock, or the usage job waits for it.
         hashed_password = await hash_password(modified_admin.password) if modified_admin.password is not None else None
-        if modified_admin.status is not None or modified_admin.data_limit is not None:
+        if (
+            modified_admin.status is not None
+            or modified_admin.data_limit is not None
+            or modified_admin.role_id is not None
+        ):
             await lock_admin_status(db, db_admin)
         old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
         db_admin = await update_admin(db, db_admin, modified_admin, hashed_password=hashed_password)
@@ -512,12 +516,9 @@ class AdminOperation(BaseOperation):
         if not admin.is_owner and admin.id is not None and db_admin.id == admin.id:
             await self.raise_error(message="You're not allowed to reset your own usage.", code=403)
         await lock_admin_status(db, db_admin)
-        old_status = db_admin.status
+        was_blocked = await admin_users_sync_blocked(db_admin)
         db_admin = await reset_admin_usage(db, db_admin=db_admin)
-
-        # If admin was limited and is now active, re-sync all users to nodes
-        if old_status == AdminStatus.limited and db_admin.status == AdminStatus.active:
-            await sync_admin_users_for_block_transition(db, db_admin, was_blocked=True)
+        await sync_admin_users_for_block_transition(db, db_admin, was_blocked)
 
         logger.info(f'Admin "{db_admin.username}" usage has been reset by admin "{admin.username}"')
         reseted_admin_details = build_admin_details(db_admin, include_loaded_metrics=True)
