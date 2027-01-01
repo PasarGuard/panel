@@ -3,7 +3,7 @@
  * Do not edit manually.
  * PasarGuardAPI
  * Unified GUI Censorship Resistant Solution
- * OpenAPI spec version: 5.6.0
+ * OpenAPI spec version: 6.0.0
  */
 import {
   useMutation,
@@ -14094,9 +14094,9 @@ export const getStreamNodeStatsUrl = (nodeId: number,) => {
  * Stream fresh samples with the same permissions as the polling endpoint.
  * @summary Stream Node Stats
  */
-export const streamNodeStats = async (nodeId: number, options?: RequestInit): Promise<void> => {
+export const streamNodeStats = async (nodeId: number, options?: RequestInit): Promise<string> => {
 
-  return orvalFetcher<void>(getStreamNodeStatsUrl(nodeId),
+  return orvalFetcher<string>(getStreamNodeStatsUrl(nodeId),
   {
     ...options,
     method: 'GET'

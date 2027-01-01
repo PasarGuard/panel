@@ -1103,7 +1103,7 @@ wheels = [
 
 [[package]]
 name = "pasarguard"
-version = "5.6.0"
+version = "6.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "aiocache" },
