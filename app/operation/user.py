@@ -24,6 +24,7 @@ from app.db.crud.bulk import (
 )
 from app.db.crud.hwid import get_user_hwid_count
 from app.db.crud.user import (
+    begin_group_edit,
     build_revoked_proxy_settings,
     bulk_reset_user_data_usage,
     bulk_revoke_user_sub,
@@ -48,6 +49,7 @@ from app.db.crud.user import (
     modify_user as crud_modify_user,
     move_users_to_admin,
     ownerless_users,
+    reload_user_access,
     remove_expired_users,
     remove_user,
     remove_users,
@@ -56,7 +58,6 @@ from app.db.crud.user import (
     revoke_user_sub,
     set_owner,
 )
-from app.db.crud.wireguard import ensure_wireguard_subnet_pools
 from app.db.models import NextPlan, User, UserStatus, UserTemplate
 from app.models.admin import AdminDetails
 from app.models.admin_role import RoleLimits
@@ -952,15 +953,19 @@ class UserOperation(BaseOperation):
         if before is None:
             before = await node_payload_signature(db_user)
 
+        if modified_user.group_ids is not None:
+            await begin_group_edit(db)
         self._apply_explicit_null_hwid_limit(db_user, modified_user)
+        # Another edit or a revoke can have changed the user and the nodes after `before` was read
+        changed_meanwhile = await reload_user_access(db, db_user, modified_user)
         try:
             db_user = await crud_modify_user(db, db_user, modified_user, groups=validated_groups)
         except ValueError as exc:  # WireGuard subnet exhausted
             await self.raise_error(message=str(exc), code=400, db=db)
         # The review job can end the user while this edit runs, which takes it off the nodes. `before` was read
         # earlier and does not show that, so the user has to be sent again even if the payload looks the same.
-        ended_meanwhile = db_user.last_status_change != last_status_change
-        if not ended_meanwhile and await node_payload_signature(db_user) == before:
+        changed_meanwhile = changed_meanwhile or db_user.last_status_change != last_status_change
+        if not changed_meanwhile and await node_payload_signature(db_user) == before:
             # Nothing a node receives changed (credentials, inbounds from
             # enabled groups, status incl. implicit flips): no fan-out to nodes.
             user = await self.validate_user(db_user)
@@ -1876,7 +1881,6 @@ class UserOperation(BaseOperation):
             await self.raise_error("this template is disabled", 403)
 
         user_args = self.load_base_user_args(user_template)
-        user_args["proxy_settings"] = db_user.proxy_settings
 
         try:
             modify_user = UserModify(**user_args, note=modified_template.note)
@@ -2012,7 +2016,6 @@ class UserOperation(BaseOperation):
         for db_user in db_users:
             original_status = db_user.status
             user_args = self.load_base_user_args(user_template)
-            user_args["proxy_settings"] = db_user.proxy_settings
 
             try:
                 modify_user = UserModify(**user_args, note=body.note)
@@ -2027,7 +2030,7 @@ class UserOperation(BaseOperation):
         try:
             # The modify below allocates WireGuard IPs, which locks the pool rows before user rows everywhere
             # else: take them before the users are locked, or a concurrent modify can deadlock with us
-            await ensure_wireguard_subnet_pools(db)
+            await begin_group_edit(db)
             if user_template.reset_usages:
                 # One set-based reset for all users; it reloads them, so each one below is edited from fresh state
                 await bulk_reset_user_data_usage(
@@ -2042,6 +2045,7 @@ class UserOperation(BaseOperation):
 
             for db_user, modified_user_model, validated_groups, _ in prepared_updates:
                 self._apply_explicit_null_hwid_limit(db_user, modified_user_model)
+                await reload_user_access(db, db_user, modified_user_model)
                 await crud_modify_user(
                     db,
                     db_user,
