@@ -1468,9 +1468,9 @@ async def reload_user_access(db: AsyncSession, db_user: User, modify: UserModify
                 requested[protocol]["peer_ips"] = current.get("peer_ips") or []
                 continue
             # A policy change (e.g. max_tcp_conns) must not undo a concurrent secret rotation.
-            for field, value in settings.items():
-                if value == original[protocol][field] and field in current:
-                    settings[field] = current[field]
+            for key, value in settings.items():
+                if value == original[protocol][key] and key in current:
+                    settings[key] = current[key]
         modify.proxy_settings = ProxyTable.model_validate(requested)
 
     if modify.group_ids is not None:
