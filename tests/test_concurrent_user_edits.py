@@ -200,6 +200,23 @@ async def test_released_wireguard_address_is_not_taken_back(session_factory, ope
 
 
 @pytest.mark.asyncio
+async def test_mtproto_limit_edit_keeps_the_secret_of_a_revoke(session_factory, operator, groups):  # noqa: F811
+    username = await _add_user(session_factory, operator, [groups["a"]])
+    await _revoke(session_factory, operator, username)
+    async with session_factory() as db:
+        user = await get_user(db, username)
+        loaded = user.proxy_settings["mtproto"]
+        modify = UserModify(proxy_settings={**user.proxy_settings, "mtproto": {**loaded, "max_tcp_conns": 7}})
+        revoked = await _revoke(session_factory, operator, username)
+        await operator._modify_user(db, user, modify, OWNER, skip_role_limits=True)
+
+    _, stored = await _stored(session_factory, username)
+    assert loaded["secret"] and loaded["secret"] != revoked["mtproto"]["secret"]
+    assert stored["mtproto"]["secret"] == revoked["mtproto"]["secret"]
+    assert stored["mtproto"]["max_tcp_conns"] == 7
+
+
+@pytest.mark.asyncio
 async def test_revoke_keeps_the_mtproto_limits_of_an_edit(session_factory, operator, groups):  # noqa: F811
     username = await _add_user(session_factory, operator, [groups["a"]])
     async with session_factory() as db:

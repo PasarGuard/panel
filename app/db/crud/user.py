@@ -1458,11 +1458,19 @@ async def reload_user_access(db: AsyncSession, db_user: User, modify: UserModify
 
     if modify.proxy_settings is not None and changed:
         requested = modify.proxy_settings.dict()
-        unchanged = ProxyTable.model_validate(loaded or {}).dict()
+        original = ProxyTable.model_validate(loaded or {}).dict()
         for protocol, settings in requested.items():
-            if settings == unchanged[protocol] and protocol in stored:
-                requested[protocol] = stored[protocol]
-        requested["wireguard"]["peer_ips"] = (stored.get("wireguard") or {}).get("peer_ips") or []
+            current = stored.get(protocol) or {}
+            if protocol == "wireguard":
+                # Keep the key pair together. Peer addresses always belong to the stored allocation.
+                if all(settings[key] == original[protocol][key] for key in ("private_key", "public_key")):
+                    requested[protocol] = dict(current)
+                requested[protocol]["peer_ips"] = current.get("peer_ips") or []
+                continue
+            # A policy change (e.g. max_tcp_conns) must not undo a concurrent secret rotation.
+            for field, value in settings.items():
+                if value == original[protocol][field] and field in current:
+                    settings[field] = current[field]
         modify.proxy_settings = ProxyTable.model_validate(requested)
 
     if modify.group_ids is not None:
