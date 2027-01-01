@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Sequence
 
 from app.db import AsyncSession, GetDB
-from app.db.crud.admin import get_active_to_limited_admins, update_admin_status
+from app.db.crud.admin import get_active_to_limited_admins, limit_admin
 from app.db.crud.admin_role import get_role
 from app.db.crud.user import (
     MovedUsers,
@@ -87,7 +87,10 @@ async def limit_admin_if_exceeded(db: AsyncSession, admin: Admin) -> bool:
     """Flip an active admin to limited right away when its usage reached its data limit."""
     if admin.status != AdminStatus.active or not admin.data_limit or admin.used_traffic < admin.data_limit:
         return False
-    await update_admin_status(db, admin, AdminStatus.limited)
+    if not await limit_admin(db, admin):
+        # Changed since it was loaded: the caller goes on with the current status
+        await db.refresh(admin)
+        return False
     logger.info(f'Admin "{admin.username}" status changed to limited')
     return True
 
@@ -178,8 +181,12 @@ async def limit_exceeded_admins(db: AsyncSession, logger=None) -> int:
     if not admins:
         return 0
 
+    limited_count = 0
     for admin in admins:
-        await update_admin_status(db, admin, AdminStatus.limited)
+        # Edited, reset or disabled since the admins were selected
+        if not await limit_admin(db, admin):
+            continue
+        limited_count += 1
         if logger:
             logger.info(f'Admin "{admin.username}" status changed to limited')
 
@@ -187,7 +194,7 @@ async def limit_exceeded_admins(db: AsyncSession, logger=None) -> int:
         if synced_count and logger:
             logger.info(f'Admin "{admin.username}" removed {synced_count} users from nodes')
 
-    return len(admins)
+    return limited_count
 
 
 async def enforce_admin_limits_now(logger=None):

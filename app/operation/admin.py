@@ -15,6 +15,7 @@ from app.db.crud.admin import (
     get_admins,
     get_admins_count,
     get_admins_simple,
+    lock_admin_status,
     lock_admins,
     remove_admins,
     remove_admins_and_move_users,
@@ -42,6 +43,7 @@ from app.models.admin import (
     BulkAdminsActionResponse,
     BulkAdminSelection,
     RemoveAdminsResponse,
+    hash_password,
 )
 from app.models.admin_role import RoleAccess, RoleFeatures, RoleLimits, RolePermissions
 from app.models.stats import USAGE_RECORD_GRANULARITY, Period, UserUsageStatsList
@@ -263,8 +265,12 @@ class AdminOperation(BaseOperation):
             if existing_admins:
                 await self.raise_error(message="Telegram ID is already assigned to another admin.", code=409, db=db)
 
+        # Hashing is slow: do it before the lock, or the usage job waits for it.
+        hashed_password = await hash_password(modified_admin.password) if modified_admin.password is not None else None
+        if modified_admin.status is not None or modified_admin.data_limit is not None:
+            await lock_admin_status(db, db_admin)
         old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
-        db_admin = await update_admin(db, db_admin, modified_admin)
+        db_admin = await update_admin(db, db_admin, modified_admin, hashed_password=hashed_password)
 
         # Sync users to nodes if this admin's role/status starts or stops blocking user sync.
         await sync_admin_users_for_block_transition(db, db_admin, old_users_sync_blocked)
@@ -505,6 +511,7 @@ class AdminOperation(BaseOperation):
         """Reset an admin's traffic usage and log the action."""
         if not admin.is_owner and admin.id is not None and db_admin.id == admin.id:
             await self.raise_error(message="You're not allowed to reset your own usage.", code=403)
+        await lock_admin_status(db, db_admin)
         old_status = db_admin.status
         db_admin = await reset_admin_usage(db, db_admin=db_admin)
 
@@ -647,6 +654,8 @@ class AdminOperation(BaseOperation):
             if is_disabled and db_admin.username == current_admin.username:
                 await self.raise_error(message="You're not allowed to disable your own account.", code=403)
 
+        for db_admin in sorted(db_admins, key=lambda a: a.id):
+            await lock_admin_status(db, db_admin)
         admins_to_update = [a for a in db_admins if a.status != target_status]
         old_sync_blocked = {a.id: await admin_users_sync_blocked(a) for a in admins_to_update}
         for db_admin in admins_to_update:
@@ -671,6 +680,7 @@ class AdminOperation(BaseOperation):
         if not admin.is_owner and admin.id is not None and any(db_admin.id == admin.id for db_admin in db_admins):
             await self.raise_error(message="You're not allowed to reset your own usage.", code=403)
         for db_admin in db_admins:
+            await lock_admin_status(db, db_admin)
             old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
             db_admin = await reset_admin_usage(db, db_admin=db_admin)
             await sync_admin_users_for_block_transition(db, db_admin, old_users_sync_blocked)
