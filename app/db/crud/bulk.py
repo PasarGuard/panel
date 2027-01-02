@@ -21,7 +21,7 @@ from app.models.user import BulkUser, BulkUserFilter
 
 from .general import get_datetime_add_expression
 from .locking import locked_in_id_order
-from .user import _build_user_select_stmt, _explicit_ids
+from .user import _build_user_select_stmt, _explicit_ids, status_change_values
 
 
 class BulkUserUpdateConflict(ValueError):
@@ -113,7 +113,7 @@ async def reset_all_users_data_usage(
 
     Operations performed:
         - Sets `used_traffic` to 0 for all target users.
-        - Sets `status` to `active` for all users, unless filtered by admin.
+        - Sets `status` to `active` for limited users.
         - Deletes all related `UserUsageResetLogs` and `NextPlan` entries.
         - Deletes `NodeUserUsage` chart rows when `clean_chart_data` is enabled.
 
@@ -129,11 +129,12 @@ async def reset_all_users_data_usage(
     """
     user_ids = select(User.id).where(User.admin_id == admin.id) if admin else select(User.id)
 
-    reset_status = case((User.status == UserStatus.limited, UserStatus.active), else_=User.status)
     reset_users = (
         update(User)
         .where(locked_in_id_order(db, User, *([User.admin_id == admin.id] if admin else [])))
-        .values(used_traffic=0, status=reset_status)
+        .ordered_values(
+            *status_change_values((User.status == UserStatus.limited, UserStatus.active)), ("used_traffic", 0)
+        )
     )
     await db.execute(reset_users)
 
@@ -420,7 +421,7 @@ async def update_users_expire(
     result = await db.execute(
         update(User)
         .where(final_filter, _bulk_final_value_bounds(new_expire, minimum, maximum))
-        .values(expire=new_expire, status=case(*status_cases, else_=User.status))
+        .ordered_values(*status_change_values(*status_cases), ("expire", new_expire))
     )
     await _check_bulk_update_count(db, result, target_ids)
     await db.commit()
@@ -472,7 +473,7 @@ async def update_users_datalimit(
     result = await db.execute(
         update(User)
         .where(final_filter, _bulk_final_value_bounds(User.data_limit + bulk_model.amount, minimum, maximum))
-        .values(data_limit=User.data_limit + bulk_model.amount, status=case(*status_cases, else_=User.status))
+        .ordered_values(*status_change_values(*status_cases), ("data_limit", User.data_limit + bulk_model.amount))
     )
     await _check_bulk_update_count(db, result, target_ids)
     await db.commit()

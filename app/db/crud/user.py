@@ -157,6 +157,19 @@ def _resolve_enabled_user_status(user: User) -> UserStatus:
     return UserStatus.active
 
 
+def status_change_values(*changes: tuple[ColumnElement[bool], UserStatus]) -> list[tuple[str, ColumnElement]]:
+    """The first `ordered_values` of an UPDATE that changes the status of the users matching a condition.
+
+    `last_status_change` comes first, and both come before the columns that the conditions read: MySQL assigns from
+    left to right, and a later assignment sees the new values of the earlier ones.
+    """
+    changed = or_(*(condition for condition, _ in changes))
+    return [
+        ("last_status_change", case((changed, datetime.now(UTC)), else_=User.last_status_change)),
+        ("status", case(*changes, else_=User.status)),
+    ]
+
+
 def _explicit_ids(column, ids: Sequence[int]):
     """`column IN (...)` for ids taken from the request body. The ids are rendered into the statement at execution
     time instead of bound one by one, so a statement never exceeds asyncpg's 32767 bind parameters (a filter that is
@@ -1535,6 +1548,7 @@ async def modify_user(
             attribute_names=["status", "_expire", "data_limit", "used_traffic"],
             with_for_update={"key_share": True},
         )
+    old_status = db_user.status
 
     if modify.status is not None:
         if modify.status == UserStatus.active and db_user.status == UserStatus.disabled:
@@ -1603,6 +1617,9 @@ async def modify_user(
             await db.delete(db_user.next_plan)
 
     db_user.edit_at = datetime.now(UTC)
+    if db_user.status != old_status:
+        # The cleanup deletes ended users a number of days after this
+        db_user.last_status_change = db_user.edit_at
 
     if remove_usage_reminder or remove_expiration_reminder:
         id = db_user.id
@@ -1648,11 +1665,12 @@ async def _reset_users_traffic_and_log(
             select(User.id, User.used_traffic, reset_at).where(selected),
         )
     )
-    reset_status = case((User.status == UserStatus.limited, UserStatus.active), else_=User.status)
     await db.execute(
         update(User)
         .where(selected)
-        .values(used_traffic=0, status=reset_status)
+        .ordered_values(
+            *status_change_values((User.status == UserStatus.limited, UserStatus.active)), ("used_traffic", 0)
+        )
         .execution_options(synchronize_session=False)
     )
     await db.execute(delete(NextPlan).where(_explicit_ids(NextPlan.user_id, user_ids)))
@@ -1687,7 +1705,7 @@ async def reset_user_data_usage(
         await refresh_and_load_user(db, db_user)
     else:
         # The reset ran in SQL: reload what it changed so the caller keeps editing an up-to-date user
-        await db.refresh(db_user, attribute_names=["used_traffic", "status", "next_plan"])
+        await db.refresh(db_user, attribute_names=["used_traffic", "status", "last_status_change", "next_plan"])
     return db_user
 
 
@@ -1803,6 +1821,7 @@ async def reset_user_by_next(
 
     now = datetime.now(UTC)
     db_user.status = UserStatus.active
+    db_user.last_status_change = now
     db_user.on_hold_expire_duration = None
     db_user.on_hold_timeout = None
     db_user.edit_at = now
@@ -2614,6 +2633,7 @@ async def start_users_expire(
             on_hold_expire_duration=None,
             on_hold_timeout=None,
             status=UserStatus.active,
+            last_status_change=now,
         )
         .execution_options(synchronize_session=False),
         params,
@@ -2626,6 +2646,7 @@ async def start_users_expire(
         set_committed_value(user, "on_hold_expire_duration", None)
         set_committed_value(user, "on_hold_timeout", None)
         set_committed_value(user, "status", UserStatus.active)
+        set_committed_value(user, "last_status_change", now)
     _restore_reseted_usage(users, reseted_usage)
     return users
 
