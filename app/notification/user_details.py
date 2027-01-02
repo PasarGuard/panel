@@ -46,10 +46,10 @@ def format_usage(used: int, limit: int | None) -> str:
 
 def format_expire(user: UserNotificationResponse, now: dt) -> str:
     if user.status == UserStatus.on_hold and user.on_hold_expire_duration:
-        text = f"{readable_duration(user.on_hold_expire_duration)} after first use"
+        duration = readable_duration(user.on_hold_expire_duration)
         if isinstance(user.on_hold_timeout, dt):
-            text += f", starts anyway {relative_time(user.on_hold_timeout, now)}"
-        return text
+            return f"{duration} after first use, starts anyway {relative_time(user.on_hold_timeout, now)}"
+        return f"{duration} after first use"
     if isinstance(user.expire, dt):
         return format_date(user.expire, now)
     return "Never"

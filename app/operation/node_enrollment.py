@@ -38,7 +38,7 @@ def install_command(settings: Invitation, invitation_id: str, secret: str, progr
         "--self-signed",
         "--service-port",
         str(settings.port),
-        "--use-" + settings.connection_type.value,
+        f"--use-{settings.connection_type.value}",
         "--enroll",
         settings.address,
     ]
@@ -95,8 +95,8 @@ class EnrollmentOperation(NodeOperation):
             )
         ):
             await self.raise_error("Node name or endpoint already in use", 409, db)
-        secret = "pg_join_" + secrets.token_urlsafe(32)
-        progress = "pg_status_" + secrets.token_urlsafe(32)
+        secret = f"pg_join_{secrets.token_urlsafe(32)}"
+        progress = f"pg_status_{secrets.token_urlsafe(32)}"
         row = NodeEnrollment(
             id=uuid4().hex,
             admin_id=admin.id,

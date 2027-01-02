@@ -100,7 +100,7 @@ def _format_digest(
     rows, more = user_details.digest_rows(users, kind, extras)
     lines = [
         f"<code>{html.escape(username)}</code>: "
-        + ", ".join(f"{html.escape(label)} {html.escape(value)}" for label, value in values)
+        f"{', '.join(f'{html.escape(label)} {html.escape(value)}' for label, value in values)}"
         for username, values in rows
     ]
     lines = user_details.fit_digest_lines(lines, more, lambda count: f"<i>and {count} more</i>")

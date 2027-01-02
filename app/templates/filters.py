@@ -87,7 +87,10 @@ def to_yaml(obj):
         except _FallbackToPureDumper:
             pass
         else:
-            return stream.getvalue().translate({ord(p): char for char, p in dumper.placeholders.items()})
+            result = stream.getvalue()
+            if dumper.placeholders:
+                return result.translate({ord(p): char for char, p in dumper.placeholders.items()})
+            return result
         finally:
             dumper.dispose()
 

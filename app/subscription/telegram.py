@@ -17,10 +17,13 @@ class TelegramLinks(StandardLinks):
         self,
         user_agent_template_content: str | None = None,
         grpc_user_agent_template_content: str | None = None,
+        *,
+        as_base64: bool = False,
     ):
         super().__init__(
             user_agent_template_content=user_agent_template_content,
             grpc_user_agent_template_content=grpc_user_agent_template_content,
+            as_base64=as_base64,
         )
         self.protocol_handlers["mtproto"] = self._build_mtproto
 
@@ -67,9 +70,9 @@ class TelegramLinks(StandardLinks):
         if link_type == "auto":
             domain = (inbound.mtproto_tls_domain or "").strip()
             if modes.get("tls") and domain:
-                return "ee" + secret + domain.encode("utf-8").hex()
+                return f"ee{secret}{domain.encode('utf-8').hex()}"
             if modes.get("secure"):
-                return "dd" + secret
+                return f"dd{secret}"
             if modes.get("classic"):
                 return secret
             return ""
@@ -77,9 +80,9 @@ class TelegramLinks(StandardLinks):
             return ""
         if link_type == "tls":
             domains = [domain for domain in inbound.mtproto_link_domains if domain]
-            return "ee" + secret + choice(domains).encode("utf-8").hex() if domains else ""
+            return f"ee{secret}{choice(domains).encode('utf-8').hex()}" if domains else ""
         if link_type == "secure":
-            return "dd" + secret
+            return f"dd{secret}"
         if link_type == "classic":
             return secret
         return ""

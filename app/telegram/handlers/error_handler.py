@@ -25,11 +25,11 @@ async def handle_exception(event: ErrorEvent, state: FSMContext = None):
             pass
         await state.clear()
 
-    error = "❌ Error: "
     if isinstance(event.exception, ValidationError):
-        error += format_validation_error(event.exception)
+        detail = format_validation_error(event.exception)
     else:
-        error += str(event.exception)
+        detail = str(event.exception)
+    error = f"❌ Error: {detail}"
 
     if update.message:
         msg = await update.message.answer(escape(error))
@@ -38,5 +38,5 @@ async def handle_exception(event: ErrorEvent, state: FSMContext = None):
 
     if update.callback_query:
         if len(error) > 200:
-            error = error[:197] + "..."
+            error = f"{error[:197]}..."
         await update.callback_query.answer(error, show_alert=True)

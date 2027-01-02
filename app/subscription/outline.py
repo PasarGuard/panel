@@ -13,6 +13,9 @@ class OutlineConfiguration(BaseSubscription):
     def render(self):
         return dumps_compact(self.config)
 
+    def render_bytes(self) -> bytes:
+        return self.render().encode("utf-8")
+
     def _build_shadowsocks(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> dict:
         """Build Shadowsocks outbound with 2022 support"""
         method, password = self.shadowsocks_credentials(inbound, settings["password"])

@@ -305,9 +305,14 @@ class SubscriptionOperation(BaseOperation):
     ) -> Response:
         headers, body_lines = self._split_headers_for_placement(headers, placement, client_type)
         if body_lines:
-            conf = inject_body_placement(
-                conf, body_lines, placement.value, client_config.get(client_type, {}).get("as_base64", False)
-            )
+            if isinstance(conf, bytes) and client_type in (ConfigFormat.clash, ConfigFormat.clash_meta):
+                block = "\n".join(body_lines).encode("utf-8")
+                parts = (block, conf) if placement == HeaderPlacement.body_start else (conf, block)
+                conf = b"\n".join(parts)
+            else:
+                conf = inject_body_placement(
+                    conf, body_lines, placement.value, client_config.get(client_type, {}).get("as_base64", False)
+                )
         return Response(content=conf, media_type=media_type, headers=headers)
 
     @classmethod
@@ -381,6 +386,7 @@ class SubscriptionOperation(BaseOperation):
                 config_format=config.get("config_format", ""),
                 as_base64=config.get("as_base64", ""),
                 randomize_order=randomize_order,
+                as_bytes=True,
             ),
             config["media_type"],
         )

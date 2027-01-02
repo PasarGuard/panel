@@ -51,19 +51,17 @@ USERS_DIGEST = {
 
 CREATE_ADMIN = {
     "title": "Create Admin",
-    "description": "**Username:** {username}\n"
-    + "**Role:** {role}\n"
-    + "**Status:** {status}\n"
-    + "**Used Traffic:** {used_traffic}\n",
+    "description": (
+        "**Username:** {username}\n**Role:** {role}\n**Status:** {status}\n**Used Traffic:** {used_traffic}\n"
+    ),
     "footer": {"text": "By: {by}"},
 }
 
 MODIFY_ADMIN = {
     "title": "Modify Admin",
-    "description": "**Username:** {username}\n"
-    + "**Role:** {role}\n"
-    + "**Status:** {status}\n"
-    + "**Used Traffic:** {used_traffic}\n",
+    "description": (
+        "**Username:** {username}\n**Role:** {role}\n**Status:** {status}\n**Used Traffic:** {used_traffic}\n"
+    ),
     "footer": {"text": "By: {by}"},
 }
 
@@ -81,11 +79,13 @@ ADMIN_RESET_USAGE = {
 
 ADMIN_USAGE_LIMIT_REACHED = {
     "title": "⚠️ Admin Usage Limit Warning",
-    "description": "**Username:** {username}\n"
-    + "**Used Traffic:** {used_traffic}\n"
-    + "**Data Limit:** {data_limit}\n"
-    + "**Usage:** {usage_percentage}%\n"
-    + "**Reached Threshold:** {threshold}%",
+    "description": (
+        "**Username:** {username}\n"
+        "**Used Traffic:** {used_traffic}\n"
+        "**Data Limit:** {data_limit}\n"
+        "**Usage:** {usage_percentage}%\n"
+        "**Reached Threshold:** {threshold}%"
+    ),
 }
 
 ADMIN_LOGIN = {
@@ -96,19 +96,13 @@ ADMIN_LOGIN = {
 
 CREATE_HOST = {
     "title": "Create Host",
-    "description": "**Remark:** {remark}\n"
-    + "**Address:** {address}\n"
-    + "**Inbound Tag:** {inbound_tag}\n"
-    + "**Port:** {port}",
+    "description": ("**Remark:** {remark}\n**Address:** {address}\n**Inbound Tag:** {inbound_tag}\n**Port:** {port}"),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
 MODIFY_HOST = {
     "title": "Modify Host",
-    "description": "**Remark:** {remark}\n"
-    + "**Address:** {address}\n"
-    + "**Inbound Tag:** {inbound_tag}\n"
-    + "**Port:** {port}",
+    "description": ("**Remark:** {remark}\n**Address:** {address}\n**Inbound Tag:** {inbound_tag}\n**Port:** {port}"),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
@@ -143,13 +137,13 @@ REMOVE_NODE = {
 
 CONNECT_NODE = {
     "title": "Connect Node",
-    "description": "**Name:** {name}\n" + "**Node Version:** {node_version}\n" + "**Core Version:** {core_version}",
+    "description": ("**Name:** {name}\n**Node Version:** {node_version}\n**Core Version:** {core_version}"),
     "footer": {"text": "ID: {id}"},
 }
 
 RECOVERED_NODE = {
     "title": "✅ Recovered Node",
-    "description": "**Name:** {name}\n" + "**Node Version:** {node_version}\n" + "**Core Version:** {core_version}",
+    "description": ("**Name:** {name}\n**Node Version:** {node_version}\n**Core Version:** {core_version}"),
     "footer": {"text": "ID: {id}"},
 }
 
@@ -173,21 +167,25 @@ RESET_NODE_USAGE = {
 
 CREATE_USER_TEMPLATE = {
     "title": "Create User Template",
-    "description": "**Name:** {name}\n"
-    + "**Data Limit**: {data_limit}\n"
-    + "**Expire Duration**: {expire_duration}\n"
-    + "**Username Prefix**: {username_prefix}\n"
-    + "**Username Suffix**: {username_suffix}\n",
+    "description": (
+        "**Name:** {name}\n"
+        "**Data Limit**: {data_limit}\n"
+        "**Expire Duration**: {expire_duration}\n"
+        "**Username Prefix**: {username_prefix}\n"
+        "**Username Suffix**: {username_suffix}\n"
+    ),
     "footer": {"text": "By: {by}"},
 }
 
 MODIFY_USER_TEMPLATE = {
     "title": "Modify User Template",
-    "description": "**Name:** {name}\n"
-    + "**Data Limit**: {data_limit}\n"
-    + "**Expire Duration**: {expire_duration}\n"
-    + "**Username Prefix**: {username_prefix}\n"
-    + "**Username Suffix**: {username_suffix}\n",
+    "description": (
+        "**Name:** {name}\n"
+        "**Data Limit**: {data_limit}\n"
+        "**Expire Duration**: {expire_duration}\n"
+        "**Username Prefix**: {username_prefix}\n"
+        "**Username Suffix**: {username_suffix}\n"
+    ),
     "footer": {"text": "By: {by}"},
 }
 
@@ -199,17 +197,21 @@ REMOVE_USER_TEMPLATE = {
 
 CREATE_CORE = {
     "title": "Create core",
-    "description": "**Name:** {name}\n"
-    + "**Exclude inbound tags:** {exclude_inbound_tags}\n"
-    + "**Fallbacks inbound tags:** {fallbacks_inbound_tags}\n",
+    "description": (
+        "**Name:** {name}\n"
+        "**Exclude inbound tags:** {exclude_inbound_tags}\n"
+        "**Fallbacks inbound tags:** {fallbacks_inbound_tags}\n"
+    ),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
 MODIFY_CORE = {
     "title": "Modify core",
-    "description": "**Name:** {name}\n"
-    + "**Exclude inbound tags:** {exclude_inbound_tags}\n"
-    + "**Fallbacks inbound tags:** {fallbacks_inbound_tags}\n",
+    "description": (
+        "**Name:** {name}\n"
+        "**Exclude inbound tags:** {exclude_inbound_tags}\n"
+        "**Fallbacks inbound tags:** {fallbacks_inbound_tags}\n"
+    ),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
@@ -221,13 +223,13 @@ REMOVE_CORE = {
 
 CREATE_GROUP = {
     "title": "Create Group",
-    "description": "**Name:** {name}\n" + "**Inbound Tags:** {inbound_tags}\n" + "**Status:** {status}\n",
+    "description": ("**Name:** {name}\n**Inbound Tags:** {inbound_tags}\n**Status:** {status}\n"),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 
 MODIFY_GROUP = {
     "title": "Modify Group",
-    "description": "**Name:** {name}\n" + "**Inbound Tags:** {inbound_tags}\n" + "**Status:** {status}\n",
+    "description": ("**Name:** {name}\n**Inbound Tags:** {inbound_tags}\n**Status:** {status}\n"),
     "footer": {"text": "ID: {id}\nBy: {by}"},
 }
 

@@ -82,11 +82,11 @@ class KvKeyIndex:
         ):
             return
         self._local_puts[key] = revision
-        self._keys.setdefault(key.rpartition(".")[0] + ".", {})[key] = revision
+        self._keys.setdefault(f"{key.rpartition('.')[0]}.", {})[key] = revision
 
     def discard(self, key: str, revision: int) -> None:
         """Evict a stale candidate only if a newer event has not replaced it."""
-        prefix = key.rpartition(".")[0] + "."
+        prefix = f"{key.rpartition('.')[0]}."
         keys = self._keys.get(prefix)
         if keys is not None and keys.get(key) == revision:
             del keys[key]
@@ -114,8 +114,7 @@ class KvKeyIndex:
                     if self._local_puts.get(entry.key, 0) > entry.revision:
                         continue
                     self._local_puts.pop(entry.key, None)
-                    prefix, _, _ = entry.key.rpartition(".")
-                    prefix += "."
+                    prefix = f"{entry.key.rpartition('.')[0]}."
                     if entry.operation in ("DEL", "PURGE"):
                         keys = self._keys.get(prefix)
                         if keys is not None:

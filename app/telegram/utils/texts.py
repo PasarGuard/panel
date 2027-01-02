@@ -135,11 +135,12 @@ class Message:
         groups = ", ".join([escape(g.name) for g in groups])
 
         if user.status == UserStatus.on_hold:
-            expire_text = f"{b('On Hold Duration: ')} {c(on_hold_expire_duration)} days\n"
-            expire_text += f"{b('On Hold Timeout:')} {c(on_hold_timeout)}"
+            expire_text = (
+                f"{b('On Hold Duration: ')} {c(on_hold_expire_duration)} days\n"
+                f"{b('On Hold Timeout:')} {c(on_hold_timeout)}"
+            )
         else:
-            expire_text = f"{b('Expire: ')} {c(expire)}\n"
-            expire_text += f"{b('Days left: ')} {c(days_left)}"
+            expire_text = f"{b('Expire: ')} {c(expire)}\n{b('Days left: ')} {c(days_left)}"
 
         return f"""\
 👤 {b("User Information")}

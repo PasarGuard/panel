@@ -42,7 +42,7 @@ async def compact_deleted_keys(js: JetStreamContext, bucket: str, *, older_than:
                 raise RuntimeError("Unordered node-sync compaction snapshot")
             previous_revision = entry.revision
             parent, separator, _ = entry.key.rpartition(".")
-            pattern = parent + ".*" if separator else entry.key
+            pattern = f"{parent}.*" if separator else entry.key
             prefix = prefixes.setdefault(pattern, _DeletedPrefix())
             if entry.operation not in ("DEL", "PURGE") or entry.created.timestamp() > cutoff:
                 prefix.protected = True

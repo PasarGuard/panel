@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Iterable
 from enum import Enum
+from io import BytesIO
 from random import choice
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
@@ -68,6 +69,52 @@ def normalize_and_remove_none_values(data: dict) -> dict:
 def dumps_compact(obj: Any) -> str:
     """JSON for clients: no pretty-print whitespace."""
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+
+
+_JSON_BATCH_SIZE = 128
+
+
+def _write_json_array(output: BytesIO, items: list) -> None:
+    if len(items) <= _JSON_BATCH_SIZE:
+        output.write(dumps_compact(items).encode("utf-8"))
+        return
+
+    output.write(b"[")
+    for offset in range(0, len(items), _JSON_BATCH_SIZE):
+        if offset:
+            output.write(b",")
+        # Keep the existing JSON encoder and strip only the outer brackets of each batch.
+        batch = dumps_compact(items[offset : offset + _JSON_BATCH_SIZE]).encode("utf-8")
+        with memoryview(batch)[1:-1] as contents:
+            output.write(contents)
+    output.write(b"]")
+
+
+def dumps_compact_bytes(obj: list | dict[str, Any]) -> bytes:
+    """Serialize a subscription document without joining its large arrays as text."""
+    if isinstance(obj, list) and len(obj) <= _JSON_BATCH_SIZE:
+        return dumps_compact(obj).encode("utf-8")
+    if isinstance(obj, dict) and not any(
+        isinstance(value, list) and len(value) > _JSON_BATCH_SIZE for value in obj.values()
+    ):
+        return dumps_compact(obj).encode("utf-8")
+
+    with BytesIO() as output:
+        if isinstance(obj, list):
+            _write_json_array(output, obj)
+        else:
+            output.write(b"{")
+            for index, (key, value) in enumerate(obj.items()):
+                if index:
+                    output.write(b",")
+                output.write(dumps_compact(key).encode("utf-8"))
+                output.write(b":")
+                if isinstance(value, list):
+                    _write_json_array(output, value)
+                else:
+                    output.write(dumps_compact(value).encode("utf-8"))
+            output.write(b"}")
+        return output.getvalue()
 
 
 def uri_host(address: str) -> str:

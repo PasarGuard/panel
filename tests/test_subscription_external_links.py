@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from types import SimpleNamespace
@@ -460,6 +461,78 @@ async def test_generate_subscription_passes_external_links_from_settings(monkeyp
         config_cache.clear_sub_config_cache()
 
     assert process.await_args.kwargs["external_links"] == ["vless://a"]
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError, asyncio.CancelledError])
+async def test_generate_subscription_encodes_incrementally_and_clears_the_renderer(monkeypatch, failure):
+    conf = StandardLinks(as_base64=True)
+    links = ["vless://a#سلام", "ss://b#🌍", "trojan://c"]
+    expected = base64.b64encode("\n".join(links).encode()).decode()
+
+    async def process(*args, **kwargs):
+        conf.add_link(links[0])
+        conf.add_share_links(iter(links[1:]))
+        assert conf.links == []
+        if failure is not None:
+            raise failure()
+        return conf.render()
+
+    def build(config_format, templates, *, as_base64):
+        assert config_format == "links"
+        assert as_base64 is True
+        return conf
+
+    monkeypatch.setattr("app.subscription.share._build_subscription_config", build)
+    monkeypatch.setattr("app.subscription.share.subscription_client_templates", AsyncMock(return_value={}))
+    monkeypatch.setattr("app.subscription.share.subscription_settings", AsyncMock(return_value=Subscription(rules=[])))
+    monkeypatch.setattr("app.subscription.share.get_effective_custom_variables", lambda *_: [])
+    monkeypatch.setattr("app.subscription.share.setup_format_variables", lambda *_: {})
+    monkeypatch.setattr("app.subscription.share.process_inbounds_and_tags", process)
+    config_cache.clear_sub_config_cache()
+    user = SimpleNamespace(id=1, status=UserStatus.active, inbounds=[], data_limit=None, expire=None)
+
+    try:
+        if failure is None:
+            assert await generate_subscription(user, "links", True) == expected
+        else:
+            with pytest.raises(failure):
+                await generate_subscription(user, "links", True)
+        assert conf.render() == ""
+    finally:
+        config_cache.clear_sub_config_cache()
+
+
+async def test_generate_subscription_caches_plain_and_base64_links_separately(monkeypatch):
+    links = ["vless://a#سلام", "ss://b#🌍"]
+    templates = {"USER_AGENT_TEMPLATE": "", "GRPC_USER_AGENT_TEMPLATE": ""}
+    get_templates = AsyncMock(return_value=templates)
+    monkeypatch.setattr("app.subscription.share.subscription_client_templates", get_templates)
+    monkeypatch.setattr(
+        "app.subscription.share.subscription_settings",
+        AsyncMock(return_value=Subscription(rules=[], external_links=links)),
+    )
+    monkeypatch.setattr("app.subscription.share.get_effective_custom_variables", lambda *_: [])
+    monkeypatch.setattr("app.subscription.share.setup_format_variables", lambda *_: {})
+    monkeypatch.setattr("app.subscription.share.host_manager", SimpleNamespace(get_hosts=AsyncMock(return_value={})))
+    user = SimpleNamespace(
+        id=1,
+        status=UserStatus.active,
+        inbounds=[],
+        data_limit=None,
+        expire=None,
+        proxy_settings=SimpleNamespace(dict=dict),
+    )
+    plain = "\n".join(links)
+    encoded = base64.b64encode(plain.encode()).decode()
+
+    config_cache.clear_sub_config_cache()
+    try:
+        assert await generate_subscription(user, "links", True) == encoded
+        assert await generate_subscription(user, "links", False) == plain
+        assert await generate_subscription(user, "links", True) == encoded
+        assert get_templates.await_count == 2
+    finally:
+        config_cache.clear_sub_config_cache()
 
 
 def test_legacy_xray_fragment_is_ignored_while_singbox_and_finalmask_still_work():

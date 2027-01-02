@@ -44,11 +44,15 @@ TELEGRAM_PAGE_LINKS_FORMAT = "links_telegram"
 
 # Formats that carry the external share links of the subscription settings (Outline and WireGuard do not).
 SHARE_LINK_FORMATS = (StandardLinks, XrayConfiguration, SingBoxConfiguration, ClashConfiguration)
+STRUCTURED_FORMATS = (XrayConfiguration, SingBoxConfiguration, ClashConfiguration, OutlineConfiguration)
+STRUCTURED_FORMAT_NAMES = frozenset({"xray", "sing_box", "clash", "clash_meta", "outline"})
 
 
 def _build_subscription_config(
     config_format: str,
     client_templates: dict[str, str],
+    *,
+    as_base64: bool = False,
 ) -> (
     StandardLinks
     | XrayConfiguration
@@ -65,9 +69,9 @@ def _build_subscription_config(
     }
 
     if config_format == "links":
-        return StandardLinks(**common_kwargs)
+        return StandardLinks(**common_kwargs, as_base64=as_base64)
     if config_format == TELEGRAM_PAGE_LINKS_FORMAT:
-        return TelegramLinks(**common_kwargs)
+        return TelegramLinks(**common_kwargs, as_base64=as_base64)
     if config_format == "clash":
         return ClashConfiguration(
             clash_template_content=client_templates["CLASH_SUBSCRIPTION_TEMPLATE"],
@@ -100,30 +104,46 @@ async def generate_subscription(
     config_format: str,
     as_base64: bool,
     randomize_order: bool = False,
+    *,
+    as_bytes: bool = False,
 ) -> str | bytes:
-    cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order)
+    render_bytes = as_bytes and not as_base64 and config_format in STRUCTURED_FORMAT_NAMES
+    cache_key = make_sub_config_key(user, config_format, as_base64, randomize_order, as_bytes=render_bytes)
 
     async def render() -> str | bytes:
         client_templates = await subscription_client_templates()
         xray_template_overrides = await subscription_xray_templates() if config_format == "xray" else None
-        conf = _build_subscription_config(config_format, client_templates)
+        conf = _build_subscription_config(config_format, client_templates, as_base64=as_base64)
         if conf is None:
             raise ValueError(f'Unsupported format "{config_format}"')
 
         sub_settings = await subscription_settings()
         custom_variables = get_effective_custom_variables(user, sub_settings.custom_variables)
         format_variables = setup_format_variables(user, sub_settings.custom_variables)
-        config = await process_inbounds_and_tags(
-            user,
-            format_variables,
-            conf,
-            client_templates,
-            xray_template_overrides=xray_template_overrides,
-            randomize_order=randomize_order,
-            custom_variables=custom_variables,
-            external_links=sub_settings.external_links,
-        )
-        if as_base64 and not isinstance(config, bytes):
+        try:
+            config = await process_inbounds_and_tags(
+                user,
+                format_variables,
+                conf,
+                client_templates,
+                xray_template_overrides=xray_template_overrides,
+                randomize_order=randomize_order,
+                custom_variables=custom_variables,
+                external_links=sub_settings.external_links,
+                as_bytes=render_bytes,
+            )
+        finally:
+            # The handler registries hold bound methods, so the renderer can
+            # outlive this call until cyclic garbage collection runs.
+            if isinstance(conf, StandardLinks):
+                conf.clear_links()
+            elif isinstance(conf, ClashConfiguration):
+                conf.data.clear()
+                conf.proxy_remarks.clear()
+            elif isinstance(conf, (XrayConfiguration, SingBoxConfiguration)):
+                conf.config.clear()
+                conf.proxy_remarks.clear()
+        if as_base64 and not isinstance(conf, StandardLinks) and isinstance(config, str):
             config = base64.b64encode(config.encode()).decode()
         return config
 
@@ -138,7 +158,7 @@ def inject_body_placement(conf: str | bytes, lines: list[str], placement: str, a
     if as_base64:
         try:
             decoded = base64.b64decode(conf).decode()
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return conf
         merged = f"{block}\n{decoded}" if placement == "body_start" else f"{decoded}\n{block}"
         return base64.b64encode(merged.encode()).decode()
@@ -462,6 +482,8 @@ async def process_inbounds_and_tags(
     randomize_order: bool = False,
     custom_variables: list | tuple | None = None,
     external_links: list[str] | None = None,
+    *,
+    as_bytes: bool = False,
 ) -> str | bytes:
     proxy_settings = user.proxy_settings.dict()
     proxy_settings["_user_id"] = user.id
@@ -536,6 +558,8 @@ async def process_inbounds_and_tags(
     if external_links and isinstance(conf, SHARE_LINK_FORMATS):
         conf.add_share_links(external_links)
 
+    if as_bytes and isinstance(conf, STRUCTURED_FORMATS):
+        return conf.render_bytes()
     return conf.render()
 
 

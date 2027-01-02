@@ -14,9 +14,11 @@ from app.models.subscription import (
     WebSocketTransportConfig,
     XHTTPTransportConfig,
 )
+from app.utils.string_builder import StringBuilder
 
 from . import BaseSubscription
 from .base import uri_host
+from .base64_links import Base64LinkBuilder
 
 
 class StandardLinks(BaseSubscription):
@@ -24,12 +26,15 @@ class StandardLinks(BaseSubscription):
         self,
         user_agent_template_content: str | None = None,
         grpc_user_agent_template_content: str | None = None,
+        *,
+        as_base64: bool = False,
     ):
         super().__init__(
             user_agent_template_content=user_agent_template_content,
             grpc_user_agent_template_content=grpc_user_agent_template_content,
         )
         self.links = []
+        self._base64_builder = Base64LinkBuilder() if as_base64 else None
 
         # Registry pattern for transport handlers
         self.transport_handlers = {
@@ -57,14 +62,37 @@ class StandardLinks(BaseSubscription):
             "wireguard": self._build_wireguard,
         }
 
-    def add_link(self, link):
-        self.links.append(link)
+    @property
+    def links(self) -> list[str]:
+        return self._links
 
-    def add_share_links(self, links: Iterable[str]):
-        self.links.extend(links)
+    @links.setter
+    def links(self, values: list[str]) -> None:
+        self._links = values
+        self._link_builder = StringBuilder(values)
 
-    def render(self):
-        return "\n".join(self.links)
+    def add_link(self, link: str) -> None:
+        if self._base64_builder is None:
+            self._link_builder.append(link)
+        else:
+            self._base64_builder.append(link)
+
+    def add_share_links(self, links: Iterable[str]) -> None:
+        if self._base64_builder is None:
+            self._link_builder.extend(links)
+        else:
+            for link in links:
+                self._base64_builder.append(link)
+
+    def render(self) -> str:
+        if self._base64_builder is not None:
+            return self._base64_builder.build()
+        return self._link_builder.build("\n")
+
+    def clear_links(self) -> None:
+        if self._base64_builder is not None:
+            self._base64_builder.clear()
+        self._link_builder.clear()
 
     def add(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict):
         """
@@ -222,7 +250,8 @@ class StandardLinks(BaseSubscription):
             self._apply_tls_settings(payload, inbound.tls_config)
 
         payload = self._normalize_and_remove_none_values(payload)
-        return "vmess://" + base64.b64encode(json.dumps(payload, sort_keys=True).encode("utf-8")).decode()
+        encoded = base64.b64encode(json.dumps(payload, sort_keys=True).encode("utf-8")).decode()
+        return f"vmess://{encoded}"
 
     def _build_vless(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> str:
         """Build VLESS link"""
@@ -283,15 +312,15 @@ class StandardLinks(BaseSubscription):
         self._apply_finalmask(payload, "shadowsocks", inbound)
 
         encoded = base64.b64encode(f"{method}:{password}".encode()).decode()
-        link = f"ss://{encoded}@{address}:{inbound.port}"
+        query = ""
         if (obfs_host := self._shadowsocks_http_obfs_host(inbound)) is not None:
             plugin_options = ["obfs=http"]
             if obfs_host:
                 plugin_options.append(f"obfs-host={obfs_host}")
             plugin = ";".join(["obfs-local", *plugin_options])
             payload["plugin"] = plugin
-            link += "?" + urlparse.urlencode(payload, quote_via=urlparse.quote)
-        return f"{link}#{urlparse.quote(remark)}"
+            query = f"?{urlparse.urlencode(payload, quote_via=urlparse.quote)}"
+        return f"ss://{encoded}@{address}:{inbound.port}{query}#{urlparse.quote(remark)}"
 
     def _build_hysteria(self, remark: str, address: str, inbound: SubscriptionInboundData, settings: dict) -> str:
         """Build Hysteria link"""

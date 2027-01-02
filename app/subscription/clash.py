@@ -12,7 +12,7 @@ from app.models.subscription import (
     WebSocketTransportConfig,
     XHTTPTransportConfig,
 )
-from app.templates import render_template_string
+from app.templates import render_template_bytes, render_template_string
 
 from . import BaseSubscription
 from .base import SHADOWSOCKS_IETF_METHODS
@@ -62,10 +62,13 @@ class ClashConfiguration(BaseSubscription):
     def render(self):
         # An empty group (`proxies:` -> null) makes Mihomo/Clash reject the whole profile;
         # the built-in DIRECT policy keeps it loadable when the user has no usable host.
-        return render_template_string(
-            self.clash_template_content,
-            {"conf": self.data, "proxy_remarks": self.proxy_remarks or ["DIRECT"]},
-        )
+        return render_template_string(self.clash_template_content, self._template_context())
+
+    def render_bytes(self) -> bytes:
+        return render_template_bytes(self.clash_template_content, self._template_context())
+
+    def _template_context(self) -> dict:
+        return {"conf": self.data, "proxy_remarks": self.proxy_remarks or ["DIRECT"]}
 
     def __str__(self) -> str:
         return self.render()
